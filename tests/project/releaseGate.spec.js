@@ -436,7 +436,7 @@ exit 0
     expect(source).toContain('scripts/runtime-image-contract.mjs rollback');
     expect(source).toContain('--argjson runtime_images "$runtime_images_json"');
     expect(source).toContain('runtime_images: $runtime_images');
-     expect(source).toContain('(keys | sort) == ["subconverter"]');
+     expect(source).toContain('(keys | sort) == ["linkvirel", "redis", "subconverter"]');
      expect(source).toContain('test("@sha256:[0-9a-f]{64}$")');
      expect(source).toContain('has("linux/amd64")');
   });
