@@ -405,7 +405,7 @@ jobs:
                 .docker_hub) and
              .release_identity.rollback_target.registry_references.ghcr and
              (.release_identity.runtime_images |
-               (keys | sort) == ["subconverter"] and
+               (keys | sort) == ["linkvirel", "redis", "subconverter"] and
                all(.[]; (
                  (keys | sort) == ["digest", "platforms", "reference"] and
                  ((.reference | type) == "string") and
