@@ -131,6 +131,28 @@ jobs:
 
       # Scan each image the compose stack actually pulls so a vulnerable
       # upstream release fails the gate instead of reaching production silently.
+      - name: Scan external runtime image (Linkvirel)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: "v0.76.0"
+          image-ref: ${{ env.LINKVIREL_IMAGE }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+
+      - name: Scan external runtime image (Redis)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: "v0.76.0"
+          image-ref: ${{ env.REDIS_IMAGE }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+
       - name: Scan external runtime images (SubConverter-Extended)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:

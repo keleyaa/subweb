@@ -8,7 +8,7 @@ Subweb 将锁定的 SubConverter-Extended 镜像作为独立服务运行。生�
 
 SubConverter 的 `MANAGED_CONFIG_PREFIX` 指向 Gateway 的 API URL。启动 entrypoint 会在可写的 `/base` named volume 中保留上游相对路径，并生成 `/base/subweb_default.ini` 作为 `default_external_config`。
 
-该文件只包含镜像内的本地规则基（`clash_rule_base=base/forcerule.yml`）和关闭规则生成器的开关，不含远程 URL，也不使用镜像自带的示例配置：SubConverter v1.9.4 无法导入镜像内示例配置中的 `!!import:snippets/...`，而 `default_external_config` 留空会回落到程序内置的远程 Custom_OpenClash_Rules 地址。用户显式选择的 `config=` 仍然按请求传入，并继续经过 Gateway 的 egress 策略。`snippets/` 等相对资源必须与偏好文件位于同一 `/base` 树中。
+该文件只包含镜像内的本地规则基（`clash_rule_base=base/forcerule.yml`）和关闭规则生成器的开关，不含远程 URL，也不使用镜像自带的示例配置：SubConverter v1.11.12 无法导入镜像内示例配置中的 `!!import:snippets/...`，而 `default_external_config` 留空会回落到程序内置的远程 Custom_OpenClash_Rules 地址。用户显式选择的 `config=` 仍然按请求传入，并继续经过 Gateway 的 egress 策略。`snippets/` 等相对资源必须与偏好文件位于同一 `/base` 树中。
 
 ## 权限
 

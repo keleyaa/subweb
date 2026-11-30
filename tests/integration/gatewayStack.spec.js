@@ -62,7 +62,7 @@ describe('unified Docker Gateway stack entrypoint', () => {
       readFile(testCompose, 'utf8'),
     ]);
 
-    expect(production).toContain('SHORT_LINK_DB_PATH: /data/links.db');
+    expect(production).toContain('LINKVIREL_UPSTREAM: "http://linkvirel:28765"');
     expect(production).toContain('TURNSTILE_ENABLED: "true"');
     expect(production).not.toContain('MYURLS_UPSTREAM');
     expect(production).not.toContain('REDIS_URL');

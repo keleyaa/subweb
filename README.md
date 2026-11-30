@@ -14,7 +14,7 @@
 
 ### 发行可选短链
 
-APP 同源 `/short-api/links` 用于创建短链；启用后，Gateway 内嵌的 SQLite 存储同时支持 APP 创建与 SHORT 域名的短码解析。关闭短链时不创建短链数据库。
+APP 同源 `/short-api/links` 用于创建短链；启用后，Linkvirel/Redis 同时支持 APP 创建与 SHORT 域名的短码解析。关闭短链时不创建短链数据库。
 
 ### 保持网络边界可见
 
@@ -71,7 +71,7 @@ printf '%s\n' "$TURNSTILE_SECRET_KEY" | ./scripts/subweb.sh install \
 - Gateway 只发布 loopback 端口；SubConverter 不发布宿主机端口。
 - `/sub` 强制执行 DNS、SSRF、响应大小、超时、并发、限流和 `:443` CONNECT 策略；SubConverter 不能绕过 Gateway 直接访问公网。
 - Gateway 清理凭据、Cookie、Origin 和伪造的转发头，验证 Host 并重建客户端身份；日志不记录原始 IP、订阅 URL、Query、Token、密钥或完整短码。
-- 转换 URL 与结果不写入数据库；用户主动创建的短链按 TTL 保存在 Gateway 的 SQLite 卷中，短链属于持有即可访问的数据。限流状态只存在于进程内，并使用 HMAC 处理后的 IP。
+- 转换 URL 与结果不写入数据库；用户主动创建的短链按 TTL 保存在 `redis-data` 卷中，短链属于持有即可访问的数据。限流状态只存在于进程内，并使用 HMAC 处理后的 IP。
 
 完整服务拓扑与网络隔离见 [架构](docs/architecture.md)，受控 egress、隐私与凭据边界见 [安全](docs/security.md) 和 [配置](docs/configuration.md)。
 

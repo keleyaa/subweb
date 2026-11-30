@@ -69,6 +69,8 @@ describe('Compose-first local development workflow', () => {
 . "$(dirname "$0")/common.sh"
 prepare_local_environment
 printf '%s\\n' \\
+  "LINKVIREL_IMAGE=$LINKVIREL_IMAGE" \\
+  "REDIS_IMAGE=$REDIS_IMAGE" \\
   "SUBCONVERTER_IMAGE=$SUBCONVERTER_IMAGE" \\
   "LOCAL_SUBWEB_PORT=$LOCAL_SUBWEB_PORT" \\
   "LOCAL_VITE_PORT=$LOCAL_VITE_PORT"
@@ -96,6 +98,7 @@ printf '%s\\n' \\
       });
 
       const contaminatedRun = runPreparation({
+        LINKVIREL_IMAGE: 'registry.invalid/linkvirel:parent',
         REDIS_IMAGE: 'registry.invalid/redis:parent',
         SUBCONVERTER_IMAGE: 'registry.invalid/subconverter:parent',
         MYURLS_IMAGE: 'registry.invalid/myurls:parent',
@@ -109,19 +112,22 @@ printf '%s\\n' \\
           .map((line) => line.split(/=(.*)/u)),
       );
       const images = resolveRuntimeImages(lock);
-      expect(composeVariables.SUBCONVERTER_IMAGE).toBe(images.SUBCONVERTER_IMAGE);
+      for (const name of ['LINKVIREL_IMAGE', 'REDIS_IMAGE', 'SUBCONVERTER_IMAGE']) {
+        expect(composeVariables[name]).toBe(images[name]);
+      }
       expect(composeVariables.LOCAL_SUBWEB_PORT).toBe('18081');
       expect(composeVariables.LOCAL_VITE_PORT).toBe('5173');
 
       const stale = await readFile(localEnvPath, 'utf8');
-      await writeFile(localEnvPath, `${stale}REDIS_IMAGE=stale\nSUBCONVERTER_IMAGE=stale\nMYURLS_IMAGE=stale\n`);
+      await writeFile(localEnvPath, `${stale}LINKVIREL_IMAGE=stale\nREDIS_IMAGE=stale\nSUBCONVERTER_IMAGE=stale\n`);
       expect(runPreparation().status).toBe(0);
 
       const persistedEnvironment = await readFile(localEnvPath, 'utf8');
-      expect(persistedEnvironment).not.toContain('REDIS_IMAGE=');
-      expect(persistedEnvironment).not.toContain('MYURLS_IMAGE=');
-      expect(persistedEnvironment.match(/^SUBCONVERTER_IMAGE=/gmu)).toHaveLength(1);
-      expect(persistedEnvironment).toContain(`SUBCONVERTER_IMAGE=${images.SUBCONVERTER_IMAGE}`);
+      for (const name of ['LINKVIREL_IMAGE', 'REDIS_IMAGE', 'SUBCONVERTER_IMAGE']) {
+        expect(persistedEnvironment.match(new RegExp(`^${name}=`, 'gmu'))).toHaveLength(1);
+        expect(persistedEnvironment).toContain(`${name}=${images[name]}`);
+      }
+
     } finally {
       await rm(fixture, { recursive: true, force: true });
     }

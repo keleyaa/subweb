@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "verifiedAt": "2026-10-26T17:25:10Z",
+  "verifiedAt": "2026-11-30T16:40:00Z",
   "services": {
     "gatewayBase": {
       "source": {
@@ -48,21 +48,65 @@
       "source": {
         "url": "https://github.com/Aethersailor/SubConverter-Extended",
         "repository": "Aethersailor/SubConverter-Extended",
-        "tag": "v1.9.4",
-        "commit": "2a0fde45858e8503a2ec629781185ab9ebe7adbe",
+        "tag": "v1.11.12",
+        "commit": "f1ab1d1bef3a39c0eba72314472b248c0b3cc341",
         "prerelease": false
       },
       "image": {
-        "reference": "ghcr.io/aethersailor/subconverter-extended:v1.9.4",
-        "digest": "sha256:8e067383d26d6f3580e9255e13f11a83fd3500e9a3380eb69ae99af54c29f423",
+        "reference": "ghcr.io/aethersailor/subconverter-extended:v1.11.12",
+        "digest": "sha256:e2dc3ec6de26e5a1b239157639cc0f7f208fc3db38789c46e417d04201dda698",
         "platforms": {
-          "linux/amd64": "sha256:b95e638f68f451c6012be9b4bec4b126b4cf4129972dcc1c06bbd9d4a4a554b3",
-          "linux/arm64": "sha256:c6a697203935c2109bdf75bc74e1af53f60884a5e7293bbef09844ecda1de458"
+          "linux/amd64": "sha256:83bc0fdd311a006eeb5c7d1d1d8d3cb74c1f6ad19274f0cdaf70ec216b234d57",
+          "linux/arm64": "sha256:032cf3f72c7a6943fe64762c936b8fdfdf567852f5166ea21480abb866c1cdb2"
         }
       },
       "container": {
         "internalPorts": [
           25500
+        ]
+      }
+    },
+    "linkvirel": {
+      "source": {
+        "url": "https://github.com/youshandefeiyang/Linkvirel",
+        "repository": "youshandefeiyang/Linkvirel",
+        "tag": "v1.0.0",
+        "commit": "679d72942da9a697a6c790fc7df4c9bcd155555c",
+        "prerelease": false
+      },
+      "image": {
+        "reference": "docker.io/keleyaa/linkvirel:v1.0.0",
+        "digest": "sha256:7e0026510aa3a9ff99571b9facf896fc420865d1e3b98f0c4e76deecdaed0927",
+        "platforms": {
+          "linux/amd64": "sha256:07542360cfdd5cfcb036960bb208d2736c08a7a9efc183d02e2bc15460686268",
+          "linux/arm64": "sha256:6ee41c454db808c89ea88635d2de2d92ecbf1a516247048ba67d574eb541cdb4"
+        }
+      },
+      "container": {
+        "internalPorts": [
+          28765
+        ]
+      }
+    },
+    "redis": {
+      "source": {
+        "url": "https://github.com/redis/redis",
+        "repository": "redis/redis",
+        "tag": "8.12.0",
+        "commit": "215f2e33da9dfb2e0783cdd3a7acd29f8f6e9dd2",
+        "prerelease": false
+      },
+      "image": {
+        "reference": "docker.io/library/redis:8-alpine",
+        "digest": "sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483",
+        "platforms": {
+          "linux/amd64": "sha256:bf33e63600ae8240c9f8b553c8fae427550dae17042bc24b06bbe06d3057c9bc",
+          "linux/arm64": "sha256:95f35d033e2a07b986450bd9c6191fd5ca04adf3a9ff1ba815f087059ee120c8"
+        }
+      },
+      "container": {
+        "internalPorts": [
+          6379
         ]
       }
     }

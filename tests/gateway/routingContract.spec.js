@@ -15,13 +15,11 @@ describe('unified Gateway routing contract', () => {
     ]);
 
     expect(server).toContain('request.URL.Path == "/short-api/links"');
+    expect(client).toContain('type Client interface');
     expect(server).toContain('case shortHost:');
     expect(server).toContain('handler.deps.AppShortLinks');
     expect(server).toContain('handler.deps.ShortLinks');
     expect(server).toContain('func (handler gatewayHandler) serveAPI');
-    expect(client).toContain('target.Path = requestPath');
-    expect(client).toContain('"/api/links"');
-    expect(client).not.toContain('/api/v1/links');
     expect(handler).toContain('const createPath = "/short-api/links"');
     expect(handler).toContain('shortcode.ValidCode');
     expect(handler).toContain('writeMyURLsError');

@@ -20,6 +20,7 @@ unset \
   CONVERSION_RATE_LIMIT CONVERSION_RATE_WINDOW_SECONDS \
   SUBWEB_PORT IP_HASH_SECRET TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY \
   SHORT_LINK_DB_PATH SHORT_LINK_TTL_SECONDS SUBCONVERTER_IMAGE
+unset LINKVIREL_IMAGE REDIS_IMAGE LINKVIREL_API_TOKEN SHORTLINK_REDIS_PASSWORD LINKVIREL_ENV_FILE
 
 temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/subweb-unified-smoke.XXXXXX")
 project_name=subweb-unified-smoke-$(openssl rand -hex 6)
@@ -27,6 +28,27 @@ compose_files=$project_root/compose.yaml:$project_root/compose.test.yaml
 env_file=$temporary_directory/stack.env
 host_port=$(node -e 'const n=require("node:net");const s=n.createServer();s.listen(0,"127.0.0.1",()=>{process.stdout.write(String(s.address().port));s.close()})')
 ip_hash_secret=$(openssl rand -hex 32)
+linkvirel_api_token=$(openssl rand -hex 32)
+shortlink_redis_password=$(openssl rand -hex 32)
+linkvirel_env_file=$temporary_directory/linkvirel.env
+cat > "$linkvirel_env_file" <<EOF
+LINKVIREL_CORS_ENABLED=false
+LINKVIREL_PUBLIC_BASE_URLS='["https://short.test"]'
+LINKVIREL_REDIS_HOST=redis
+LINKVIREL_REDIS_PORT=6379
+LINKVIREL_REDIS_DB=0
+LINKVIREL_REDIS_PASSWORD=$shortlink_redis_password
+LINKVIREL_PORT=28765
+LINKVIREL_API_TOKEN=$linkvirel_api_token
+LINKVIREL_SHORT_TTL_SECS=60
+LINKVIREL_REDIRECT_STATUS=302
+LINKVIREL_CACHE_CAPACITY=5000
+LINKVIREL_REDIS_CONNECTIONS=2
+LINKVIREL_REDIS_MAX_INFLIGHT=256
+LINKVIREL_MAX_CONCURRENT_REQUESTS=512
+LINKVIREL_LOG_FILTER=warn,linkvirel=info
+EOF
+chmod 0444 "$linkvirel_env_file"
 
 cleanup() {
   COMPOSE_FILE=$compose_files COMPOSE_ENV_FILES=$env_file COMPOSE_PROJECT_NAME=$project_name \
@@ -56,6 +78,8 @@ locked_images=$(node "$project_root/scripts/runtime-image-contract.mjs" env --lo
     'TURNSTILE_SITE_KEY=smoke-site-key' \
     'TURNSTILE_SECRET_KEY=smoke-secret-key' \
     'SHORT_LINK_TTL_SECONDS=60' \
+    "LINKVIREL_API_TOKEN=$linkvirel_api_token" \
+    "SHORTLINK_REDIS_PASSWORD=$shortlink_redis_password" \
     'CONVERSION_RATE_LIMIT=1' \
     'CONVERSION_RATE_WINDOW_SECONDS=60' \
     "SUBWEB_PORT=$host_port" \
@@ -67,6 +91,7 @@ chmod 0600 "$env_file"
 export COMPOSE_FILE="$compose_files"
 export COMPOSE_ENV_FILES="$env_file"
 export COMPOSE_PROJECT_NAME="$project_name"
+export LINKVIREL_ENV_FILE="$linkvirel_env_file"
 
 request() {
   host=$1
@@ -89,7 +114,11 @@ assert_status() {
 
 assert_services_healthy() {
   docker compose ps --status running --services | sort > "$temporary_directory/services"
-  printf '%s\n' gateway subconverter | sort > "$temporary_directory/expected-services"
+  if [ "$#" -gt 0 ]; then
+    printf '%s\n' "$@" | sort > "$temporary_directory/expected-services"
+  else
+    printf '%s\n' gateway linkvirel redis subconverter | sort > "$temporary_directory/expected-services"
+  fi
   cmp -s "$temporary_directory/services" "$temporary_directory/expected-services" \
     || fail 'unexpected service inventory or unhealthy service.'
 }
@@ -151,9 +180,10 @@ chmod 0600 "$env_file"
 export COMPOSE_FILE="$compose_files"
 export COMPOSE_ENV_FILES="$env_file"
 export COMPOSE_PROJECT_NAME="$project_name"
+export LINKVIREL_ENV_FILE="$linkvirel_env_file"
 
 docker compose up -d --build --remove-orphans --wait >/dev/null
-assert_services_healthy
+assert_services_healthy gateway subconverter
 assert_status "$(request app.test GET /healthz)" 200 'disabled profile health check'
 assert_status "$(request app.test GET /short-api/links)" 404 'disabled profile short-link route'
 

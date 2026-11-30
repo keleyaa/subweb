@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/keleyaa/subweb/services/gateway/internal/config"
-	"github.com/keleyaa/subweb/services/gateway/internal/myurls"
+	"github.com/keleyaa/subweb/services/gateway/internal/privacy"
 	"github.com/keleyaa/subweb/services/gateway/internal/ratelimit"
 )
 
@@ -22,11 +22,11 @@ func TestBuildServersRoutesAppAndShortLinksToOneUpstream(t *testing.T) {
 	var appHeaders, shortHeaders http.Header
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch {
-		case request.Method == http.MethodPost && request.URL.Path == "/api/links":
+		case request.Method == http.MethodPost && request.URL.Path == "/api/short":
 			appHeaders = request.Header.Clone()
 			writer.Header().Set("Content-Type", "application/json")
 			writer.WriteHeader(http.StatusCreated)
-			_, _ = writer.Write([]byte(`{"code":"Ab3dE9_x","shortUrl":"https://short.example.test/Ab3dE9_x"}`))
+			_, _ = writer.Write([]byte(`{"Code":1,"ShortUrl":"https://short.example.test/Ab3dE9_x"}`))
 		case request.Method == http.MethodGet && request.URL.Path == "/Ab3dE9_x":
 			shortHeaders = request.Header.Clone()
 			writer.Header().Set("Location", "https://destination.example.test/subscription")
@@ -47,7 +47,7 @@ func TestBuildServersRoutesAppAndShortLinksToOneUpstream(t *testing.T) {
 	defer closeAllServers(servers.all)
 	server := servers.public
 
-	appRequest := httptest.NewRequest(http.MethodPost, "http://"+cfg.AppDomain+"/short-api/links", strings.NewReader(`{"url":"https://source.example.test/sub"}`))
+	appRequest := httptest.NewRequest(http.MethodPost, "http://"+cfg.AppDomain+"/short-api/links", strings.NewReader(`{"url":"https://1.1.1.1/sub"}`))
 	appRequest.Host = cfg.AppDomain
 	appRequest.RemoteAddr = "198.51.100.10:1234"
 	appRequest.Header.Set("Content-Type", "application/json")
@@ -70,22 +70,15 @@ func TestBuildServersRoutesAppAndShortLinksToOneUpstream(t *testing.T) {
 		t.Fatalf("short status = %d, want %d; body=%q", shortResponse.Code, http.StatusFound, shortResponse.Body.String())
 	}
 
+	if got := appHeaders.Get("Authorization"); got != "Bearer test-token" {
+		t.Fatalf("create Authorization = %q, want the Linkvirel token", got)
+	}
 	for name, headers := range map[string]http.Header{"app": appHeaders, "short": shortHeaders} {
-		for header, want := range map[string]string{
-			"X-Forwarded-For":   "198.51.100.10",
-			"X-Forwarded-Proto": "https",
-			"X-Real-IP":         "198.51.100.10",
-		} {
-			if got := headers.Get(header); got != want {
-				t.Fatalf("%s %s = %q, want %q", name, header, got, want)
+		for _, header := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP"} {
+			if got := headers.Get(header); got != "" {
+				t.Fatalf("%s %s = %q, want no client identity forwarded to Linkvirel", name, header, got)
 			}
 		}
-	}
-	if got := appHeaders.Get("X-Forwarded-Host"); got != cfg.AppDomain {
-		t.Fatalf("app X-Forwarded-Host = %q, want %q", got, cfg.AppDomain)
-	}
-	if got := shortHeaders.Get("X-Forwarded-Host"); got != cfg.ShortDomain {
-		t.Fatalf("short X-Forwarded-Host = %q, want %q", got, cfg.ShortDomain)
 	}
 	for _, testCase := range []struct {
 		host, method, path string
@@ -106,24 +99,42 @@ func TestBuildServersRoutesAppAndShortLinksToOneUpstream(t *testing.T) {
 			t.Fatalf("%s %s %s status = %d, want %d", testCase.host, testCase.method, testCase.path, response.Code, testCase.status)
 		}
 	}
-	for _, name := range []string{"Authorization", "Cookie", "Origin"} {
+	if got := appHeaders.Get("Authorization"); got != "Bearer test-token" {
+		t.Fatalf("app Authorization = %q, want only the Linkvirel token", got)
+	}
+	for _, name := range []string{"Cookie", "Origin"} {
 		if got := appHeaders.Get(name); got != "" {
 			t.Fatalf("app %s = %q, want empty", name, got)
 		}
 	}
 }
 
-func TestReadinessRequiresOneMyURLsInstanceWhenShortLinksAreEnabled(t *testing.T) {
+func TestReadinessProbesLinkvirelWhenShortLinksAreEnabled(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable} {
 		upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-			if request.URL.Path != "/health/live" {
+			if request.URL.Path != "/api/readyz" {
 				t.Errorf("health path = %q", request.URL.Path)
 			}
 			writer.WriteHeader(status)
 		}))
 		cfg := testGatewayConfig(t, upstream.URL, true)
-		readiness := readinessFunc(cfg, pingableCounterStore{CounterStore: ratelimit.NewMemoryStore()}, myurls.NewHTTPClient(mustParseURL(t, upstream.URL), nil))
-		err := readiness(context.Background())
+		hasher, err := privacy.NewIPHasher([]byte("0123456789abcdef0123456789abcdef"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		client, closeLinks, counter := buildShortLinkClient(
+			cfg,
+			ratelimit.NewMemoryStore(),
+			http.DefaultTransport,
+			hasher,
+			gatewayURLPolicy{resolver: net.DefaultResolver, timeout: time.Second},
+		)
+		if client == nil {
+			t.Fatal("buildShortLinkClient() returned no client")
+		}
+		readiness := readinessFunc(cfg, counter, client)
+		err = readiness(context.Background())
+		closeLinks()
 		upstream.Close()
 		if (err == nil) != (status == http.StatusOK) {
 			t.Fatalf("status %d readiness error = %v", status, err)
@@ -262,10 +273,9 @@ func (resolver resolverFunc) LookupNetIP(ctx context.Context, network, host stri
 
 func TestBuildServersDisablesShortLinkDependencies(t *testing.T) {
 	cfg := testGatewayConfig(t, "", false)
-	cfg.RedisURL = "not a Redis URL"
-	cfg.RedisPassword = ""
 	cfg.IPHashSecret = nil
-	cfg.MyURLsUpstream = nil
+	cfg.LinkvirelUpstream = nil
+	cfg.LinkvirelAPIToken = ""
 
 	servers, closeResources, err := buildServers(cfg, nil)
 	if err != nil {
@@ -313,12 +323,11 @@ func testGatewayConfig(t *testing.T, upstream string, shortLinksEnabled bool) co
 		APIURL:                        parseURL("https://api.example.test"),
 		ShortLinksEnabled:             shortLinksEnabled,
 		CustomBackendEnabled:          true,
-		RedisURL:                      "redis://127.0.0.1:6379/1",
-		RedisPassword:                 "test-password",
+		LinkvirelAPIToken:             "test-token",
 		IPHashSecret:                  []byte("0123456789abcdef0123456789abcdef"),
 		TurnstileSiteKey:              "site-key",
 		SubConverterUpstream:          parseURL("http://subconverter:25500"),
-		MyURLsUpstream:                parseURL(upstream),
+		LinkvirelUpstream:             parseURL(upstream),
 		ConversionRateLimit:           10,
 		ConversionRateWindow:          time.Minute,
 		ConversionMaxRequestBytes:     16 * 1024,
@@ -345,7 +354,11 @@ func TestBuildServersAddsRestrictedEgressOnlyWhenShortLinksAreEnabled(t *testing
 		{shortLinksEnabled: true, wantServers: 3},
 		{shortLinksEnabled: false, wantServers: 2},
 	} {
-		cfg := testGatewayConfig(t, "", testCase.shortLinksEnabled)
+		upstream := ""
+		if testCase.shortLinksEnabled {
+			upstream = "http://linkvirel:28765"
+		}
+		cfg := testGatewayConfig(t, upstream, testCase.shortLinksEnabled)
 		servers, closeResources, err := buildServers(cfg, nil)
 		if err != nil {
 			t.Fatal(err)

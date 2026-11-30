@@ -1,6 +1,5 @@
 #!/bin/sh
 set -eu
-umask 077
 
 # shellcheck source=lib.sh
 . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/lib.sh"
@@ -15,15 +14,15 @@ done
 
 [ -n "$backup" ] || operations_fail '--backup is required.'
 require_absolute_regular_file "$backup" 'backup'
-[ "$(head -c 16 "$backup" 2>/dev/null || true)" = 'SQLite format 3' ] \
-  || operations_fail 'backup is not a SQLite short-link database.'
+[ "$(head -c 5 "$backup" 2>/dev/null || true)" = 'REDIS' ] \
+  || operations_fail 'backup is not a Redis RDB file.'
 require_docker
 
-cd "$operations_project_root"
-compose run --rm --no-deps \
-  -v "$backup":/backup/input:ro \
-  gateway --verify-links \
-  -db /backup/input >/dev/null \
-  || operations_fail 'short-link database integrity verification failed.'
+redis_image=$(operations_env_value REDIS_IMAGE)
+run_docker_environment docker run --rm \
+  -v "$backup":/backup/dump.rdb:ro \
+  --entrypoint redis-check-rdb \
+  "$redis_image" /backup/dump.rdb >/dev/null \
+  || operations_fail 'RDB integrity verification failed.'
 
 printf 'Short-link backup verified.\n'

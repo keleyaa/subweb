@@ -12,7 +12,7 @@ const defaultLockPath = process.env.VERSION_LOCK_FILE || fileURLToPath(
 );
 const fullProfile = {
   composeFile: 'compose.yaml',
-  services: ['gateway', 'subconverter'],
+  services: ['gateway', 'linkvirel', 'redis', 'subconverter'],
   shortLinksEnabled: true,
 };
 const disabledProfile = {
@@ -53,6 +53,9 @@ const readinessEnvironment = (profile, lock) => ({
   API_URL: 'https://api.readiness.test',
   CUSTOM_BACKEND_ENABLED: 'true',
   IP_HASH_SECRET: 'readiness-hash-placeholder',
+  LINKVIREL_API_TOKEN: 'readiness-linkvirel-token',
+  SHORTLINK_REDIS_PASSWORD: 'readiness-redis-password',
+  SHORT_LINK_TTL_SECONDS: '7776000',
   SHORT_DOMAIN: 'short.readiness.test',
   SHORT_LINKS_ENABLED: String(profile.shortLinksEnabled),
   SUBWEB_IMAGE: readinessGatewayImage,
@@ -190,6 +193,16 @@ const allowedServiceFields = {
     'healthcheck', 'image', 'logging', 'networks', 'ports', 'read_only',
     'restart', 'security_opt', 'stop_grace_period', 'user', 'volumes',
   ]),
+  linkvirel: new Set([
+    'cap_drop', 'command', 'depends_on', 'entrypoint', 'environment', 'healthcheck', 'image', 'logging',
+    'mem_limit', 'networks', 'read_only', 'restart', 'security_opt',
+    'stop_grace_period', 'user', 'volumes',
+  ]),
+  redis: new Set([
+    'cap_add', 'cap_drop', 'command', 'entrypoint', 'environment', 'healthcheck', 'image',
+    'logging', 'mem_limit', 'networks', 'read_only', 'restart', 'security_opt',
+    'stop_grace_period', 'user', 'volumes',
+  ]),
   subconverter: new Set([
     'cap_add', 'cap_drop', 'command', 'depends_on', 'entrypoint', 'environment',
     'healthcheck', 'image', 'logging', 'networks', 'read_only', 'restart',
@@ -206,12 +219,15 @@ const allowedEnvironmentNames = {
     'CONVERSION_RATE_WINDOW_SECONDS', 'CONVERSION_REQUEST_TIMEOUT_MS',
     'CUSTOM_BACKEND_ENABLED', 'EGRESS_ALLOWED_HOSTS', 'EGRESS_LISTEN_ADDR',
     'EGRESS_RESTRICTED_LISTEN_ADDR', 'IP_HASH_SECRET', 'LISTEN_ADDR',
-    'LOG_LEVEL', 'SHORT_DOMAIN', 'SHORT_LINKS_ENABLED', 'SHORT_LINK_DB_PATH',
+    'LOG_LEVEL', 'SHORT_DOMAIN', 'SHORT_LINKS_ENABLED',
     'SHORT_LINK_TTL_SECONDS', 'SHORT_LINK_CREATE_LIMIT_10M',
     'SHORT_LINK_DAILY_LIMIT', 'SHORT_LINK_RESOLVE_LIMIT_10S',
+    'LINKVIREL_UPSTREAM', 'LINKVIREL_API_TOKEN',
     'SUBCONVERTER_UPSTREAM', 'TRUSTED_PROXY_CIDR', 'TURNSTILE_ENABLED',
     'TURNSTILE_SECRET_KEY', 'TURNSTILE_SITE_KEY', 'TURNSTILE_TIMEOUT_MS', 'TZ',
   ]),
+  linkvirel: new Set(['TZ']),
+  redis: new Set(['TZ']),
   subconverter: new Set([
     'HTTPS_PROXY', 'MANAGED_CONFIG_PREFIX', 'NO_PROXY',
     'SUBCONVERTER_ALLOW_PUBLIC_UPLOAD', 'SUBCONVERTER_SECURITY_PROFILE', 'TZ',
@@ -225,10 +241,17 @@ const dependsOn = (service, dependency) => {
   return isRecord(dependencies) ? dependencies[dependency] : undefined;
 };
 
-const expectedNetworks = () => ({
-  gateway: ['default', 'subconverter-egress'],
-  subconverter: ['subconverter-egress'],
-});
+const expectedNetworks = (profile) => (profile.shortLinksEnabled
+  ? {
+      gateway: ['default', 'shortlink', 'subconverter-egress'],
+      linkvirel: ['shortlink', 'shortlink-redis'],
+      redis: ['shortlink-redis'],
+      subconverter: ['subconverter-egress'],
+    }
+  : {
+      gateway: ['default', 'subconverter-egress'],
+      subconverter: ['subconverter-egress'],
+    });
 
 export const verifyRenderedCompose = (rendered, profile, lock, errors, environment) => {
   const services = isRecord(rendered?.services) ? rendered.services : {};
@@ -282,7 +305,7 @@ export const verifyRenderedCompose = (rendered, profile, lock, errors, environme
   }
 
   const authorizedSubconverterCapabilities = ['CHOWN', 'SETGID', 'SETUID'];
-  for (const [serviceName, networks] of Object.entries(expectedNetworks())) {
+  for (const [serviceName, networks] of Object.entries(expectedNetworks(profile))) {
     const service = services[serviceName];
     const unexpectedFields = Object.keys(service ?? {}).filter(
       (field) => !allowedServiceFields[serviceName]?.has(field),
@@ -302,7 +325,7 @@ export const verifyRenderedCompose = (rendered, profile, lock, errors, environme
       errors,
     );
     const capabilities = Array.isArray(service?.cap_add) ? [...service.cap_add].sort() : [];
-    const isAuthorizedSubconverterBootstrap = serviceName === 'subconverter'
+    const isAuthorizedSubconverterBootstrap = (serviceName === 'subconverter' || serviceName === 'redis')
       && service?.user === '0:0'
       && JSON.stringify(capabilities) === JSON.stringify(authorizedSubconverterCapabilities);
     check(
@@ -311,7 +334,7 @@ export const verifyRenderedCompose = (rendered, profile, lock, errors, environme
       errors,
     );
     check(
-      serviceName === 'subconverter'
+      serviceName === 'subconverter' || serviceName === 'redis'
         ? service?.user === '0:0'
         : /^[1-9][0-9]*:[1-9][0-9]*$/u.test(String(service?.user ?? '')),
       `${serviceName} runtime user is invalid`,
@@ -337,8 +360,16 @@ export const verifyRenderedCompose = (rendered, profile, lock, errors, environme
   }
 
   const images = resolveRuntimeImages(lock);
-  const expectedImages = { subconverter: images.SUBCONVERTER_IMAGE };
-  const internalNetworks = ['subconverter-egress'];
+  const expectedImages = profile.shortLinksEnabled
+    ? {
+        linkvirel: images.LINKVIREL_IMAGE,
+        redis: images.REDIS_IMAGE,
+        subconverter: images.SUBCONVERTER_IMAGE,
+      }
+    : { subconverter: images.SUBCONVERTER_IMAGE };
+  const internalNetworks = profile.shortLinksEnabled
+    ? ['shortlink', 'shortlink-redis', 'subconverter-egress']
+    : ['subconverter-egress'];
   for (const network of internalNetworks) {
     check(rendered?.networks?.[network]?.internal === true, `${network} must be an internal network`, errors);
   }
@@ -352,8 +383,14 @@ export const verifyRenderedCompose = (rendered, profile, lock, errors, environme
       errors,
     );
     check(
-      environmentValue(gateway, 'SHORT_LINK_DB_PATH') === '/data/links.db',
-      'gateway short-link database path is invalid',
+      environmentValue(gateway, 'LINKVIREL_UPSTREAM') === 'http://linkvirel:28765',
+      'gateway Linkvirel upstream is invalid',
+      errors,
+    );
+    check(
+      typeof environmentValue(gateway, 'LINKVIREL_API_TOKEN') === 'string'
+        && environmentValue(gateway, 'LINKVIREL_API_TOKEN').length > 0,
+      'gateway Linkvirel token is missing',
       errors,
     );
     check(
@@ -380,23 +417,24 @@ export const verifyRenderedCompose = (rendered, profile, lock, errors, environme
     );
     check(
       environmentValue(gateway, 'MYURLS_UPSTREAM') === undefined
-        && environmentValue(gateway, 'REDIS_URL') === undefined,
-      'the embedded profile must not configure MyUrls or Redis',
+        && environmentValue(gateway, 'REDIS_URL') === undefined
+        && environmentValue(gateway, 'SHORT_LINK_DB_PATH') === undefined,
+      'the Linkvirel profile must not configure MyUrls, Redis, or SQLite',
       errors,
     );
-    const gatewayVolumes = Array.isArray(gateway?.volumes) ? gateway.volumes : [];
+    const redisVolumes = Array.isArray(services.redis?.volumes) ? services.redis.volumes : [];
     check(
-      gatewayVolumes.some((volume) => (isRecord(volume)
-        ? volume.source === 'links-data'
-        : String(volume).startsWith('links-data:'))),
-      'gateway must mount the links-data volume',
+      redisVolumes.some((volume) => (isRecord(volume)
+        ? volume.source === 'redis-data'
+        : String(volume).startsWith('redis-data:'))),
+      'redis must mount the redis-data volume',
       errors,
     );
   } else {
     for (const name of [
       'EGRESS_RESTRICTED_LISTEN_ADDR', 'IP_HASH_SECRET', 'SHORT_DOMAIN',
       'SHORT_LINK_DB_PATH', 'TURNSTILE_ENABLED', 'TURNSTILE_SECRET_KEY',
-      'TURNSTILE_SITE_KEY',
+      'TURNSTILE_SITE_KEY', 'LINKVIREL_UPSTREAM', 'LINKVIREL_API_TOKEN',
     ]) {
       check(
         environmentValue(gateway, name) === undefined,

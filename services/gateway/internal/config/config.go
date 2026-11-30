@@ -66,12 +66,11 @@ type Config struct {
 	ShortLinksEnabled             bool
 	CustomBackendEnabled          bool
 	TrustedProxyCIDR              *net.IPNet
-	RedisURL                      string
-	RedisPassword                 string
 	IPHashSecret                  []byte
 	TurnstileSiteKey              string
 	SubConverterUpstream          *url.URL
-	MyURLsUpstream                *url.URL
+	LinkvirelUpstream             *url.URL
+	LinkvirelAPIToken             string
 	ConversionRateLimit           int
 	ConversionRateWindow          time.Duration
 	ConversionMaxRequestBytes     int64
@@ -82,10 +81,6 @@ type Config struct {
 	ConversionMaxConcurrency      int
 	ConversionMaxConcurrencyPerIP int
 
-	// EmbeddedShortLinks is true when the Gateway serves short links from its
-	// own SQLite store instead of the external MyUrls service.
-	EmbeddedShortLinks     bool
-	ShortLinkDBPath        string
 	ShortLinkTTL           time.Duration
 	ShortLinkCreateLimit   int
 	ShortLinkCreateWindow  time.Duration
@@ -186,7 +181,11 @@ func Load(getenv func(string) string) (Config, error) {
 		if err != nil {
 			return Config{}, err
 		}
-		myURLsUpstream, err := loadOptionalHTTPURL("MYURLS_UPSTREAM", getenv("MYURLS_UPSTREAM"))
+		linkvirelUpstream, err := loadHTTPURL("LINKVIREL_UPSTREAM", getenv("LINKVIREL_UPSTREAM"))
+		if err != nil {
+			return Config{}, err
+		}
+		linkvirelToken, err := required("LINKVIREL_API_TOKEN", getenv("LINKVIREL_API_TOKEN"))
 		if err != nil {
 			return Config{}, err
 		}
@@ -201,31 +200,15 @@ func Load(getenv func(string) string) (Config, error) {
 				return Config{}, err
 			}
 			cfg.TurnstileSiteKey = turnstileSiteKey
+			turnstileSecretKey, err := required("TURNSTILE_SECRET_KEY", getenv("TURNSTILE_SECRET_KEY"))
+			if err != nil {
+				return Config{}, err
+			}
+			cfg.TurnstileSecretKey = turnstileSecretKey
 		}
 		cfg.IPHashSecret = ipHashSecret
-		cfg.MyURLsUpstream = myURLsUpstream
-		cfg.EmbeddedShortLinks = myURLsUpstream == nil
-
-		if cfg.EmbeddedShortLinks {
-			if turnstileEnabled {
-				turnstileSecretKey, err := required("TURNSTILE_SECRET_KEY", getenv("TURNSTILE_SECRET_KEY"))
-				if err != nil {
-					return Config{}, err
-				}
-				cfg.TurnstileSecretKey = turnstileSecretKey
-			}
-		} else {
-			redisURL, err := loadRedisURL(getenv("REDIS_URL"))
-			if err != nil {
-				return Config{}, err
-			}
-			redisPassword, err := required("REDIS_PASSWORD", getenv("REDIS_PASSWORD"))
-			if err != nil {
-				return Config{}, err
-			}
-			cfg.RedisURL = redisURL
-			cfg.RedisPassword = redisPassword
-		}
+		cfg.LinkvirelUpstream = linkvirelUpstream
+		cfg.LinkvirelAPIToken = linkvirelToken
 
 		if err := loadShortLinkOptions(&cfg, getenv); err != nil {
 			return Config{}, err
@@ -389,15 +372,6 @@ func loadOptionalHTTPURL(name, value string) (*url.URL, error) {
 }
 
 func loadShortLinkOptions(cfg *Config, getenv func(string) string) error {
-	dbPath := strings.TrimSpace(getenv("SHORT_LINK_DB_PATH"))
-	if dbPath == "" {
-		dbPath = defaultShortLinkDBPath
-	}
-	if !strings.HasPrefix(dbPath, "/") {
-		return fmt.Errorf("SHORT_LINK_DB_PATH must be an absolute path")
-	}
-	cfg.ShortLinkDBPath = dbPath
-
 	ttlSeconds, err := loadPositiveInt(getenv, "SHORT_LINK_TTL_SECONDS", defaultShortLinkTTLSeconds, maxShortLinkTTLSeconds)
 	if err != nil {
 		return err

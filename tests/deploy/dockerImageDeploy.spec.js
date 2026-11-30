@@ -8,7 +8,7 @@ const repositoryRoot = new URL('../../', import.meta.url);
 const temporaryDirectories = [];
 
 const lockedImages = {
-  subconverter: 'ghcr.io/aethersailor/subconverter-extended:v1.9.4@sha256:8e067383d26d6f3580e9255e13f11a83fd3500e9a3380eb69ae99af54c29f423',
+  subconverter: 'ghcr.io/aethersailor/subconverter-extended:v1.11.12@sha256:e2dc3ec6de26e5a1b239157639cc0f7f208fc3db38789c46e417d04201dda698',
 };
 const releaseVersion = 'v1.2.3';
 const releaseDigest = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
@@ -30,6 +30,8 @@ const composeInterpolationVariables = [
   'MYURLS_LOG_LEVEL', 'MYURLS_NETWORK_SUBNET', 'MYURLS_TRUST_PROXY_CIDR',
   'REDIS_IMAGE', 'REDIS_PASSWORD', 'SHORT_DOMAIN', 'SHORT_LINKS_ENABLED',
   'SUBCONVERTER_IMAGE', 'SUBWEB_IMAGE', 'SUBWEB_PORT', 'TRUSTED_PROXY_CIDR',
+  'LINKVIREL_IMAGE', 'LINKVIREL_API_TOKEN', 'LINKVIREL_ENV_FILE',
+  'SHORTLINK_REDIS_PASSWORD', 'SHORT_LINK_DB_PATH', 'SHORT_LINK_TTL_SECONDS',
   'TURNSTILE_SECRET_KEY', 'TURNSTILE_SITE_KEY',
 ];
 
@@ -37,14 +39,16 @@ const enabledCompose = {
   networks: {
     default: {},
     'subconverter-egress': { internal: true },
+    shortlink: { internal: true },
+    'shortlink-redis': { internal: true },
   },
   services: {
     gateway: {
       image: dockerHubImage,
       ports: [{ host_ip: '127.0.0.1', published: '18080', target: 8080 }],
-      networks: { default: {}, 'subconverter-egress': {} },
+      networks: { default: {}, 'subconverter-egress': {}, shortlink: {} },
       user: '65532:65532', read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'],
-      volumes: [{ type: 'volume', source: 'links-data', target: '/data' }],
+      depends_on: { linkvirel: { condition: 'service_healthy', restart: true } },
       environment: {
         EGRESS_LISTEN_ADDR: '0.0.0.0:25502',
         EGRESS_RESTRICTED_LISTEN_ADDR: '0.0.0.0:25503',
@@ -52,11 +56,29 @@ const enabledCompose = {
         SHORT_LINKS_ENABLED: 'true',
         APP_DOMAIN: 'app.example.com',
         SHORT_DOMAIN: 'short.example.com',
-        SHORT_LINK_DB_PATH: '/data/links.db',
+        LINKVIREL_UPSTREAM: 'http://linkvirel:28765',
+        LINKVIREL_API_TOKEN: 'linkvirel-token',
+        SHORT_LINK_TTL_SECONDS: '7776000',
         TURNSTILE_ENABLED: 'true',
         TURNSTILE_SITE_KEY: 'site-key',
         TURNSTILE_SECRET_KEY: 'secret-key',
       },
+    },
+    linkvirel: {
+      image: 'docker.io/keleyaa/linkvirel:v1.0.0@sha256:7e0026510aa3a9ff99571b9facf896fc420865d1e3b98f0c4e76deecdaed0927',
+      user: '65532:65532', mem_limit: '67108864',
+      networks: { shortlink: {}, 'shortlink-redis': {} },
+      depends_on: { redis: { condition: 'service_healthy', restart: true } },
+      healthcheck: { test: ['CMD', '/usr/local/bin/Linkvirel', '--healthcheck'] },
+      read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'],
+    },
+    redis: {
+      image: 'docker.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483',
+      user: '0:0', cap_add: ['CHOWN', 'SETUID', 'SETGID'], mem_limit: '335544320',
+      command: ['redis-server', '--requirepass', 'redis-password'],
+      networks: { 'shortlink-redis': {} },
+      healthcheck: { test: ['CMD', 'redis-cli', 'ping'] },
+      read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'],
     },
     subconverter: {
       image: lockedImages.subconverter, networks: { 'subconverter-egress': {} }, user: '101:101',
@@ -150,7 +172,7 @@ process.stdout.write(JSON.stringify({
 }
 if [ "$1" = compose ] && [ "$2" = version ]; then exit 0; fi
 if [ "$1" = compose ] && [ -f "$root/capture-compose-env" ]; then
-  printf 'COMPOSE_IMAGE_ENV=REDIS_IMAGE:%s;SUBCONVERTER_IMAGE:%s;MYURLS_IMAGE:%s\\n' "\${REDIS_IMAGE-unset}" "\${SUBCONVERTER_IMAGE-unset}" "\${MYURLS_IMAGE-unset}" >> "$root/docker.log"
+  printf 'COMPOSE_IMAGE_ENV=LINKVIREL_IMAGE:%s;REDIS_IMAGE:%s;SUBCONVERTER_IMAGE:%s\\n' "\${LINKVIREL_IMAGE-unset}" "\${REDIS_IMAGE-unset}" "\${SUBCONVERTER_IMAGE-unset}" >> "$root/docker.log"
   printf 'COMPOSE_HOST_ENV=DOCKER_HOST:%s;DOCKER_CONFIG:%s;HTTPS_PROXY:%s\\n' "\${DOCKER_HOST-unset}" "\${DOCKER_CONFIG-unset}" "\${HTTPS_PROXY-unset}" >> "$root/docker.log"
 fi
 if [ "$1" = compose ] && [ -f "$root/capture-subweb-image" ]; then
@@ -303,7 +325,7 @@ describe('Docker image quick deployment', () => {
 
     expect(imageEnvironmentLines).toHaveLength(5);
     expect(imageEnvironmentLines).toEqual(Array(5).fill(
-      'COMPOSE_IMAGE_ENV=REDIS_IMAGE:unset;SUBCONVERTER_IMAGE:unset;MYURLS_IMAGE:unset',
+      'COMPOSE_IMAGE_ENV=LINKVIREL_IMAGE:unset;REDIS_IMAGE:unset;SUBCONVERTER_IMAGE:unset',
     ));
     expect(hostEnvironmentLines).toEqual(Array(5).fill(
       `COMPOSE_HOST_ENV=DOCKER_HOST:tcp://docker.example:2376;DOCKER_CONFIG:${root};HTTPS_PROXY:unset`,
@@ -319,9 +341,10 @@ describe('Docker image quick deployment', () => {
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
      const environment = await readFile(join(root, '.env'), 'utf8');
      expect(environment).toContain(`SUBWEB_IMAGE=${image}\n`);
-     expect(environment).toContain('SUBCONVERTER_IMAGE=ghcr.io/aethersailor/subconverter-extended:v1.9.4@sha256:8e067383d26d6f3580e9255e13f11a83fd3500e9a3380eb69ae99af54c29f423\n');
+     expect(environment).toContain('SUBCONVERTER_IMAGE=ghcr.io/aethersailor/subconverter-extended:v1.11.12@sha256:e2dc3ec6de26e5a1b239157639cc0f7f208fc3db38789c46e417d04201dda698\n');
      expect(environment).not.toContain('MYURLS_IMAGE=');
-     expect(environment).not.toContain('REDIS_IMAGE=');
+     expect(environment).toContain('REDIS_IMAGE=');
+     expect(environment).toContain('LINKVIREL_IMAGE=');
     const dockerLog = await readFile(join(root, 'docker.log'), 'utf8');
     expect(dockerLog.trim().split('\n')).toEqual([
       'compose version',
@@ -506,7 +529,11 @@ SUBWEB_IMAGE=${dockerHubImage}
 TURNSTILE_SITE_KEY=test-site-key
 TURNSTILE_SECRET_KEY=test-secret-key
 IP_HASH_SECRET=${'a'.repeat(64)}
-REDIS_PASSWORD=${'b'.repeat(64)}
+LINKVIREL_API_TOKEN=${'c'.repeat(64)}
+SHORTLINK_REDIS_PASSWORD=${'d'.repeat(64)}
+SHORT_LINK_TTL_SECONDS=7776000
+LINKVIREL_IMAGE=docker.io/keleyaa/linkvirel:v1.0.0@sha256:7e0026510aa3a9ff99571b9facf896fc420865d1e3b98f0c4e76deecdaed0927
+REDIS_IMAGE=docker.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
 EOF
 `);
     await chmod(join(root, 'scripts/configure.sh'), 0o755);

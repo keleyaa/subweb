@@ -1,6 +1,6 @@
 # 本地开发
 
-本地开发使用 Docker Compose 启动真实的统一 Gateway 与 SubConverter，再由 Vite 提供前端开发服务器；短链存储在 Gateway 的本地 SQLite 卷中。首次使用时：
+本地开发使用 Docker Compose 启动真实的统一 Gateway 与 SubConverter，再由 Vite 提供前端开发服务器；短链存储在 Gateway 的本地 Redis DB 0 卷中。首次使用时：
 
 ```sh
 git clone https://github.com/keleyaa/subweb.git
@@ -49,7 +49,7 @@ npm run verify:local
 npm run dev:stop
 ```
 
-不要在其他项目目录执行这些命令。`verify:local` 通过 Vite `/short-api` 代理创建短链，并通过本地 SHORT 端口验证重定向。短链测试数据保存在本地 `links-data` volume；`dev:stop` 只停止容器，不删除 volume。
+不要在其他项目目录执行这些命令。`verify:local` 通过 Vite `/short-api` 代理创建短链，并通过本地 SHORT 端口验证重定向。短链测试数据保存在本地 `redis-data` volume；`dev:stop` 只停止容器，不删除 volume。
 
 ## 地址与边界
 

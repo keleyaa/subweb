@@ -29,8 +29,9 @@ services:
       EGRESS_ALLOWED_HOSTS: "${EGRESS_ALLOWED_HOSTS:-challenges.cloudflare.com}"
       SHORT_DOMAIN: "${SHORT_DOMAIN:?Set SHORT_DOMAIN with scripts/configure.sh}"
       SHORT_LINKS_ENABLED: "true"
-      # The embedded short-link store: no external MyUrls or Redis process.
-      SHORT_LINK_DB_PATH: /data/links.db
+      # Linkvirel owns short-link storage.
+      LINKVIREL_UPSTREAM: "http://linkvirel:28765"
+      LINKVIREL_API_TOKEN: "${LINKVIREL_API_TOKEN:?set by configure.sh}"
       SHORT_LINK_TTL_SECONDS: "${SHORT_LINK_TTL_SECONDS:-7776000}"
       SHORT_LINK_CREATE_LIMIT_10M: "${SHORT_LINK_CREATE_LIMIT_10M:-20}"
       SHORT_LINK_DAILY_LIMIT: "${SHORT_LINK_DAILY_LIMIT:-100}"
@@ -40,18 +41,100 @@ services:
       TURNSTILE_SITE_KEY: "${TURNSTILE_SITE_KEY:?Set TURNSTILE_SITE_KEY with scripts/configure.sh}"
       TURNSTILE_SECRET_KEY: "${TURNSTILE_SECRET_KEY:?Set TURNSTILE_SECRET_KEY with scripts/configure.sh}"
       TURNSTILE_TIMEOUT_MS: "2500"
-    volumes:
-      - links-data:/data
+    networks:
+      default: {}
+      subconverter-egress: {}
+      shortlink: {}
+    depends_on:
+      linkvirel:
+        condition: service_healthy
+        restart: true
 
   subconverter:
     extends:
       file: compose.common-services.yaml
       service: subconverter
 
+  linkvirel:
+    <<: *runtime-security
+    image: "${LINKVIREL_IMAGE:?run scripts/configure.sh}"
+    user: "65532:65532"
+    mem_limit: "${LINKVIREL_MEM_LIMIT:-64m}"
+    environment:
+      <<: *runtime-environment
+    volumes:
+      - type: bind
+        source: "${LINKVIREL_ENV_FILE:-./linkvirel.env}"
+        target: /app/.env
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      shortlink: {}
+      shortlink-redis: {}
+    depends_on:
+      redis:
+        condition: service_healthy
+        restart: true
+    healthcheck:
+      test:
+        - CMD
+        - /usr/local/bin/Linkvirel
+        - --env-file
+        - /app/.env
+        - --healthcheck
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  redis:
+    <<: *runtime-security
+    image: "${REDIS_IMAGE:?run scripts/configure.sh}"
+    user: "0:0"
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+    command:
+      - "--appendonly"
+      - "yes"
+      - "--appendfsync"
+      - "everysec"
+      - "--maxmemory"
+      - "${SHORTLINK_REDIS_MAXMEMORY:-256mb}"
+      - "--maxmemory-policy"
+      - "noeviction"
+      - "--requirepass"
+      - "${SHORTLINK_REDIS_PASSWORD:?set by configure.sh}"
+    mem_limit: "${REDIS_MEM_LIMIT:-320m}"
+    environment:
+      <<: *runtime-environment
+    networks:
+      shortlink-redis: {}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - redis-cli
+        - --no-auth-warning
+        - -a
+        - "${SHORTLINK_REDIS_PASSWORD:?set by configure.sh}"
+        - ping
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
 volumes:
-  links-data:
+  redis-data:
   subconverter-runtime:
 
 networks:
   subconverter-egress:
+    internal: true
+  shortlink:
+    internal: true
+  shortlink-redis:
     internal: true

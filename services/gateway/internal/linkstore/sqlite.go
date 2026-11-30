@@ -74,6 +74,64 @@ func (store *SQLiteStore) migrate(ctx context.Context) error {
 	return nil
 }
 
+// OpenSQLiteReadOnly opens an existing snapshot without migrating or writing it.
+func OpenSQLiteReadOnly(path string) (*SQLiteStore, error) {
+	if path == "" {
+		return nil, errors.New("linkstore: database path is required")
+	}
+	dsn := "file:" + path + "?mode=ro&immutable=1&_pragma=query_only(1)"
+	db, err := sql.Open(sqliteDriverName, dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	store := &SQLiteStore{db: db, now: time.Now}
+
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if version > sqliteSchemaVersion {
+		_ = db.Close()
+		return nil, errors.New("linkstore: database schema is newer than this binary")
+	}
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return store, nil
+}
+
+// Walk calls visit for every stored link, including expired rows.
+func (store *SQLiteStore) Walk(ctx context.Context, visit func(Link) error) error {
+	rows, err := store.db.QueryContext(ctx, "SELECT code, url, created_at, expires_at FROM links ORDER BY code")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			code      string
+			url       string
+			createdAt int64
+			expiresAt int64
+		)
+		if err := rows.Scan(&code, &url, &createdAt, &expiresAt); err != nil {
+			return err
+		}
+		link := Link{Code: code, URL: url, CreatedAt: time.Unix(createdAt, 0)}
+		if expiresAt != 0 {
+			link.ExpiresAt = time.Unix(expiresAt, 0)
+		}
+		if err := visit(link); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 // Create stores url under alias, or under a generated code when alias is empty.
 func (store *SQLiteStore) Create(ctx context.Context, url, alias string, expiresAt time.Time) (Link, error) {
 	if err := ctx.Err(); err != nil {

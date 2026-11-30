@@ -502,7 +502,29 @@ TURNSTILE_SECRET_KEY=$turnstile_secret_key
   else
     ip_hash_secret=$(generate_hex_secret) || fail 'Unable to generate IP_HASH_SECRET.'
   fi
+  if [ "$rotate_secrets" -eq 0 ] && [ -f "$env_file" ]; then
+    if linkvirel_api_token=$(load_existing_secret "$env_file" LINKVIREL_API_TOKEN); then
+      :
+    else
+      linkvirel_status=$?
+      [ "$linkvirel_status" -eq 1 ] || fail 'Existing LINKVIREL_API_TOKEN is duplicated or invalid.'
+      linkvirel_api_token=$(generate_hex_secret) || fail 'Unable to generate LINKVIREL_API_TOKEN.'
+    fi
+    if shortlink_redis_password=$(load_existing_secret "$env_file" SHORTLINK_REDIS_PASSWORD); then
+      :
+    else
+      shortlink_status=$?
+      [ "$shortlink_status" -eq 1 ] || fail 'Existing SHORTLINK_REDIS_PASSWORD is duplicated or invalid.'
+      shortlink_redis_password=$(generate_hex_secret) || fail 'Unable to generate SHORTLINK_REDIS_PASSWORD.'
+    fi
+  else
+    linkvirel_api_token=$(generate_hex_secret) || fail 'Unable to generate LINKVIREL_API_TOKEN.'
+    shortlink_redis_password=$(generate_hex_secret) || fail 'Unable to generate SHORTLINK_REDIS_PASSWORD.'
+  fi
   short_link_secrets="IP_HASH_SECRET=$ip_hash_secret
+LINKVIREL_API_TOKEN=$linkvirel_api_token
+SHORTLINK_REDIS_PASSWORD=$shortlink_redis_password
+SHORT_LINK_TTL_SECONDS=7776000
 "
 fi
 
@@ -510,7 +532,7 @@ fi
 # operator keeps in .env (log levels, conversion tunables, advanced egress
 # overrides) must survive a re-run verbatim: rebuilding the file from this
 # template used to drop them silently and revert them to the Compose defaults.
-managed_env_keys='APP_DOMAIN API_DOMAIN API_URL SUBWEB_PORT SHORT_LINKS_ENABLED CUSTOM_BACKEND_ENABLED SHORT_DOMAIN TRUSTED_PROXY_CIDR SUBCONVERTER_IMAGE SUBWEB_IMAGE TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY IP_HASH_SECRET'
+managed_env_keys='APP_DOMAIN API_DOMAIN API_URL SUBWEB_PORT SHORT_LINKS_ENABLED CUSTOM_BACKEND_ENABLED SHORT_DOMAIN TRUSTED_PROXY_CIDR LINKVIREL_IMAGE REDIS_IMAGE SUBCONVERTER_IMAGE SUBWEB_IMAGE TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY IP_HASH_SECRET LINKVIREL_API_TOKEN SHORTLINK_REDIS_PASSWORD SHORT_LINK_TTL_SECONDS'
 
 preserved_env_settings() {
   preserved_source=$1
@@ -551,5 +573,32 @@ CUSTOM_BACKEND_ENABLED=$custom_backend_enabled
 ${short_domain_setting}${trusted_proxy_setting}${image_settings}${runtime_image_settings}
 ${turnstile_settings}${short_link_secrets}${preserved_settings_block}
 EOF
+
+if [ "$short_links_enabled" = true ]; then
+  linkvirel_env_file=$(dirname -- "$env_file")/linkvirel.env
+  temporary_linkvirel_env=$linkvirel_env_file.tmp.$$
+  trap 'rm -f "$temporary_linkvirel_env"' 0
+  trap 'rm -f "$temporary_linkvirel_env"; exit 1' HUP INT TERM
+  cat > "$temporary_linkvirel_env" <<EOF
+LINKVIREL_CORS_ENABLED=false
+LINKVIREL_PUBLIC_BASE_URLS='["https://${short_domain}"]'
+LINKVIREL_REDIS_HOST=redis
+LINKVIREL_REDIS_PORT=6379
+LINKVIREL_REDIS_DB=0
+LINKVIREL_REDIS_PASSWORD=${shortlink_redis_password}
+LINKVIREL_PORT=28765
+LINKVIREL_API_TOKEN=${linkvirel_api_token}
+LINKVIREL_SHORT_TTL_SECS=7776000
+LINKVIREL_REDIRECT_STATUS=302
+LINKVIREL_CACHE_CAPACITY=5000
+LINKVIREL_REDIS_CONNECTIONS=2
+LINKVIREL_REDIS_MAX_INFLIGHT=256
+LINKVIREL_MAX_CONCURRENT_REQUESTS=512
+LINKVIREL_LOG_FILTER=warn,linkvirel=info
+EOF
+  chmod 0444 "$temporary_linkvirel_env" || fail 'Unable to protect Linkvirel configuration.'
+  mv "$temporary_linkvirel_env" "$linkvirel_env_file" || fail 'Unable to write Linkvirel configuration.'
+  trap - 0 HUP INT TERM
+fi
 
 printf 'Deployment configuration written to %s.\n' "$env_file"

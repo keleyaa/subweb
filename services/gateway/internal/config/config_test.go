@@ -50,7 +50,7 @@ func TestLoadRejectsSignedListenPort(t *testing.T) {
 }
 
 func TestLoadRejectsInvalidDNSHostname(t *testing.T) {
-	for _, variable := range []string{"API_URL", "SUBCONVERTER_UPSTREAM", "MYURLS_UPSTREAM"} {
+	for _, variable := range []string{"API_URL", "SUBCONVERTER_UPSTREAM", "LINKVIREL_UPSTREAM"} {
 		for name, value := range map[string]string{
 			"underscore":     "https://api_example.test",
 			"leading hyphen": "https://-bad.example.test",
@@ -100,8 +100,8 @@ func TestLoadAcceptsZoneScopedIPv6APIURL(t *testing.T) {
 
 func TestLoadRequiresShortLinkSecretsWhenEnabled(t *testing.T) {
 	for name, unset := range map[string]string{
-		"Redis URL":          "REDIS_URL",
-		"Redis password":     "REDIS_PASSWORD",
+		"Linkvirel upstream": "LINKVIREL_UPSTREAM",
+		"Linkvirel token":    "LINKVIREL_API_TOKEN",
 		"IP hash secret":     "IP_HASH_SECRET",
 		"Turnstile site key": "TURNSTILE_SITE_KEY",
 	} {
@@ -117,25 +117,16 @@ func TestLoadRequiresShortLinkSecretsWhenEnabled(t *testing.T) {
 	}
 }
 
-func TestLoadSelectsEmbeddedShortLinksWhenUpstreamIsAbsent(t *testing.T) {
-	env := validEnvironment()
-	delete(env, "MYURLS_UPSTREAM")
-	delete(env, "REDIS_URL")
-	delete(env, "REDIS_PASSWORD")
-	env["TURNSTILE_SECRET_KEY"] = "turnstile-secret"
-
-	cfg, err := Load(getenv(env))
+func TestLoadWiresLinkvirelShortLinkBackend(t *testing.T) {
+	cfg, err := Load(getenv(validEnvironment()))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if !cfg.EmbeddedShortLinks {
-		t.Fatal("EmbeddedShortLinks = false, want true")
+	if cfg.LinkvirelUpstream == nil || cfg.LinkvirelUpstream.String() != "http://linkvirel:28765" {
+		t.Fatalf("LinkvirelUpstream = %v", cfg.LinkvirelUpstream)
 	}
-	if cfg.MyURLsUpstream != nil {
-		t.Fatalf("MyURLsUpstream = %v, want nil", cfg.MyURLsUpstream)
-	}
-	if cfg.ShortLinkDBPath != "/data/links.db" {
-		t.Fatalf("ShortLinkDBPath = %q", cfg.ShortLinkDBPath)
+	if cfg.LinkvirelAPIToken != "linkvirel-token" {
+		t.Fatalf("LinkvirelAPIToken = %q", cfg.LinkvirelAPIToken)
 	}
 	if cfg.ShortLinkTTL != 90*24*time.Hour {
 		t.Fatalf("ShortLinkTTL = %v, want 90 days", cfg.ShortLinkTTL)
@@ -145,9 +136,8 @@ func TestLoadSelectsEmbeddedShortLinksWhenUpstreamIsAbsent(t *testing.T) {
 	}
 }
 
-func TestLoadRequiresTurnstileSecretForEmbeddedShortLinks(t *testing.T) {
+func TestLoadRequiresTurnstileSecretForShortLinks(t *testing.T) {
 	env := validEnvironment()
-	delete(env, "MYURLS_UPSTREAM")
 	delete(env, "TURNSTILE_SECRET_KEY")
 
 	_, err := Load(getenv(env))
@@ -156,13 +146,23 @@ func TestLoadRequiresTurnstileSecretForEmbeddedShortLinks(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsMalformedUpstreamWhenPresent(t *testing.T) {
+func TestLoadRejectsMalformedLinkvirelUpstream(t *testing.T) {
 	env := validEnvironment()
-	env["MYURLS_UPSTREAM"] = "not-a-url"
+	env["LINKVIREL_UPSTREAM"] = "not-a-url"
 
 	_, err := Load(getenv(env))
-	if err == nil || !strings.Contains(err.Error(), "MYURLS_UPSTREAM") {
-		t.Fatalf("Load() error = %v, want MYURLS_UPSTREAM validation error", err)
+	if err == nil || !strings.Contains(err.Error(), "LINKVIREL_UPSTREAM") {
+		t.Fatalf("Load() error = %v, want LINKVIREL_UPSTREAM validation error", err)
+	}
+}
+
+func TestLoadRequiresLinkvirelToken(t *testing.T) {
+	env := validEnvironment()
+	delete(env, "LINKVIREL_API_TOKEN")
+
+	_, err := Load(getenv(env))
+	if err == nil || !strings.Contains(err.Error(), "LINKVIREL_API_TOKEN") {
+		t.Fatalf("Load() error = %v, want LINKVIREL_API_TOKEN validation error", err)
 	}
 }
 
@@ -176,7 +176,7 @@ func TestLoadDoesNotRequireShortDomainOrShortLinkSecretsWhenDisabled(t *testing.
 		"REDIS_PASSWORD",
 		"IP_HASH_SECRET",
 		"TURNSTILE_SITE_KEY",
-		"MYURLS_UPSTREAM",
+		"LINKVIREL_UPSTREAM",
 	}
 	for _, name := range shortLinkOnlyVariables {
 		delete(env, name)
@@ -251,13 +251,12 @@ func validEnvironment() map[string]string {
 		"API_URL":                "https://api.example.test",
 		"SHORT_LINKS_ENABLED":    "true",
 		"CUSTOM_BACKEND_ENABLED": "true",
-		"REDIS_URL":              "redis://redis:6379/1",
-		"REDIS_PASSWORD":         "redis-password",
+		"LINKVIREL_UPSTREAM":     "http://linkvirel:28765",
+		"LINKVIREL_API_TOKEN":    "linkvirel-token",
 		"IP_HASH_SECRET":         testIPHashSecret,
 		"TURNSTILE_SITE_KEY":     "turnstile-site-key",
 		"TURNSTILE_SECRET_KEY":   "turnstile-secret-key",
 		"SUBCONVERTER_UPSTREAM":  "http://subconverter:25500",
-		"MYURLS_UPSTREAM":        "http://myurls:3000",
 	}
 }
 

@@ -233,3 +233,11 @@ func (body trackingBody) Close() error {
 	*body.closed = true
 	return nil
 }
+
+func response(status int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}

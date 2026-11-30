@@ -24,18 +24,18 @@
 
 ## 数据与备份
 
-短链映射与到期时间保存在 Gateway 独占的 `links-data` 命名卷中（容器内 `/data/links.db`，SQLite WAL 模式）。只备份短链数据库，不备份转换 URL 或转换结果。
+短链映射与到期时间保存在 Linkvirel 的 Redis DB `0` 中，数据落在 `redis-data` 命名卷（AOF + 每小时 RDB）。只备份短链数据，不备份转换 URL 或转换结果。
 
 ```sh
-./scripts/subweb.sh backup --output /absolute/path/links-$(date -u +%Y%m%dT%H%M%SZ).db
+./scripts/subweb.sh backup --output /absolute/path/links-$(date -u +%Y%m%dT%H%M%SZ).rdb
 ./scripts/subweb.sh restore \
-  --backup /absolute/path/links-20260101T000000Z.db \
+  --backup /absolute/path/links-20260101T000000Z.rdb \
   --confirm-stop-writes
 ```
 
-- 备份通过 Gateway 自身的 `--backup-links` 子命令生成一致性快照（SQLite `VACUUM INTO`），不直接复制正在写入的数据库文件。
-- 恢复要求短链启用、备份路径是绝对路径的普通 SQLite 文件，并显式确认停止写入。
-- 恢复期间 Gateway 停止写入，完成后重新启动并等待健康检查通过；其他服务保持运行。
+- 备份通过 `redis-cli --rdb -` 在运行中的 Redis 上生成一致性快照，并用 `redis-check-rdb` 校验。
+- 恢复要求短链启用、备份路径是绝对路径的普通 RDB 文件，并显式确认停止写入。
+- 恢复会停止 Gateway、SubConverter 与 Redis，把 RDB 装回 `redis-data` 卷并清掉 AOF，再启动并等待健康检查通过。
 - 普通 `./scripts/subweb.sh down` 只停止容器，不删除命名 volume。不要把删除 volume 作为首次故障排查步骤。
 
 ## 故障排查
@@ -44,9 +44,9 @@
 - 短链创建 `403 challenge_required` / `challenge_invalid`：检查前端 Turnstile Site Key 与后端的 Secret Key 是否属于同一 Cloudflare 站点，且 `APP_DOMAIN` 与 widget 域名一致。
 - 短链解析 `404`：链接已过期或不存在；`SHORT_LINK_TTL_SECONDS` 默认 7776000 秒（90 天）。
 - 短链创建 `429 rate_limited`：默认每 IP 10 分钟 20 次、每天 100 次；单实例部署使用进程内计数，重启会清零。
-- Gateway 启动失败并提示数据库不可写：确认 `links-data` 卷可写；容器以 UID 65532 运行。
+- Redis 启动失败：确认 `redis-data` 卷可写；容器先以 root 完成卷属主初始化，再以 `redis` 用户运行。
 - 升级后 SubConverter 行为异常：镜像变更后旧的 `subconverter-runtime` 卷会保留上一版模板，按升级提示处理，不要与短链数据库混淆。
 
 ## 验证
 
-`./scripts/verify-unified-stack.sh` 使用真实锁定镜像覆盖：两服务拓扑、三 Host 路由、短链创建/解析/过期、Gateway 重启后的持久化、日志密钥泄漏检查，以及 disabled profile。Redis 与 MyUrls 已从运行时移除；旧栈迁移使用 `scripts/operations/export-redis-links.sh` 与 `migrate-shortlinks.sh`。
+`./scripts/verify-unified-stack.sh` 使用真实锁定镜像覆盖：两服务拓扑、三 Host 路由、短链创建/解析/过期、Gateway 重启后的持久化、日志密钥泄漏检查，以及 disabled profile。MyUrls 已从运行时移除；从 v1.2.0 升级时先用 `migrate-to-linkvirel.sh --rdb <旧 RDB> --confirm-stop-writes` 把旧短链数据装回 Redis。

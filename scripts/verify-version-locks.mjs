@@ -13,9 +13,16 @@ const platformPattern =
 const canonicalUtcPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const requiredServices = [
   'gatewayBase',
+  'linkvirel',
+  'redis',
   'subconverter',
-];
+].sort();
 const requiredPlatforms = ['linux/amd64', 'linux/arm64'];
+const linkvirelSourceRepository = 'youshandefeiyang/Linkvirel';
+const linkvirelImageRepository = 'docker.io/keleyaa/linkvirel';
+const redisSourceRepository = 'redis/redis';
+const redisSourceTag = '8.12.0';
+const redisImageReference = 'docker.io/library/redis:8-alpine';
 const subconverterSourceRepository = 'Aethersailor/SubConverter-Extended';
 const subconverterImageRepository = 'ghcr.io/aethersailor/subconverter-extended';
 const gatewayBaseSourceRepository = 'docker-library/golang';
@@ -206,6 +213,17 @@ export function validateVersionLocks(lock) {
       if (source.prerelease !== false) {
         errors.push(`${prefix}.source.prerelease must equal false`);
       }
+      if (name === 'linkvirel' && source.repository !== linkvirelSourceRepository) {
+        errors.push(`${prefix}.source.repository must equal ${linkvirelSourceRepository}`);
+      }
+      if (name === 'redis') {
+        if (source.repository !== redisSourceRepository) {
+          errors.push(`${prefix}.source.repository must equal ${redisSourceRepository}`);
+        }
+        if (source.tag !== redisSourceTag) {
+          errors.push(`${prefix}.source.tag must equal ${redisSourceTag}`);
+        }
+      }
       if (name === 'subconverter' && source.repository !== subconverterSourceRepository) {
         errors.push(
           `${prefix}.source.repository must equal ${subconverterSourceRepository}`,
@@ -222,6 +240,18 @@ export function validateVersionLocks(lock) {
       if (parsedReference.tag !== service.source?.tag) {
         errors.push(`${prefix}.image.reference tag must match source.tag`);
       }
+    }
+    if (name === 'linkvirel' && parsedReference) {
+      const imageRepository = `${parsedReference.registry}/${parsedReference.repository}`;
+      if (imageRepository !== linkvirelImageRepository) {
+        errors.push(`${prefix}.image.reference must use ${linkvirelImageRepository}`);
+      }
+      if (parsedReference.tag !== service.source?.tag) {
+        errors.push(`${prefix}.image.reference tag must match source.tag`);
+      }
+    }
+    if (name === 'redis' && service.image?.reference !== redisImageReference) {
+      errors.push(`${prefix}.image.reference must equal ${redisImageReference}`);
     }
     if (name === 'gatewayBase') {
       if (service.source?.repository !== gatewayBaseSourceRepository) {

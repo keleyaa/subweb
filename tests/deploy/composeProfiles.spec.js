@@ -47,7 +47,8 @@ esac
     'SHORT_DOMAIN=short.validation.test', 'API_URL=https://api.validation.test',
     `SHORT_LINKS_ENABLED=${shortLinksEnabled}`,
     'IP_HASH_SECRET=' + '0123456789abcdef'.repeat(4), 'TURNSTILE_SITE_KEY=validation-site-key',
-    'TURNSTILE_SECRET_KEY=validation-secret-key', ''
+    'TURNSTILE_SECRET_KEY=validation-secret-key', 'LINKVIREL_API_TOKEN=linkvirel-token',
+    'SHORTLINK_REDIS_PASSWORD=redis-password', 'SHORT_LINK_TTL_SECONDS=7776000', ''
   ].join('\n'));
   return {
     directory,
@@ -68,15 +69,16 @@ esac
 const validCompose = {
   networks: {
     default: {}, 'subconverter-egress': { internal: true },
+    shortlink: { internal: true }, 'shortlink-redis': { internal: true },
   },
   services: {
     gateway: {
       image: 'subweb:local',
       user: '65532:65532',
       ports: [{ target: 8080, published: '18080', host_ip: '127.0.0.1' }],
-      networks: { default: {}, 'subconverter-egress': {} },
+      networks: { default: {}, 'subconverter-egress': {}, shortlink: {} },
       read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'],
-      volumes: [{ type: 'volume', source: 'links-data', target: '/data' }],
+      depends_on: { linkvirel: { condition: 'service_healthy', restart: true } },
       environment: {
         TZ: 'Asia/Shanghai',
         EGRESS_LISTEN_ADDR: '0.0.0.0:25502',
@@ -85,24 +87,49 @@ const validCompose = {
         SHORT_LINKS_ENABLED: 'true',
         APP_DOMAIN: 'app.validation.test',
         SHORT_DOMAIN: 'short.validation.test',
-        SHORT_LINK_DB_PATH: '/data/links.db',
+        LINKVIREL_UPSTREAM: 'http://linkvirel:28765',
+        LINKVIREL_API_TOKEN: 'linkvirel-token',
+        SHORT_LINK_TTL_SECONDS: '7776000',
         TURNSTILE_ENABLED: 'true',
         TURNSTILE_SITE_KEY: 'validation-site-key',
         TURNSTILE_SECRET_KEY: 'validation-secret-key',
       },
     },
-    subconverter: { image: 'ghcr.io/aethersailor/subconverter-extended:v1.9.4@sha256:8e067383d26d6f3580e9255e13f11a83fd3500e9a3380eb69ae99af54c29f423', user: '0:0', cap_add: ['CHOWN', 'SETUID', 'SETGID'], networks: { 'subconverter-egress': {} }, environment: { HTTPS_PROXY: 'http://gateway:25502' }, depends_on: { gateway: { condition: 'service_healthy', restart: true } }, read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] },
+    linkvirel: {
+      image: 'docker.io/keleyaa/linkvirel:v1.0.0@sha256:7e0026510aa3a9ff99571b9facf896fc420865d1e3b98f0c4e76deecdaed0927',
+      user: '65532:65532', mem_limit: '67108864',
+      networks: { shortlink: {}, 'shortlink-redis': {} },
+      depends_on: { redis: { condition: 'service_healthy', restart: true } },
+      healthcheck: { test: ['CMD', '/usr/local/bin/Linkvirel', '--healthcheck'] },
+      read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'],
+    },
+    redis: {
+      image: 'docker.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483',
+      user: '0:0', cap_add: ['CHOWN', 'SETUID', 'SETGID'], mem_limit: '335544320',
+      command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction', '--requirepass', 'redis-password'],
+      networks: { 'shortlink-redis': {} },
+      healthcheck: { test: ['CMD', 'redis-cli', 'ping'] },
+      read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'],
+    },
+    subconverter: { image: 'ghcr.io/aethersailor/subconverter-extended:v1.11.12@sha256:e2dc3ec6de26e5a1b239157639cc0f7f208fc3db38789c46e417d04201dda698', user: '0:0', cap_add: ['CHOWN', 'SETUID', 'SETGID'], networks: { 'subconverter-egress': {} }, environment: { HTTPS_PROXY: 'http://gateway:25502' }, depends_on: { gateway: { condition: 'service_healthy', restart: true } }, read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] },
   },
 };
 
 const disabledCompose = () => {
   const disabled = structuredClone(validCompose);
   disabled.services.gateway.environment.SHORT_LINKS_ENABLED = 'false';
-  delete disabled.services.gateway.environment.SHORT_LINK_DB_PATH;
+  delete disabled.services.gateway.environment.LINKVIREL_UPSTREAM;
+  delete disabled.services.gateway.environment.LINKVIREL_API_TOKEN;
+  delete disabled.services.gateway.environment.SHORT_LINK_TTL_SECONDS;
   delete disabled.services.gateway.environment.TURNSTILE_ENABLED;
   delete disabled.services.gateway.environment.TURNSTILE_SITE_KEY;
   delete disabled.services.gateway.environment.TURNSTILE_SECRET_KEY;
-  delete disabled.services.gateway.volumes;
+  delete disabled.services.gateway.depends_on;
+  delete disabled.services.gateway.networks.shortlink;
+  delete disabled.services.linkvirel;
+  delete disabled.services.redis;
+  delete disabled.networks.shortlink;
+  delete disabled.networks['shortlink-redis'];
   return disabled;
 };
 
@@ -124,7 +151,7 @@ describe('unified Compose validation', () => {
   it.each([
     ['TURNSTILE_ENABLED', 'false'],
     ['TURNSTILE_SITE_KEY', ''],
-    ['SHORT_LINK_DB_PATH', '/tmp/links.db'],
+    ['LINKVIREL_UPSTREAM', 'http://unexpected:28765'],
     ['MYURLS_UPSTREAM', 'http://unexpected:3000'],
     ['REDIS_URL', 'redis://redis:6379/1'],
   ])('rejects invalid embedded short-link %s and releases direct locks', async (name, value) => {
@@ -144,7 +171,7 @@ describe('unified Compose validation', () => {
     expect(result.status).not.toBe(0);
   });
 
-  it('validates the two-service production topology', async () => {
+  it('validates the four-service production topology', async () => {
     const { result } = await validateFixture(validCompose);
     expect(result.status).toBe(0);
   });

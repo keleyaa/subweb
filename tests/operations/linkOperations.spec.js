@@ -19,23 +19,23 @@ describe('short-link data operations safety contracts', () => {
   it('requires explicit restore confirmation and an absolute regular snapshot', () => {
     const restore = fs.readFileSync(operation('restore-links.sh'), 'utf8');
 
-    expect(restore).toContain("--confirm-stop-writes is required.");
-    expect(restore).toContain("require_absolute_regular_file \"$backup\" 'backup'");
-    expect(restore).toContain("'SQLite format 3'");
-    expect(restore).toContain('compose stop gateway');
-    expect(restore).toContain('compose up -d --no-build --pull never --wait gateway');
+    expect(restore).toContain("restore requires --confirm-stop-writes.");
+    expect(restore).toContain('require_absolute_regular_file "$backup" \'backup\'');
+    expect(restore).toContain('./scripts/operations/verify-links-backup.sh --backup "$backup"');
+    expect(restore).toContain('compose stop gateway subconverter');
+    expect(restore).toContain('compose up -d --wait');
+    expect(restore).toContain('/data/dump.rdb');
     expect(restore).not.toMatch(/compose down[^\n]*(?:--volumes|-v)/u);
   });
 
   it('writes a verified snapshot without tearing down the stack', () => {
     const backup = fs.readFileSync(operation('backup-links.sh'), 'utf8');
 
-    expect(backup).toContain('gateway --backup-links');
-    expect(backup).toContain('-db /data/links.db');
-    expect(backup).toContain("'SQLite format 3'");
-    expect(backup).toContain('compose run --rm --no-deps');
+    expect(backup).toContain('redis-cli --no-auth-warning --rdb -');
+    expect(backup).toContain("'REDIS'");
+    expect(backup).toContain('verify-links-backup.sh');
+    expect(backup).toContain('require_private_directory');
     expect(backup).not.toMatch(/compose down/u);
-    expect(backup).not.toContain('--user root');
   });
 
   it('dispatches backup and restore through the production command', () => {
@@ -49,17 +49,13 @@ describe('short-link data operations safety contracts', () => {
     expect(command).not.toMatch(/compose down[^\n]*(?:--volumes|-v)/u);
   });
 
-  it('provides a non-destructive Redis export and a dry-run migration', () => {
-    const exporter = fs.readFileSync(operation('export-redis-links.sh'), 'utf8');
-    const migration = fs.readFileSync(operation('migrate-shortlinks.sh'), 'utf8');
+  it('migrates a legacy RDB by validating it before replacing the volume', () => {
+    const migration = fs.readFileSync(operation('migrate-to-linkvirel.sh'), 'utf8');
 
-    expect(exporter).toContain('myurl:link:*');
-    expect(exporter).toContain('REDISCLI_AUTH');
-    expect(exporter).not.toMatch(/redis-cli[^\n]*DEL/u);
-    expect(exporter).not.toMatch(/FLUSHDB|FLUSHALL/u);
-    expect(migration).toContain('--dry-run');
-    expect(migration).toContain('gateway --import-links');
-    expect(migration).toContain('--input');
+    expect(migration).toContain('--rdb');
+    expect(migration).toContain('--confirm-stop-writes');
+    expect(migration).toContain('verify-links-backup.sh');
+    expect(migration).toContain('restore-links.sh');
     expect(migration).not.toMatch(/compose down[^\n]*(?:--volumes|-v)/u);
   });
 

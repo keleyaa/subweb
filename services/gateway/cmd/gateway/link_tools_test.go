@@ -1,8 +1,8 @@
 package main
 
 import (
+	"bufio"
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,114 +11,81 @@ import (
 	"github.com/keleyaa/subweb/services/gateway/internal/linkstore"
 )
 
-func TestImportLinksImportsTSVRecords(t *testing.T) {
+func TestWriteRESPSetEncodesExpiry(t *testing.T) {
+	var builder strings.Builder
+	writer := bufio.NewWriter(&builder)
+	expiresAt := time.Unix(1_900_000_000, 0)
+
+	if err := writeRESPSet(writer, linkstore.Link{Code: "abcd1234", URL: "https://example.com/a?b=c", ExpiresAt: expiresAt}); err != nil {
+		t.Fatalf("writeRESPSet() error = %v", err)
+	}
+	if err := writer.Flush(); err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+
+	want := "*6\r\n$3\r\nSET\r\n$8\r\nabcd1234\r\n$25\r\nhttps://example.com/a?b=c\r\n$2\r\nNX\r\n$4\r\nPXAT\r\n$13\r\n1900000000000\r\n"
+	if builder.String() != want {
+		t.Fatalf("RESP = %q, want %q", builder.String(), want)
+	}
+}
+
+func TestWriteRESPSetOmitsExpiryForPermanentLinks(t *testing.T) {
+	var builder strings.Builder
+	writer := bufio.NewWriter(&builder)
+
+	if err := writeRESPSet(writer, linkstore.Link{Code: "abcd1234", URL: "https://example.com"}); err != nil {
+		t.Fatalf("writeRESPSet() error = %v", err)
+	}
+	if err := writer.Flush(); err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+	if strings.Contains(builder.String(), "PXAT") {
+		t.Fatalf("RESP = %q, want no expiry", builder.String())
+	}
+	if !strings.HasPrefix(builder.String(), "*4\r\n") {
+		t.Fatalf("RESP = %q, want a four-element SET", builder.String())
+	}
+}
+
+func TestReadOnlySnapshotWalk(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "links.db")
-	store, err := linkstore.OpenSQLite(path)
+	writable, err := linkstore.OpenSQLite(path)
 	if err != nil {
 		t.Fatalf("OpenSQLite() error = %v", err)
 	}
-	defer func() { _ = store.Close() }()
-
-	now := "1893456000"
-	input := "codeA1\thttps://example.com/a\t" + now + "\n" +
-		"codeB2\thttps://example.com/b\t0\n" +
-		"\n"
-
-	summary, err := importLinks(context.Background(), strings.NewReader(input), store)
-	if err != nil {
-		t.Fatalf("importLinks() error = %v", err)
-	}
-	if summary.scanned != 2 || summary.imported != 2 || summary.skipped != 0 {
-		t.Fatalf("summary = %+v, want 2 scanned/2 imported", summary)
-	}
-
-	link, err := store.Resolve(context.Background(), "codeB2")
-	if err != nil {
-		t.Fatalf("Resolve() error = %v", err)
-	}
-	if link.URL != "https://example.com/b" || !link.ExpiresAt.IsZero() {
-		t.Fatalf("Resolve() = %+v", link)
-	}
-
-	// Re-importing the same codes is a no-op rather than an overwrite.
-	repeated, err := importLinks(context.Background(), strings.NewReader(input), store)
-	if err != nil {
-		t.Fatalf("second importLinks() error = %v", err)
-	}
-	if repeated.skipped != 2 || repeated.imported != 0 {
-		t.Fatalf("repeated summary = %+v, want 2 skipped", repeated)
-	}
-}
-
-func TestImportLinksRejectsMalformedRecords(t *testing.T) {
-	store, err := linkstore.OpenSQLite(filepath.Join(t.TempDir(), "links.db"))
-	if err != nil {
-		t.Fatalf("OpenSQLite() error = %v", err)
-	}
-	defer func() { _ = store.Close() }()
-
-	if _, err := importLinks(context.Background(), strings.NewReader("only-one-field\n"), store); err == nil {
-		t.Fatal("importLinks() should reject a record without three fields")
-	}
-	if _, err := importLinks(context.Background(), strings.NewReader("codeA1\thttps://example.com\tnot-a-number\n"), store); err == nil {
-		t.Fatal("importLinks() should reject a non-numeric expiry")
-	}
-}
-
-func TestScanImportCountsInvalidRecords(t *testing.T) {
-	summary, err := scanImport(strings.NewReader(
-		"codeA1\thttps://example.com/a\t0\n" +
-			"\thttps://example.com/b\t0\n",
-	))
-	if err != nil {
-		t.Fatalf("scanImport() error = %v", err)
-	}
-	if summary.scanned != 2 || summary.invalid != 1 || summary.imported != 1 {
-		t.Fatalf("summary = %+v", summary)
-	}
-}
-
-func TestBackupAndRestoreRoundTrip(t *testing.T) {
-	directory := t.TempDir()
-	sourcePath := filepath.Join(directory, "links.db")
-	store, err := linkstore.OpenSQLite(sourcePath)
-	if err != nil {
-		t.Fatalf("OpenSQLite() error = %v", err)
-	}
-	if _, err := store.Create(context.Background(), "https://example.com/keep", "keep1", time.Time{}); err != nil {
+	if _, err := writable.Create(context.Background(), "https://example.com/one", "keepone", time.Time{}); err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
-
-	snapshotPath := filepath.Join(directory, "snapshot.db")
-	if err := store.Backup(context.Background(), snapshotPath); err != nil {
-		t.Fatalf("Backup() error = %v", err)
-	}
-	total, err := store.Count(context.Background())
-	if err != nil || total != 1 {
-		t.Fatalf("Count() = %d, %v", total, err)
-	}
-	if err := store.Close(); err != nil {
+	if err := writable.Close(); err != nil {
 		t.Fatalf("Close() error = %v", err)
 	}
 
-	restoredPath := filepath.Join(directory, "restored.db")
-	if err := replaceSQLiteFile(snapshotPath, restoredPath); err != nil {
-		t.Fatalf("replaceSQLiteFile() error = %v", err)
-	}
-	restored, err := linkstore.OpenSQLite(restoredPath)
+	snapshot, err := linkstore.OpenSQLiteReadOnly(path)
 	if err != nil {
-		t.Fatalf("reopen error = %v", err)
+		t.Fatalf("OpenSQLiteReadOnly() error = %v", err)
 	}
-	defer func() { _ = restored.Close() }()
+	defer func() { _ = snapshot.Close() }()
 
-	link, err := restored.Resolve(context.Background(), "keep1")
-	if err != nil {
-		t.Fatalf("Resolve() after restore error = %v", err)
+	var codes []string
+	if err := snapshot.Walk(context.Background(), func(link linkstore.Link) error {
+		codes = append(codes, link.Code)
+		if link.URL != "https://example.com/one" {
+			t.Fatalf("Walk() url = %q", link.URL)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("Walk() error = %v", err)
 	}
-	if link.URL != "https://example.com/keep" {
-		t.Fatalf("Resolve() url = %q", link.URL)
+	if len(codes) != 1 || codes[0] != "keepone" {
+		t.Fatalf("Walk() codes = %v", codes)
 	}
-	if _, err := os.Stat(snapshotPath + "-wal"); !os.IsNotExist(err) {
-		t.Fatalf("restore should leave no stale WAL file: %v", err)
+}
+
+func TestImportableRejectsEmptyValues(t *testing.T) {
+	if importable("", "https://example.com") || importable("code1234", "") {
+		t.Fatal("importable() should reject empty code or target")
+	}
+	if !importable("code1234", "https://example.com") {
+		t.Fatal("importable() should accept complete records")
 	}
 }

@@ -145,7 +145,7 @@ describe("documentation contract", () => {
     }
     expect(docker).toContain("compose.common-services.yaml");
     expect(configuration).toContain("runtime-image-contract.mjs");
-    expect(configuration).toContain("不接受手工 `SUBCONVERTER_IMAGE` 覆盖");
+    expect(configuration).toContain("不接受手工覆盖");
     expect(maintenance).toContain("runtime-image-contract.mjs");
   });
 
@@ -328,7 +328,7 @@ describe("documentation contract", () => {
     expect(docker).toContain("不要执行 `cat .env`");
     expect(local).toContain("http://127.0.0.1:5173/");
     expect(local).toContain("compose.dev.yaml");
-    expect(local).toContain("links-data");
+    expect(local).toContain("redis-data");
     expect(local).not.toContain("合并容器");
     expect(local).not.toContain("hardened Compose 的 Request Policy");
     expect(local).toContain("不要在其他项目目录执行");
@@ -435,7 +435,7 @@ describe("documentation contract", () => {
     expect(security).toContain("持有即可访问");
     expect(security).toContain("SSRF");
     expect(security).toContain("IP_HASH_SECRET");
-    expect(security).toContain("SQLite");
+    expect(security).toContain("Redis");
     expect(read("docs/deployment.md")).toContain("两个服务");
     expect(read("docs/deployment.md")).toContain("SHORT_LINKS_ENABLED=false");
     expect(read("docs/architecture.md")).toContain("Go Gateway");
@@ -594,9 +594,9 @@ describe("documentation contract", () => {
       expect(document).toContain("deploy/versions.lock.json");
       expect(document).toContain("SubConverter");
     }
-    expect(configuration).toContain("不接受手工 `SUBCONVERTER_IMAGE` 覆盖");
-    expect(configuration).toContain("links-data");
-    expect(maintenance).toContain("links-data");
+    expect(configuration).toContain("不接受手工覆盖");
+    expect(configuration).toContain("redis-data");
+    expect(maintenance).toContain("redis-data");
     expect(maintenance).not.toContain("/Users/li/Desktop/GitHub/MyUrls");
     for (const document of [readme, architecture, maintenance]) {
       expect(document).not.toContain("MyUrls Rust v2.0.8 实例");

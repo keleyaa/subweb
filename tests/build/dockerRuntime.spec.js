@@ -26,7 +26,7 @@ describe('Docker runtime contract', () => {
     await expect(access(rootFile('start.sh'))).rejects.toThrow();
   });
 
-  it('provides a two-service Compose deployment with one loopback entrypoint', async () => {
+  it('provides a four-service Compose deployment with one loopback entrypoint', async () => {
     const [compose, commonServices] = await Promise.all([
       readFile(rootFile('compose.yaml'), 'utf8'),
       readFile(rootFile('compose.common-services.yaml'), 'utf8'),
@@ -36,11 +36,12 @@ describe('Docker runtime contract', () => {
     expect(compose).toContain('subconverter:');
     expect(compose).toContain('file: compose.common-services.yaml');
     expect(compose).not.toContain('myurls:');
-    expect(compose).not.toContain('redis:');
+    expect(compose).toContain('  linkvirel:');
+    expect(compose).toContain('  redis:');
     expect(compose).not.toContain('request-policy:');
     expect(compose).not.toContain('profiles:');
-    expect(compose).toContain('links-data:');
-    expect(compose).toContain('SHORT_LINK_DB_PATH: /data/links.db');
+    expect(compose).toContain('redis-data:');
+    expect(compose).toContain('LINKVIREL_UPSTREAM: "http://linkvirel:28765"');
     expect(compose).toContain('TURNSTILE_SECRET_KEY');
 
     expect(commonServices).toContain('x-runtime-environment: &runtime-environment');
@@ -171,8 +172,9 @@ describe('Docker runtime contract', () => {
     expect(workflow).toContain('tags: ghcr.io/${{ env.GHCR_IMAGE }}:${{ steps.tag.outputs.version }}');
     expect(workflow).not.toContain('steps.tag.outputs.short_sha');
     expect(workflow).toContain('Resolve external runtime images');
-    expect(workflow).toContain('image-ref: ${{ env.SUBCONVERTER_IMAGE }}');
-    expect(workflow).not.toContain('image-ref: ${{ env.REDIS_IMAGE }}');
+    for (const name of ['LINKVIREL_IMAGE', 'REDIS_IMAGE', 'SUBCONVERTER_IMAGE']) {
+      expect(workflow).toContain(`image-ref: \${{ env.${name} }}`);
+    }
     expect(workflow).not.toContain('image-ref: ${{ env.MYURLS_IMAGE }}');
     expect(workflow).toContain('Scan release candidate');
     expect(workflow).toContain('docker buildx imagetools create');

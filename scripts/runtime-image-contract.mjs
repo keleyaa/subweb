@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { validateVersionLocks } from './verify-version-locks.mjs';
 
 const runtimeImageServices = [
+  ['LINKVIREL_IMAGE', 'linkvirel'],
+  ['REDIS_IMAGE', 'redis'],
   ['SUBCONVERTER_IMAGE', 'subconverter'],
 ];
 const runtimeImageVariableNames = runtimeImageServices.map(([variable]) => variable);

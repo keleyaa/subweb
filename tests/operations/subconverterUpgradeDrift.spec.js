@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 const repositoryRoot = new URL('../../', import.meta.url);
 const temporaryDirectories = [];
-const imageDigest = 'sha256:8e067383d26d6f3580e9255e13f11a83fd3500e9a3380eb69ae99af54c29f423';
-const image = `ghcr.io/aethersailor/subconverter-extended:v1.9.4@${imageDigest}`;
+const imageDigest = 'sha256:e2dc3ec6de26e5a1b239157639cc0f7f208fc3db38789c46e417d04201dda698';
+const image = `ghcr.io/aethersailor/subconverter-extended:v1.11.12@${imageDigest}`;
 const imageTemplateDigest = 'a'.repeat(64);
 const driftingVolumeDigest = 'c'.repeat(64);
 

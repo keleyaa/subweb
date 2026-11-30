@@ -20,7 +20,7 @@ const runtimeContractPath = fileURLToPath(
 );
 const lock = JSON.parse(await readFile(lockPath, 'utf8'));
 const immutableImageReferencePattern = /^[^@\s]+@sha256:[0-9a-f]{64}$/u;
-const runtimeImageVariableNames = ['SUBCONVERTER_IMAGE'];
+const runtimeImageVariableNames = ['LINKVIREL_IMAGE', 'REDIS_IMAGE', 'SUBCONVERTER_IMAGE'];
 
 let temporaryDirectory;
 
@@ -83,7 +83,7 @@ describe('runtime image contract', () => {
     );
     expect(() => renderRuntimeImageEnv({
       ...images,
-      REDIS_IMAGE: images.SUBCONVERTER_IMAGE,
+      EXTRA_IMAGE: images.SUBCONVERTER_IMAGE,
     })).toThrow('Runtime image environment must contain exactly');
   });
 
@@ -99,8 +99,8 @@ describe('runtime image contract', () => {
 
     expect(() => renderRuntimeImageEnv({
       ...images,
-      SUBCONVERTER_IMAGE: transform(images.SUBCONVERTER_IMAGE),
-    })).toThrow('SUBCONVERTER_IMAGE must be an immutable sha256 image reference');
+      LINKVIREL_IMAGE: transform(images.LINKVIREL_IMAGE),
+    })).toThrow('LINKVIREL_IMAGE must be an immutable sha256 image reference');
   });
 
   it('uses the explicit --lock file for environment and rollback output', async () => {
@@ -168,7 +168,7 @@ setTimeout(() => {}, 2_000);
 
     const startedAt = Date.now();
     expect(() => verifyRuntimeImageManifests(lock, dockerPath, 1_000)).toThrow(
-      'SUBCONVERTER_IMAGE manifest verification failed: timed out after 1000ms',
+      'LINKVIREL_IMAGE manifest verification failed: timed out after 1000ms',
     );
     expect(Date.now() - startedAt).toBeLessThan(1_300);
   });
@@ -176,7 +176,7 @@ setTimeout(() => {}, 2_000);
   it('renders a complete rollback payload with immutable image references', () => {
     const rollback = runtimeImagesForRollback(lock);
 
-    expect(Object.keys(rollback).sort()).toEqual(['subconverter']);
+    expect(Object.keys(rollback).sort()).toEqual(['linkvirel', 'redis', 'subconverter']);
     for (const [serviceName, image] of Object.entries(rollback)) {
       const sourceImage = lock.services[serviceName].image;
 

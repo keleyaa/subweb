@@ -178,7 +178,7 @@ exit 23
       APP_DOMAIN: 'example.com', API_DOMAIN: 'api.example.com', SHORT_DOMAIN: 'short.example.com',
       API_URL: 'https://api.example.com',
       TURNSTILE_SITE_KEY: 'test-site-key', TURNSTILE_SECRET_KEY: 'test-secret-key',
-      SUBCONVERTER_IMAGE: 'ghcr.io/aethersailor/subconverter-extended:v1.9.4@sha256:8e067383d26d6f3580e9255e13f11a83fd3500e9a3380eb69ae99af54c29f423',
+      SUBCONVERTER_IMAGE: 'ghcr.io/aethersailor/subconverter-extended:v1.11.12@sha256:e2dc3ec6de26e5a1b239157639cc0f7f208fc3db38789c46e417d04201dda698',
     });
     expect(env.TURNSTILE_HOSTNAME).toBeUndefined();
     for (const removed of ['COMPOSE_PROFILES', 'DOMAIN_MODE', 'PUBLIC_SCHEME', 'GATEWAY_MODE', 'TLS_CERT_PATH', 'TLS_KEY_PATH']) expect(env[removed]).toBeUndefined();
@@ -217,7 +217,6 @@ exit 23
       'LOG_LEVEL=warn',
       'CONVERSION_MAX_CONCURRENCY_PER_IP=3',
       'EGRESS_ALLOWED_HOSTS=challenges.cloudflare.com,cdn.example.com',
-      'SHORT_LINK_TTL_SECONDS=3600',
       'LOG_LEVEL=warn',
       '',
     ].join('\n'), { mode: 0o600 });
@@ -230,7 +229,7 @@ exit 23
     expect(environment.LOG_LEVEL).toBe('warn');
     expect(environment.CONVERSION_MAX_CONCURRENCY_PER_IP).toBe('3');
     expect(environment.EGRESS_ALLOWED_HOSTS).toBe('challenges.cloudflare.com,cdn.example.com');
-    expect(environment.SHORT_LINK_TTL_SECONDS).toBe('3600');
+    expect(environment.SHORT_LINK_TTL_SECONDS).toBe('7776000');
     expect(contents.match(/^LOG_LEVEL=/gmu)).toHaveLength(1);
     // Managed keys stay authoritative: the validated inputs replace the old ones.
     expect(environment.APP_DOMAIN).toBe('example.com');
@@ -240,16 +239,16 @@ exit 23
   it('replaces external runtime image overrides with the version-lock contract', async () => {
     const cwd = await makeDirectory();
     await writeFile(join(cwd, '.env'), [
-      'SUBCONVERTER_IMAGE=ghcr.io/aethersailor/subconverter-extended:v1.9.4',
+      'SUBCONVERTER_IMAGE=ghcr.io/aethersailor/subconverter-extended:v1.11.12',
       'SUBWEB_IMAGE=docker.io/keleyaa/subweb:sha-2bf1a9f',
       `IP_HASH_SECRET=${'a'.repeat(64)}`,
       'TURNSTILE_SITE_KEY=test-site-key', 'TURNSTILE_SECRET_KEY=test-secret-key', '',
     ].join('\n'), { mode: 0o600 });
     expect(runConfigure(cwd, baseArgs).status).toBe(0);
     const contents = await readFile(join(cwd, '.env'), 'utf8');
-    expect(contents).toContain('SUBCONVERTER_IMAGE=ghcr.io/aethersailor/subconverter-extended:v1.9.4@sha256:8e067383d26d6f3580e9255e13f11a83fd3500e9a3380eb69ae99af54c29f423');
+    expect(contents).toContain('SUBCONVERTER_IMAGE=ghcr.io/aethersailor/subconverter-extended:v1.11.12@sha256:e2dc3ec6de26e5a1b239157639cc0f7f208fc3db38789c46e417d04201dda698');
     expect(contents).not.toContain('MYURLS_IMAGE=');
-    expect(contents).not.toContain('REDIS_IMAGE=');
+    expect(contents).toContain('REDIS_IMAGE=');
     expect(contents.match(/^SUBCONVERTER_IMAGE=/gmu)).toHaveLength(1);
     expect(contents).toContain('SUBWEB_IMAGE=docker.io/keleyaa/subweb:sha-2bf1a9f');
   });

@@ -3,7 +3,7 @@
 | 组件 | 来源 | 当前锁定证据 | 维护边界 |
 | --- | --- | --- | --- |
 | Subweb | [stilleshan/subweb](https://github.com/stilleshan/subweb) | 本仓库保留来源说明 | 独立维护 |
-| SubConverter | [Aethersailor/SubConverter-Extended](https://github.com/Aethersailor/SubConverter-Extended) | `v1.9.4` 与锁定 digest | 不在本仓库修改 |
+| SubConverter | [Aethersailor/SubConverter-Extended](https://github.com/Aethersailor/SubConverter-Extended) | `v1.11.12` 与锁定 digest | 不在本仓库修改 |
 
 精确 commit、OCI reference、manifest 和 amd64/arm64 digest 均以
 [`deploy/versions.lock.json`](../deploy/versions.lock.json) 为准。SubConverter 当前镜像来自

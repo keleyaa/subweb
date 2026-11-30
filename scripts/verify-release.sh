@@ -54,10 +54,10 @@ if [ ! -f .env ]; then
 fi
 
 runtime_image_env=$(node scripts/runtime-image-contract.mjs env)
-unset SUBCONVERTER_IMAGE
+unset LINKVIREL_IMAGE REDIS_IMAGE SUBCONVERTER_IMAGE
 while IFS='=' read -r name value; do
   case "$name" in
-    SUBCONVERTER_IMAGE)
+    LINKVIREL_IMAGE|REDIS_IMAGE|SUBCONVERTER_IMAGE)
       export "$name=$value"
       ;;
     *)
@@ -68,6 +68,8 @@ while IFS='=' read -r name value; do
 done <<EOF
 $runtime_image_env
 EOF
+: "${LINKVIREL_IMAGE:?Runtime image contract did not provide LINKVIREL_IMAGE}"
+: "${REDIS_IMAGE:?Runtime image contract did not provide REDIS_IMAGE}"
 : "${SUBCONVERTER_IMAGE:?Runtime image contract did not provide SUBCONVERTER_IMAGE}"
 
 stage() {
@@ -92,6 +94,8 @@ stage gateway-image docker build --file Dockerfile --tag subweb:release-check .
 
 candidate_image=subweb:release-check
 stage image-security ./scripts/verify-image-security.sh "$candidate_image"
+stage image-security-linkvirel ./scripts/verify-image-security.sh "$LINKVIREL_IMAGE"
+stage image-security-redis ./scripts/verify-image-security.sh "$REDIS_IMAGE"
 stage image-security-subconverter ./scripts/verify-image-security.sh --ignorefile .trivyignore.subconverter "$SUBCONVERTER_IMAGE"
 stage evidence node scripts/verify-evidence.mjs
 

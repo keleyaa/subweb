@@ -19,7 +19,7 @@ const renderDisabledCompose = async () => {
     'SHORT_DOMAIN=short.example.com',
     'CUSTOM_BACKEND_ENABLED=false',
     'SUBWEB_IMAGE=subweb:ci',
-    'SUBCONVERTER_IMAGE=ghcr.io/aethersailor/subconverter-extended:v1.9.4@sha256:8e067383d26d6f3580e9255e13f11a83fd3500e9a3380eb69ae99af54c29f423',
+    'SUBCONVERTER_IMAGE=ghcr.io/aethersailor/subconverter-extended:v1.11.12@sha256:e2dc3ec6de26e5a1b239157639cc0f7f208fc3db38789c46e417d04201dda698',
     'SUBWEB_PORT=19081',
     '',
   ].join('\n'));

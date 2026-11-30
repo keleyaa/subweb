@@ -4,7 +4,7 @@
 
 Subweb 不管理公网 TLS。部署者的外层反向代理负责证书、TLS、HSTS、DNS 和 80/443 端口，并将保留 Host 的请求转发到 Gateway loopback 端口。Gateway 是唯一发布宿主机端口的 Compose 服务；SubConverter 不发布端口。
 
-默认生产短链 profile 使用两个服务：Gateway 与 SubConverter；外部镜像和运行时版本均由版本锁定合同约束。短链实现与 SQLite 数据都在 Gateway 内，不引入额外进程。关闭短链时使用显式的两服务 profile。生产部署仅支持多容器 Compose；策略和 egress 由 Go Gateway 统一实现。
+默认生产短链 profile 使用四个服务：Gateway、Linkvirel、Redis 与 SubConverter；外部镜像和运行时版本均由版本锁定合同约束。短链由 Linkvirel 写入 Redis DB `0`，Gateway 只保留适配层。关闭短链时使用显式的两服务 profile。生产部署仅支持多容器 Compose；策略和 egress 由 Go Gateway 统一实现。
 
 ## 外部订阅
 
@@ -26,13 +26,13 @@ Subweb 不管理公网 TLS。部署者的外层反向代理负责证书、TLS、
 
 ## 短链
 
-APP 与 SHORT 由同一个 Gateway 处理：APP 提供创建，APP/SHORT 均保留短码跳转；创建和管理 API 不通过 SHORT Host 暴露。短链映射保存在 Gateway 独占的 SQLite 卷中，不发布额外端口。创建返回地址使用 SHORT 域名，Turnstile hostname 校验使用 APP 域名。解析只有限流，没有解析挑战。
+APP 与 SHORT 由同一个 Gateway 处理：APP 提供创建，APP/SHORT 均保留短码跳转；创建和管理 API 不通过 SHORT Host 暴露。短链映射保存在 Linkvirel 管理的 Redis `redis-data` 卷中，Redis 与 Linkvirel 都不发布宿主机端口。创建返回地址使用 SHORT 域名，Turnstile hostname 校验使用 APP 域名。解析只有限流，没有解析挑战。
 
 短链目标按 TTL 保存；短链属于持有即可访问的数据。短码、Token、订阅 URL 和完整 IP 不应进入日志、截图或 Issue。上游兼容错误只在 Gateway 的适配层中映射为允许的错误和 challenge/retry 元数据。
 
 创建挑战需要的唯一外部依赖是 Cloudflare Turnstile siteverify，它经 Gateway 的受限 `:25503` CONNECT 监听访问 `EGRESS_ALLOWED_HOSTS` 中列出的 hostname；不在列表中的目标会在 DNS 解析前被拒绝。siteverify 不可达时校验 fail closed，返回 `503 dependency_unavailable`，不会放行创建。
 
-高敏感订阅不应启用短链；关闭短链可避免目标地址持久化到 SQLite，但不会改变转换器在处理期间必须读取原始订阅 URL 的事实。
+高敏感订阅不应启用短链；关闭短链可避免目标地址持久化到 Redis，但不会改变转换器在处理期间必须读取原始订阅 URL 的事实。
 
 ## 容器与密钥
 

@@ -20,6 +20,7 @@ cleanup() {
   [ -z "$validation_env_file" ] || rm -f "$validation_env_file"
   [ -z "$validation_source_env_file" ] || rm -f "$validation_source_env_file"
   [ -z "$validation_version_lock_snapshot" ] || rm -f "$validation_version_lock_snapshot"
+  [ -z "${validation_linkvirel_env:-}" ] || rm -f "$validation_linkvirel_env"
   if [ "$validation_version_lock_owned" -eq 1 ]; then
     release_path_lock "$validation_version_lock_directory" || true
   fi
@@ -129,25 +130,28 @@ if [ -n "$source_env_file" ]; then
   source_env_file=$validation_source_env_file
 fi
 
+if [ -n "$source_env_file" ]; then
+  if short_links_enabled=$(awk -F= '$1 == "SHORT_LINKS_ENABLED" { count += 1; value = $2 } END { if (count == 1) print value; else exit (count > 1 ? 2 : 1) }' "$source_env_file"); then
+    :
+  else
+    fail 'selected environment must contain exactly one SHORT_LINKS_ENABLED value.'
+  fi
+  case "$short_links_enabled" in
+    true|false) ;;
+    *) fail 'SHORT_LINKS_ENABLED must be true or false.' ;;
+  esac
+fi
+
 compose_file=${COMPOSE_VALIDATION_FILE:-}
 if [ -z "$compose_file" ]; then
   compose_file=compose.yaml
-  if [ -n "$source_env_file" ]; then
-    if short_links_enabled=$(awk -F= '$1 == "SHORT_LINKS_ENABLED" { count += 1; value = $2 } END { if (count == 1) print value; else exit (count > 1 ? 2 : 1) }' "$source_env_file"); then
-      :
-    else
-      fail 'selected environment must contain exactly one SHORT_LINKS_ENABLED value.'
-    fi
-    case "$short_links_enabled" in
-      true) ;;
-      false) compose_file=compose.disabled-short-links.yaml ;;
-      *) fail 'SHORT_LINKS_ENABLED must be true or false.' ;;
-    esac
+  if [ "${short_links_enabled:-true}" = false ]; then
+    compose_file=compose.disabled-short-links.yaml
   fi
 fi
 runtime_image_env=$(node "$script_directory/runtime-image-contract.mjs" env --lock "$version_lock_file") \
   || fail "could not derive external runtime images from $version_lock_file"
-for name in SUBCONVERTER_IMAGE; do
+for name in LINKVIREL_IMAGE REDIS_IMAGE SUBCONVERTER_IMAGE; do
   printf '%s\n' "$runtime_image_env" | grep -q "^$name=" \
     || fail 'runtime image contract is incomplete.'
 done
@@ -158,12 +162,18 @@ chmod 600 "$validation_env_file" || fail 'could not protect a Compose validation
 
 if [ -n "$source_env_file" ]; then
   subconverter_image=$(printf '%s\n' "$runtime_image_env" | sed -n 's/^SUBCONVERTER_IMAGE=//p')
+  linkvirel_image=$(printf '%s\n' "$runtime_image_env" | sed -n 's/^LINKVIREL_IMAGE=//p')
+  redis_image=$(printf '%s\n' "$runtime_image_env" | sed -n 's/^REDIS_IMAGE=//p')
   awk \
-    -v "subconverter_image=$subconverter_image" '
+    -v "subconverter_image=$subconverter_image" \
+    -v "linkvirel_image=$linkvirel_image" \
+    -v "redis_image=$redis_image" '
       BEGIN {
         expected["SUBCONVERTER_IMAGE"] = "SUBCONVERTER_IMAGE=" subconverter_image
+        expected["LINKVIREL_IMAGE"] = "LINKVIREL_IMAGE=" linkvirel_image
+        expected["REDIS_IMAGE"] = "REDIS_IMAGE=" redis_image
       }
-      /^[[:space:]]*(export[[:space:]]+)?(SUBCONVERTER_IMAGE)[[:space:]]*=/ {
+      /^[[:space:]]*(export[[:space:]]+)?(SUBCONVERTER_IMAGE|LINKVIREL_IMAGE|REDIS_IMAGE)[[:space:]]*=/ {
         name = $0
         sub(/^[[:space:]]*(export[[:space:]]+)?/, "", name)
         sub(/[[:space:]]*=.*/, "", name)
@@ -186,8 +196,52 @@ else
       'CUSTOM_BACKEND_ENABLED=true' \
        "IP_HASH_SECRET=$validation_ip_hash_secret" \
        'TURNSTILE_SITE_KEY=compose-validation-site-key' \
-      'TURNSTILE_SECRET_KEY=compose-validation-secret-key'
+       'TURNSTILE_SECRET_KEY=compose-validation-secret-key' \
+       'LINKVIREL_API_TOKEN=compose-validation-linkvirel-token' \
+       'SHORTLINK_REDIS_PASSWORD=compose-validation-redis-password' \
+       'SHORT_LINK_TTL_SECONDS=7776000'
   } > "$validation_env_file"
+fi
+
+if [ "${short_links_enabled:-true}" != false ]; then
+  read_validation_env_value() {
+    awk -F= -v key="$1" '$1 == key { count += 1; value = substr($0, index($0, "=") + 1) } END { if (count == 1) print value; else exit (count > 1 ? 2 : 1) }' "$validation_env_file"
+  }
+
+  validation_short_domain=$(read_validation_env_value SHORT_DOMAIN) \
+    || fail 'Compose environment must contain exactly one SHORT_DOMAIN value.'
+  validation_linkvirel_token=$(read_validation_env_value LINKVIREL_API_TOKEN) \
+    || fail 'Compose environment must contain exactly one LINKVIREL_API_TOKEN value.'
+  validation_redis_password=$(read_validation_env_value SHORTLINK_REDIS_PASSWORD) \
+    || fail 'Compose environment must contain exactly one SHORTLINK_REDIS_PASSWORD value.'
+  validation_short_ttl=$(read_validation_env_value SHORT_LINK_TTL_SECONDS) \
+    || fail 'Compose environment must contain exactly one SHORT_LINK_TTL_SECONDS value.'
+
+  validation_linkvirel_env=$(mktemp "${TMPDIR:-/tmp}/subweb-linkvirel-validation.XXXXXX") \
+    || fail 'could not create a Linkvirel validation environment.'
+  chmod 600 "$validation_linkvirel_env" || fail 'could not protect a Linkvirel validation environment.'
+  {
+    printf '%s\n' \
+      'LINKVIREL_CORS_ENABLED=false' \
+      "LINKVIREL_PUBLIC_BASE_URLS='[\"https://$validation_short_domain\"]'" \
+      'LINKVIREL_REDIS_HOST=redis' \
+      'LINKVIREL_REDIS_PORT=6379' \
+      'LINKVIREL_REDIS_DB=0' \
+      "LINKVIREL_REDIS_PASSWORD=$validation_redis_password" \
+      'LINKVIREL_PORT=28765' \
+      "LINKVIREL_API_TOKEN=$validation_linkvirel_token" \
+      "LINKVIREL_SHORT_TTL_SECS=$validation_short_ttl" \
+      'LINKVIREL_REDIRECT_STATUS=302' \
+      'LINKVIREL_CACHE_CAPACITY=5000' \
+      'LINKVIREL_REDIS_CONNECTIONS=2' \
+      'LINKVIREL_REDIS_MAX_INFLIGHT=256' \
+      'LINKVIREL_MAX_CONCURRENT_REQUESTS=512' \
+      'LINKVIREL_LOG_FILTER=warn,linkvirel=info'
+  } > "$validation_linkvirel_env" || fail 'could not write a Linkvirel validation environment.'
+  export LINKVIREL_ENV_FILE="$validation_linkvirel_env"
+export VALIDATION_LINKVIREL_TOKEN="$validation_linkvirel_token"
+export VALIDATION_REDIS_PASSWORD="$validation_redis_password"
+
 fi
 
 printf '%s\n' "$runtime_image_env" >> "$validation_env_file" \
@@ -233,18 +287,61 @@ try { lock = JSON.parse(fs.readFileSync(process.env.VERSION_LOCK_FILE, "utf8"));
     console.error("Compose validation error: gateway must use subweb:local or an immutable sha256 image.");
     process.exitCode = 1;
   }
-  const expected = ["gateway", "subconverter"];
+  const expected = enabled
+    ? ["gateway", "linkvirel", "redis", "subconverter"]
+    : ["gateway", "subconverter"];
   if (enabled) {
     const gateway = services.gateway?.environment ?? {};
     if (!gateway.APP_DOMAIN || !gateway.SHORT_DOMAIN || gateway.APP_DOMAIN === gateway.SHORT_DOMAIN ||
-        gateway.SHORT_LINK_DB_PATH !== "/data/links.db" ||
+        gateway.LINKVIREL_UPSTREAM !== "http://linkvirel:28765" ||
+        !gateway.LINKVIREL_API_TOKEN ||
         gateway.TURNSTILE_ENABLED !== "true" ||
         !gateway.TURNSTILE_SITE_KEY || !gateway.TURNSTILE_SECRET_KEY) {
-      console.error("Compose validation error: the embedded short-link store and Turnstile contract are incomplete.");
+      console.error("Compose validation error: the Linkvirel and Turnstile contract is incomplete.");
       process.exitCode = 1;
     }
-    if (gateway.MYURLS_UPSTREAM || gateway.REDIS_URL || gateway.REDIS_PASSWORD) {
-      console.error("Compose validation error: the embedded profile must not configure MyUrls or Redis.");
+    if (gateway.SHORT_LINK_DB_PATH || gateway.MYURLS_UPSTREAM || gateway.REDIS_URL) {
+      console.error("Compose validation error: the Linkvirel profile must not configure SQLite or MyUrls.");
+      process.exitCode = 1;
+    }
+    const unquote = (value) =>
+      value.length >= 2 && value.startsWith("'") && value.endsWith("'")
+        ? value.slice(1, -1)
+        : value;
+    const linkvirelEnvironment = Object.fromEntries(
+      fs.readFileSync(process.env.LINKVIREL_ENV_FILE, "utf8")
+        .split("\n")
+        .filter((line) => line.includes("="))
+        .map((line) => [line.slice(0, line.indexOf("=")), unquote(line.slice(line.indexOf("=") + 1))]),
+    );
+    if (gateway.SHORT_LINK_TTL_SECONDS !== linkvirelEnvironment.LINKVIREL_SHORT_TTL_SECS) {
+      console.error("Compose validation error: Gateway and Linkvirel short-link TTLs must match.");
+      process.exitCode = 1;
+    }
+    if (linkvirelEnvironment.LINKVIREL_CORS_ENABLED !== "false" ||
+        linkvirelEnvironment.LINKVIREL_API_TOKEN !== process.env.VALIDATION_LINKVIREL_TOKEN ||
+        !linkvirelEnvironment.LINKVIREL_REDIS_PASSWORD) {
+      console.error("Compose validation error: Linkvirel secrets and CORS must match the Gateway contract.");
+      process.exitCode = 1;
+    }
+    if (linkvirelEnvironment.LINKVIREL_PUBLIC_BASE_URLS !== `["https://${gateway.SHORT_DOMAIN}"]`) {
+      console.error("Compose validation error: Linkvirel public base URL must equal the SHORT domain.");
+      process.exitCode = 1;
+    }
+    for (const name of ["linkvirel", "redis"]) {
+      const service = services[name];
+      if (!service) continue;
+      if (!service.mem_limit) {
+        console.error(`Compose validation error: service ${name} must set a memory limit.`);
+        process.exitCode = 1;
+      }
+    }
+    if (services.linkvirel?.depends_on?.redis?.condition !== "service_healthy") {
+      console.error("Compose validation error: Linkvirel must wait for a healthy Redis.");
+      process.exitCode = 1;
+    }
+    if (services.redis?.healthcheck?.test === undefined || services.linkvirel?.healthcheck?.test === undefined) {
+      console.error("Compose validation error: Linkvirel and Redis must declare health checks.");
       process.exitCode = 1;
     }
   }
@@ -266,7 +363,7 @@ try { lock = JSON.parse(fs.readFileSync(process.env.VERSION_LOCK_FILE, "utf8"));
     const image = lock.services?.[name]?.image;
     return image?.reference && image?.digest ? `${image.reference}@${image.digest}` : null;
   };
-  for (const name of ["subconverter"]) {
+  for (const name of enabled ? ["linkvirel", "redis", "subconverter"] : ["subconverter"]) {
     if (services[name]?.image !== expectedImage(name)) {
       console.error(`Compose validation error: service ${name} must use its locked image.`);
       process.exitCode = 1;
@@ -288,11 +385,14 @@ try { lock = JSON.parse(fs.readFileSync(process.env.VERSION_LOCK_FILE, "utf8"));
     const isSubconverterBootstrap = name === "subconverter"
       && String(service?.user ?? "") === "0:0"
       && JSON.stringify(bootstrapCapabilities) === JSON.stringify(["CHOWN", "SETGID", "SETUID"]);
-    if (!isSubconverterBootstrap && (service?.user === undefined || !/^[1-9][0-9]*:[1-9][0-9]*$/.test(String(service.user)))) {
+    const isRedisBootstrap = name === "redis"
+      && String(service?.user ?? "") === "0:0"
+      && JSON.stringify(bootstrapCapabilities) === JSON.stringify(["CHOWN", "SETGID", "SETUID"]);
+    if (!isSubconverterBootstrap && !isRedisBootstrap && (service?.user === undefined || !/^[1-9][0-9]*:[1-9][0-9]*$/.test(String(service.user)))) {
       console.error(`Compose validation error: service ${name} must run as a non-root user.`);
       process.exitCode = 1;
     }
-    if (bootstrapCapabilities.length > 0 && !isSubconverterBootstrap) {
+    if (bootstrapCapabilities.length > 0 && !isSubconverterBootstrap && !isRedisBootstrap) {
       console.error(`Compose validation error: service ${name} has unapproved capabilities.`);
       process.exitCode = 1;
     }
@@ -305,10 +405,17 @@ try { lock = JSON.parse(fs.readFileSync(process.env.VERSION_LOCK_FILE, "utf8"));
       process.exitCode = 1;
     }
   }
-  const expectedNetworks = {
-    gateway: ["default", "subconverter-egress"],
-    subconverter: ["subconverter-egress"],
-  };
+  const expectedNetworks = enabled
+    ? {
+        gateway: ["default", "shortlink", "subconverter-egress"],
+        linkvirel: ["shortlink", "shortlink-redis"],
+        redis: ["shortlink-redis"],
+        subconverter: ["subconverter-egress"],
+      }
+    : {
+        gateway: ["default", "subconverter-egress"],
+        subconverter: ["subconverter-egress"],
+      };
   for (const [name, expectedNames] of Object.entries(expectedNetworks)) {
     const actualNames = Object.keys(services[name]?.networks ?? {}).sort();
     if (actualNames.join("\n") !== expectedNames.slice().sort().join("\n")) {
@@ -316,15 +423,19 @@ try { lock = JSON.parse(fs.readFileSync(process.env.VERSION_LOCK_FILE, "utf8"));
       process.exitCode = 1;
     }
   }
-  for (const name of ["myurls-data", "myurls-edge", "redis-policy"]) {
-    if (Object.hasOwn(config.networks ?? {}, name)) {
-      console.error(`Compose validation error: network ${name} must be absent from the embedded profile.`);
+  for (const name of enabled ? ["shortlink", "shortlink-redis", "subconverter-egress"] : ["subconverter-egress"]) {
+    if (config.networks?.[name]?.internal !== true) {
+      console.error(`Compose validation error: network ${name} must be internal.`);
       process.exitCode = 1;
     }
   }
-  if (config.networks?.["subconverter-egress"]?.internal !== true) {
-    console.error("Compose validation error: network subconverter-egress must be internal.");
-    process.exitCode = 1;
+  if (!enabled) {
+    for (const name of ["shortlink", "shortlink-redis"]) {
+      if (Object.hasOwn(config.networks ?? {}, name)) {
+        console.error(`Compose validation error: network ${name} must be absent when short links are disabled.`);
+        process.exitCode = 1;
+      }
+    }
   }
   if (services.gateway?.environment?.EGRESS_LISTEN_ADDR !== "0.0.0.0:25502") {
     console.error("Compose validation error: gateway egress listener contract is missing.");

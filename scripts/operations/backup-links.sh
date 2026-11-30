@@ -16,21 +16,23 @@ done
 [ -n "$output" ] || operations_fail '--output is required.'
 case "$output" in /*) ;; *) operations_fail 'output must be an absolute path.' ;; esac
 output_directory=$(dirname -- "$output")
-[ -d "$output_directory" ] && [ ! -L "$output_directory" ] \
-  || operations_fail 'output directory must exist and not be a symlink.'
+require_private_directory "$output_directory"
 require_docker
 
-snapshot_name=$(basename -- "$output")
+password=$(operations_env_value SHORTLINK_REDIS_PASSWORD)
+temporary_output=$output.tmp.$$
+trap 'rm -f "$temporary_output"' 0 HUP INT TERM
+
 cd "$operations_project_root"
-compose run --rm --no-deps \
-  --user "$(id -u):$(id -g)" \
-  -v "$output_directory":/backup \
-  gateway --backup-links \
-  -db /data/links.db \
-  -out "/backup/$snapshot_name" >/dev/null
+compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning --rdb - > "$temporary_output" \
+  || operations_fail 'Redis snapshot failed.'
+[ -s "$temporary_output" ] || operations_fail 'Redis snapshot is empty.'
+[ "$(head -c 5 "$temporary_output" 2>/dev/null || true)" = 'REDIS' ] \
+  || operations_fail 'Redis snapshot is not an RDB file.'
 
-[ -s "$output" ] || operations_fail 'backup snapshot was not written.'
-[ "$(head -c 16 "$output" 2>/dev/null || true)" = 'SQLite format 3' ] \
-  || operations_fail 'backup snapshot is not a SQLite database.'
+./scripts/operations/verify-links-backup.sh --backup "$temporary_output" >/dev/null \
+  || operations_fail 'Redis snapshot failed its integrity check.'
 
+mv "$temporary_output" "$output" || operations_fail 'unable to publish the snapshot.'
+trap - 0 HUP INT TERM
 printf 'Short-link backup written to %s.\n' "$output"

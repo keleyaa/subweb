@@ -35,14 +35,14 @@ describe('Compose-first local workflow contract', () => {
     const isolationBlock = `unset \\
   APP_DOMAIN API_DOMAIN API_URL SHORT_DOMAIN SUBWEB_PORT \\
   IP_HASH_SECRET TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY \\
-  SUBCONVERTER_IMAGE \\
+  SUBCONVERTER_IMAGE LINKVIREL_IMAGE REDIS_IMAGE \\
+  LINKVIREL_API_TOKEN LINKVIREL_ENV_FILE SHORTLINK_REDIS_PASSWORD \\
   SHORT_LINK_DB_PATH SHORT_LINK_TTL_SECONDS`;
 
     expect(verifier).toContain(isolationBlock);
     expect(verifier).toContain('export SUBWEB_LOCAL_PROJECT_NAME="subweb-local-verify-$(openssl rand -hex 6)"');
     expect(verifier).not.toContain('MYURLS_IMAGE');
-    expect(verifier).not.toContain('REDIS_IMAGE');
-    expect(common).toContain('export SUBCONVERTER_IMAGE="$local_subconverter_image"');
+    expect(common).toContain('export "$name=$value"');
     expect(common).not.toContain('export MYURLS_IMAGE');
     expect(common).not.toContain('export REDIS_IMAGE');
     expect(common).not.toContain('LOCAL_MYURLS_PORT');
@@ -67,7 +67,7 @@ describe('Compose-first local workflow contract', () => {
         await writeFile(join(bin, command), '#!/bin/sh\nexit 0\n');
         await chmod(join(bin, command), 0o755);
       }
-      await writeFile(join(bin, 'node'), '#!/bin/sh\nprintf "SUBCONVERTER_IMAGE=ghcr.io/aethersailor/subconverter-extended:v1.9.4@sha256:0000000000000000000000000000000000000000000000000000000000000000\\n"\n');
+      await writeFile(join(bin, 'node'), '#!/bin/sh\nprintf "SUBCONVERTER_IMAGE=ghcr.io/aethersailor/subconverter-extended:v1.11.12@sha256:0000000000000000000000000000000000000000000000000000000000000000\\n"\n');
       await chmod(join(bin, 'node'), 0o755);
       await writeFile(join(bin, 'sed'), '#!/bin/sh\ncase "$*" in\n  *compose.env*) kill -TERM "$PPID"; exit 0 ;;\n  *) exec /usr/bin/sed "$@" ;;\nesac\n');
       await chmod(join(bin, 'sed'), 0o755);

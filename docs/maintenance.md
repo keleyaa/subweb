@@ -2,7 +2,7 @@
 
 ## 维护边界
 
-项目运行时由 Go Gateway 与 SubConverter 两个服务组成；短链存储内嵌在 Gateway 的 SQLite 数据库中。默认生产部署使用 [`compose.yaml`](../compose.yaml)，短链关闭时使用明确的 [`compose.disabled-short-links.yaml`](../compose.disabled-short-links.yaml)；两者都是两服务 profile。外部 TLS 反向代理示例只描述项目外的入口，不属于 Compose 运行时。
+项目运行时由 Go Gateway、Linkvirel、Redis 与 SubConverter 四个服务组成；短链由 Linkvirel 写入 Redis DB `0`。默认生产部署使用 [`compose.yaml`](../compose.yaml)，短链关闭时使用明确的 [`compose.disabled-short-links.yaml`](../compose.disabled-short-links.yaml)。外部 TLS 反向代理示例只描述项目外的入口，不属于 Compose 运行时。
 
 发布、回滚和升级必须使用 [`deploy/versions.lock.json`](../deploy/versions.lock.json) 中记录的外部依赖源 commit、OCI tag、manifest digest 和平台 digest。`scripts/runtime-image-contract.mjs` 是锁定外部镜像值和完整 release rollback runtime image 列表的唯一生成入口，Compose、部署和 release workflow 共同调用它。Gateway 发布工作流在推送 `vX.Y.Z` Git tag 时自动触发，也支持手动输入已有 tag 补跑，并同时推送 Docker Hub 与 GHCR；`docker.io/keleyaa/subweb` 和 `ghcr.io/keleyaa/subweb` 是等价来源，生产部署使用该发布证据中的不可变多平台 manifest digest。Git tag 是产品版本的唯一来源；`package.json` 仅描述 Node 工具链，不参与决定发布版本。不要使用 `latest`、产品版本标签或其他可变 tag 作为部署依据，也不要手工拼接外部镜像 digest。
 
@@ -41,7 +41,7 @@ docker volume rm subweb_subconverter-runtime
 5. 运行 `npm run verify:integration`，确认业务 smoke 和重启路径。
 6. 失败时停止继续发布，保留当前 RDB 和日志，并按版本锁生成的 rollback manifest 回滚完整 runtime image 集合。
 
-短链启用与关闭都只升级 Gateway 与 SubConverter。短链数据在 `links-data` 卷内，升级不会重建该卷；回滚 Gateway 镜像时使用兼容的数据库 schema（当前为 1），不要把数据库文件挂载给旧版本。
+短链启用与关闭都只升级 Gateway 与 SubConverter。短链数据在 `redis-data` 卷内，升级不会重建该卷；回滚 Gateway 镜像时使用兼容的数据库 schema（当前为 1），不要把数据库文件挂载给旧版本。
 
 ## 仓库卫生
 
@@ -49,7 +49,7 @@ docker volume rm subweb_subconverter-runtime
 
 ## 依赖来源
 
-第三方来源和锁定证据见 [第三方来源](third-party-sources.md)。SubConverter 的运行时权限、相对路径和本地 default config 要求见 [SubConverter 容器契约](../deploy/subconverter/README.md)。短链实现与数据库 schema 属于 Gateway 自身，升级 Gateway 时保持 `links-data` 卷不变。
+第三方来源和锁定证据见 [第三方来源](third-party-sources.md)。SubConverter 的运行时权限、相对路径和本地 default config 要求见 [SubConverter 容器契约](../deploy/subconverter/README.md)。短链实现与数据库 schema 属于 Gateway 自身，升级 Gateway 时保持 `redis-data` 卷不变。
 
 ## 镜像发布
 

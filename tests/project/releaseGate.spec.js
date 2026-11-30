@@ -27,14 +27,16 @@ const renderedProfile = (shortLinksEnabled) => {
   const gateway = secureService({
     build: { dockerfile: 'Dockerfile' },
     ports: [{ host_ip: '127.0.0.1', target: 8080, published: 8080 }],
-    networks: { default: {}, 'subconverter-egress': {} },
-    volumes: shortLinksEnabled ? ['links-data:/data'] : undefined,
+    networks: shortLinksEnabled
+      ? { default: {}, 'subconverter-egress': {}, shortlink: {} }
+      : { default: {}, 'subconverter-egress': {} },
+    depends_on: shortLinksEnabled ? { linkvirel: { condition: 'service_healthy', restart: true } } : undefined,
     environment: shortLinksEnabled
       ? {
         EGRESS_LISTEN_ADDR: '0.0.0.0:25502', EGRESS_RESTRICTED_LISTEN_ADDR: '0.0.0.0:25503',
         SHORT_LINKS_ENABLED: 'true', APP_DOMAIN: 'app.example.test', SHORT_DOMAIN: 'short.example.test',
-        SHORT_LINK_DB_PATH: '/data/links.db', TURNSTILE_ENABLED: 'true',
-        TURNSTILE_SITE_KEY: 'site-key', TURNSTILE_SECRET_KEY: 'secret-key',
+        LINKVIREL_UPSTREAM: 'http://linkvirel:28765', LINKVIREL_API_TOKEN: 'linkvirel-token',
+        TURNSTILE_ENABLED: 'true', TURNSTILE_SITE_KEY: 'site-key', TURNSTILE_SECRET_KEY: 'secret-key',
       }
       : { EGRESS_LISTEN_ADDR: '0.0.0.0:25502', SHORT_LINKS_ENABLED: 'false' },
   });
@@ -42,9 +44,32 @@ const renderedProfile = (shortLinksEnabled) => {
     user: '0:0', cap_add: ['CHOWN', 'SETGID', 'SETUID'], image: images.SUBCONVERTER_IMAGE,
     networks: { 'subconverter-egress': {} }, environment: { HTTPS_PROXY: 'http://gateway:25502' },
   });
+  if (!shortLinksEnabled) {
+    return {
+      services: { gateway, subconverter },
+      networks: { 'subconverter-egress': { internal: true } },
+    };
+  }
+  const linkvirel = secureService({
+    image: images.LINKVIREL_IMAGE, mem_limit: '67108864',
+    networks: { shortlink: {}, 'shortlink-redis': {} },
+    depends_on: { redis: { condition: 'service_healthy' } },
+    healthcheck: { test: ['CMD', 'Linkvirel'] },
+    environment: { TZ: 'Asia/Shanghai' },
+  });
+  const redis = secureService({
+    image: images.REDIS_IMAGE, mem_limit: '335544320', user: '0:0',
+    cap_add: ['CHOWN', 'SETGID', 'SETUID'], command: ['redis-server'], volumes: ['redis-data:/data'],
+    networks: { 'shortlink-redis': {} }, healthcheck: { test: ['CMD', 'redis-cli'] },
+    environment: { TZ: 'Asia/Shanghai' },
+  });
   return {
-    services: { gateway, subconverter },
-    networks: { 'subconverter-egress': { internal: true } },
+    services: { gateway, linkvirel, redis, subconverter },
+    networks: {
+      'subconverter-egress': { internal: true },
+      shortlink: { internal: true },
+      'shortlink-redis': { internal: true },
+    },
   };
 };
 const withEnvironmentValue = (rendered, serviceName, name, value) => ({
@@ -174,7 +199,7 @@ describe('release evidence and command gate', () => {
 
     verifyRenderedCompose(
       { services: { gateway: { read_only: false } } },
-      { composeFile: 'compose.yaml', services: ['gateway', 'subconverter'] },
+      { composeFile: 'compose.yaml', services: ['gateway', 'linkvirel', 'redis', 'subconverter'] },
       lock,
       errors,
     );
@@ -184,20 +209,20 @@ describe('release evidence and command gate', () => {
 
   it.each([
     ['gateway SHORT_DOMAIN', (rendered) => withEnvironmentValue(rendered, 'gateway', 'SHORT_DOMAIN', 'app.example.test'), 'gateway SHORT_DOMAIN is invalid'],
-    ['short-link database path', (rendered) => withEnvironmentValue(rendered, 'gateway', 'SHORT_LINK_DB_PATH', '/tmp/links.db'), 'gateway short-link database path is invalid'],
+    ['Linkvirel upstream', (rendered) => withEnvironmentValue(rendered, 'gateway', 'LINKVIREL_UPSTREAM', 'http://wrong:28765'), 'gateway Linkvirel upstream is invalid'],
     ['Turnstile toggle', (rendered) => withEnvironmentValue(rendered, 'gateway', 'TURNSTILE_ENABLED', 'false'), 'gateway Turnstile must be enabled'],
-    ['MyUrls upstream', (rendered) => withEnvironmentValue(rendered, 'gateway', 'MYURLS_UPSTREAM', 'http://myurls-edge:3000'), 'the embedded profile must not configure MyUrls or Redis'],
-    ['Redis URL', (rendered) => withEnvironmentValue(rendered, 'gateway', 'REDIS_URL', 'redis://redis:6379/1'), 'the embedded profile must not configure MyUrls or Redis'],
+    ['MyUrls upstream', (rendered) => withEnvironmentValue(rendered, 'gateway', 'MYURLS_UPSTREAM', 'http://myurls-edge:3000'), 'the Linkvirel profile must not configure MyUrls, Redis, or SQLite'],
+    ['Redis URL', (rendered) => withEnvironmentValue(rendered, 'gateway', 'REDIS_URL', 'redis://redis:6379/1'), 'the Linkvirel profile must not configure MyUrls, Redis, or SQLite'],
   ])('rejects rendered %s contract drift', (_label, drift, expectedError) => {
-    const fullProfile = { composeFile: 'compose.yaml', services: ['gateway', 'subconverter'], shortLinksEnabled: true };
+    const fullProfile = { composeFile: 'compose.yaml', services: ['gateway', 'linkvirel', 'redis', 'subconverter'], shortLinksEnabled: true };
     expect(renderedErrors(renderedProfile(true), fullProfile)).toEqual([]);
     expect(renderedErrors(drift(renderedProfile(true)), fullProfile)).toContain(expectedError);
   });
 
   it.each([
     'EGRESS_RESTRICTED_LISTEN_ADDR', 'IP_HASH_SECRET', 'SHORT_DOMAIN',
-    'SHORT_LINK_DB_PATH', 'TURNSTILE_ENABLED', 'TURNSTILE_SECRET_KEY',
-    'TURNSTILE_SITE_KEY',
+    'TURNSTILE_ENABLED', 'TURNSTILE_SECRET_KEY', 'TURNSTILE_SITE_KEY',
+    'LINKVIREL_UPSTREAM', 'LINKVIREL_API_TOKEN',
   ])('rejects %s in the disabled rendered profile', (name) => {
     const profile = { composeFile: 'compose.disabled-short-links.yaml', services: ['gateway', 'subconverter'], shortLinksEnabled: false };
     expect(renderedErrors(renderedProfile(false), profile)).toEqual([]);

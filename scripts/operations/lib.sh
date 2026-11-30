@@ -41,6 +41,15 @@ require_private_directory() {
   [ $((mode_value & 077)) -eq 0 ] || operations_fail 'output directory must not grant group or other permissions.'
 }
 
+operations_env_value() {
+  env_path=${SUBWEB_ENV_FILE:-$operations_project_root/.env}
+  [ -f "$env_path" ] || operations_fail 'deployment .env is missing.'
+  value=$(awk -F= -v key="$1" '$1 == key { count += 1; value = substr($0, index($0, "=") + 1) } END { if (count == 1) print value; else exit (count > 1 ? 2 : 1) }' "$env_path") \
+    || operations_fail "deployment .env must contain exactly one $1 value."
+  [ -n "$value" ] || operations_fail "$1 is empty."
+  printf '%s' "$value"
+}
+
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | awk '{ print $1 }'

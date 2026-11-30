@@ -16,7 +16,7 @@ const script = path.join(root, 'scripts/verify-production-readiness.mjs');
 const lock = JSON.parse(fs.readFileSync(path.join(root, 'deploy/versions.lock.json'), 'utf8'));
 const fullProfile = {
   composeFile: 'compose.yaml',
-  services: ['gateway', 'subconverter'],
+  services: ['gateway', 'linkvirel', 'redis', 'subconverter'],
   shortLinksEnabled: true,
 };
 const disabledProfile = {
@@ -26,6 +26,11 @@ const disabledProfile = {
 };
 const generatedEnvironment = {
   SUBWEB_IMAGE: 'subweb:readiness@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  LINKVIREL_IMAGE: resolveRuntimeImages(lock).LINKVIREL_IMAGE,
+  REDIS_IMAGE: resolveRuntimeImages(lock).REDIS_IMAGE,
+  LINKVIREL_API_TOKEN: 'readiness-linkvirel-token',
+  SHORTLINK_REDIS_PASSWORD: 'readiness-redis-password',
+  SHORT_LINK_TTL_SECONDS: '7776000',
   SUBCONVERTER_IMAGE: resolveRuntimeImages(lock).SUBCONVERTER_IMAGE,
   TURNSTILE_SECRET_KEY: 'testing-only-placeholder',
   TURNSTILE_SITE_KEY: 'readiness-turnstile-site-key',
@@ -45,8 +50,10 @@ const renderedProfile = (profile) => {
     build: { dockerfile: 'Dockerfile' },
     image: generatedEnvironment.SUBWEB_IMAGE,
     ports: [{ host_ip: '127.0.0.1', published: 18080, target: 8080 }],
-    networks: { default: {}, 'subconverter-egress': {} },
-    volumes: profile.shortLinksEnabled ? ['links-data:/data'] : undefined,
+    networks: profile.shortLinksEnabled
+      ? { default: {}, 'subconverter-egress': {}, shortlink: {} }
+      : { default: {}, 'subconverter-egress': {} },
+    depends_on: profile.shortLinksEnabled ? { linkvirel: { condition: 'service_healthy', restart: true } } : undefined,
     environment: profile.shortLinksEnabled
       ? {
         EGRESS_LISTEN_ADDR: '0.0.0.0:25502',
@@ -54,7 +61,9 @@ const renderedProfile = (profile) => {
         SHORT_LINKS_ENABLED: 'true',
         APP_DOMAIN: 'app.example.test',
         SHORT_DOMAIN: 'short.example.test',
-        SHORT_LINK_DB_PATH: '/data/links.db',
+        LINKVIREL_UPSTREAM: 'http://linkvirel:28765',
+        LINKVIREL_API_TOKEN: generatedEnvironment.LINKVIREL_API_TOKEN,
+        SHORT_LINK_TTL_SECONDS: generatedEnvironment.SHORT_LINK_TTL_SECONDS,
         TURNSTILE_ENABLED: 'true',
         TURNSTILE_SITE_KEY: generatedEnvironment.TURNSTILE_SITE_KEY,
         TURNSTILE_SECRET_KEY: generatedEnvironment.TURNSTILE_SECRET_KEY,
@@ -70,9 +79,31 @@ const renderedProfile = (profile) => {
     depends_on: { gateway: { condition: 'service_healthy', restart: true } },
   });
 
+  if (!profile.shortLinksEnabled) {
+    return {
+      services: { gateway, subconverter },
+      networks: { 'subconverter-egress': { internal: true } },
+    };
+  }
+  const linkvirel = secureService({
+    user: '65532:65532', image: images.LINKVIREL_IMAGE, mem_limit: '67108864',
+    networks: { shortlink: {}, 'shortlink-redis': {} },
+    depends_on: { redis: { condition: 'service_healthy' } },
+    healthcheck: { test: ['CMD', 'Linkvirel'] }, environment: { TZ: 'Asia/Shanghai' },
+  });
+  const redis = secureService({
+    user: '0:0', cap_add: ['CHOWN', 'SETGID', 'SETUID'], image: images.REDIS_IMAGE,
+    mem_limit: '335544320', command: ['redis-server'], volumes: ['redis-data:/data'],
+    networks: { 'shortlink-redis': {} }, healthcheck: { test: ['CMD', 'redis-cli'] },
+    environment: { TZ: 'Asia/Shanghai' },
+  });
   return {
-    services: { gateway, subconverter },
-    networks: { 'subconverter-egress': { internal: true } },
+    services: { gateway, linkvirel, redis, subconverter },
+    networks: {
+      'subconverter-egress': { internal: true },
+      shortlink: { internal: true },
+      'shortlink-redis': { internal: true },
+    },
   };
 };
 
@@ -167,14 +198,14 @@ describe('production readiness verifier', () => {
       'gateway Turnstile secret key must match the generated environment',
     ],
     [
-      'Gateway short-link database',
-      (rendered) => withEnvironmentValue(rendered, 'gateway', 'SHORT_LINK_DB_PATH', '/tmp/links.db'),
-      'gateway short-link database path is invalid',
+      'Gateway Linkvirel upstream',
+      (rendered) => withEnvironmentValue(rendered, 'gateway', 'LINKVIREL_UPSTREAM', 'http://wrong:28765'),
+      'gateway Linkvirel upstream is invalid',
     ],
     [
       'Gateway legacy MyUrls upstream',
       (rendered) => withEnvironmentValue(rendered, 'gateway', 'MYURLS_UPSTREAM', 'http://myurls-edge:3000'),
-      'the embedded profile must not configure MyUrls or Redis',
+      'the Linkvirel profile must not configure MyUrls, Redis, or SQLite',
     ],
     [
       'SubConverter Gateway health dependency',

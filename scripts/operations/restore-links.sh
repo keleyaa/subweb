@@ -15,27 +15,28 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-[ "$confirmed" -eq 1 ] || operations_fail '--confirm-stop-writes is required.'
 [ -n "$backup" ] || operations_fail '--backup is required.'
+[ "$confirmed" -eq 1 ] || operations_fail 'restore requires --confirm-stop-writes.'
 require_absolute_regular_file "$backup" 'backup'
-[ "$(head -c 16 "$backup" 2>/dev/null || true)" = 'SQLite format 3' ] \
-  || operations_fail 'backup is not a SQLite database.'
 require_docker
 
+enabled=$(operations_env_value SHORT_LINKS_ENABLED)
+[ "$enabled" = true ] || operations_fail 'restore requires an enabled short-link profile.'
+
+./scripts/operations/verify-links-backup.sh --backup "$backup" >/dev/null
+
+backup_directory=$(dirname -- "$backup")
+backup_name=$(basename -- "$backup")
+redis_image=$(operations_env_value REDIS_IMAGE)
+
 cd "$operations_project_root"
-compose stop gateway >/dev/null 2>&1 || true
+compose stop gateway subconverter >/dev/null 2>&1 || true
+compose stop redis >/dev/null 2>&1 || true
 
-restore_status=0
-compose run --rm --no-deps \
-  -v "$backup":/backup/input:ro \
-  gateway --restore-links \
-  -db /data/links.db \
-  -in /backup/input \
-  --confirm-stop-writes || restore_status=$?
+compose run --rm --no-deps --user 0:0 --entrypoint /bin/sh \
+  -v "$backup_directory":/backup:ro \
+  redis -c "cp /backup/$backup_name /data/dump.rdb && rm -rf /data/appendonlydir /data/dump.rdb.tmp" \
+  || operations_fail 'unable to install the backup into the Redis volume.'
 
-compose up -d --no-build --pull never --wait gateway >/dev/null \
-  || operations_fail 'gateway did not become healthy after restore.'
-
-[ "$restore_status" -eq 0 ] || operations_fail 'short-link restore failed; the previous database is still in place.'
-
-printf 'Short-link database restored from %s.\n' "$backup"
+compose up -d --wait >/dev/null || operations_fail 'short-link stack did not start after restore.'
+printf 'Short-link backup restored from %s.\n' "$backup"

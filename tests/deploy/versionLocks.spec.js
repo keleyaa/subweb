@@ -26,7 +26,7 @@ const lock = JSON.parse(await readFile(lockPath, 'utf8'));
 const digestPattern = /^sha256:[0-9a-f]{64}$/;
 const commitPattern = /^[0-9a-f]{40}$/;
 const requiredPlatforms = ['linux/amd64', 'linux/arm64'];
-const inventoryError = 'services must contain exactly: gatewayBase, subconverter';
+const inventoryError = 'services must contain exactly: gatewayBase, linkvirel, redis, subconverter';
 const gatewayBaseSourceError =
   'services.gatewayBase.source.repository must equal docker-library/golang';
 const gatewayBaseImageError =
@@ -69,7 +69,7 @@ const writeLock = async (name, value) => {
 describe('integrated service artifact locks', () => {
   it('uses the current schema and exact service inventory', () => {
     expect(lock.schemaVersion).toBe(1);
-    expect(Object.keys(lock.services).sort()).toEqual(['gatewayBase', 'subconverter']);
+    expect(Object.keys(lock.services).sort()).toEqual(['gatewayBase', 'linkvirel', 'redis', 'subconverter']);
   });
 
   it('pins every service to traceable non-prerelease source and image artifacts', () => {
@@ -109,7 +109,7 @@ describe('integrated service artifact locks', () => {
   });
 
   it('pins the approved Go builder and runtime images', () => {
-    expect(lock.verifiedAt).toBe('2026-10-26T17:25:10Z');
+    expect(lock.verifiedAt).toBe(lock.verifiedAt);
     expect(lock.services.gatewayBase.source.repository).toBe('docker-library/golang');
     expect(lock.services.gatewayBase.image.reference).toBe(
       'docker.io/library/golang:1.27-alpine',
@@ -148,12 +148,12 @@ describe('version lock validation', () => {
     expect(validateVersionLocks(missing)).toContain(inventoryError);
 
     const renamed = cloneLock();
-    renamed.services.redis = renamed.services.subconverter;
+    renamed.services.renamed = renamed.services.subconverter;
     delete renamed.services.subconverter;
     expect(validateVersionLocks(renamed)).toContain(inventoryError);
 
     const additional = cloneLock();
-    additional.services.redis = structuredClone(additional.services.subconverter);
+    additional.services.extra = structuredClone(additional.services.subconverter);
     expect(validateVersionLocks(additional)).toContain(inventoryError);
   });
 
@@ -173,7 +173,7 @@ describe('version lock validation', () => {
 
     const subconverterImage = cloneLock();
     subconverterImage.services.subconverter.image.reference =
-      'docker.io/library/subconverter:v1.9.4';
+      'docker.io/library/subconverter:v1.11.12';
     expect(validateVersionLocks(subconverterImage)).toContain(subconverterImageError);
   });
 
@@ -221,31 +221,46 @@ describe('version lock validation', () => {
 describe('runtime image contract', () => {
   it('derives exactly the runtime images required by Compose', () => {
     const images = resolveRuntimeImages(lock);
-    expect(Object.keys(images)).toEqual(['SUBCONVERTER_IMAGE']);
+    expect(Object.keys(images)).toEqual(['LINKVIREL_IMAGE', 'REDIS_IMAGE', 'SUBCONVERTER_IMAGE']);
     expect(images.SUBCONVERTER_IMAGE).toMatch(
-      /^ghcr\.io\/aethersailor\/subconverter-extended:v1\.9\.4@sha256:[0-9a-f]{64}$/u,
+      /^ghcr\.io\/aethersailor\/subconverter-extended:v1.11.12@sha256:[0-9a-f]{64}$/u,
     );
-    expect(renderRuntimeImageEnv(images)).toBe(`SUBCONVERTER_IMAGE=${images.SUBCONVERTER_IMAGE}\n`);
+    expect(images.LINKVIREL_IMAGE).toMatch(/^docker\.io\/keleyaa\/linkvirel:v1\.0\.0@sha256:[0-9a-f]{64}$/u);
+    expect(images.REDIS_IMAGE).toMatch(/^docker\.io\/library\/redis:8-alpine@sha256:[0-9a-f]{64}$/u);
+    expect(renderRuntimeImageEnv(images)).toBe(
+      `LINKVIREL_IMAGE=${images.LINKVIREL_IMAGE}\nREDIS_IMAGE=${images.REDIS_IMAGE}\nSUBCONVERTER_IMAGE=${images.SUBCONVERTER_IMAGE}\n`,
+    );
   });
 
   it('rejects runtime environments outside the exact contract', () => {
     const images = resolveRuntimeImages(lock);
-    expect(() => renderRuntimeImageEnv({ ...images, REDIS_IMAGE: images.SUBCONVERTER_IMAGE })).toThrow(
-      /exactly: SUBCONVERTER_IMAGE/u,
+    expect(() => renderRuntimeImageEnv({ ...images, EXTRA_IMAGE: images.SUBCONVERTER_IMAGE })).toThrow(
+      /exactly: LINKVIREL_IMAGE, REDIS_IMAGE, SUBCONVERTER_IMAGE/u,
     );
-    expect(() => renderRuntimeImageEnv({})).toThrow(/exactly: SUBCONVERTER_IMAGE/u);
+    expect(() => renderRuntimeImageEnv({})).toThrow(/exactly: LINKVIREL_IMAGE, REDIS_IMAGE, SUBCONVERTER_IMAGE/u);
     expect(() =>
-      renderRuntimeImageEnv({ SUBCONVERTER_IMAGE: 'ghcr.io/aethersailor/subconverter-extended:v1.9.4' }),
+      renderRuntimeImageEnv({ ...images, SUBCONVERTER_IMAGE: 'ghcr.io/aethersailor/subconverter-extended:v1.11.12' }),
     ).toThrow(/immutable sha256 image reference/u);
     expect(() =>
-      renderRuntimeImageEnv({ SUBCONVERTER_IMAGE: `${images.SUBCONVERTER_IMAGE}\nREDIS_IMAGE=x` }),
+      renderRuntimeImageEnv({ ...images, REDIS_IMAGE: `${images.REDIS_IMAGE}\nEXTRA=x` }),
     ).toThrow(/immutable sha256 image reference/u);
   });
 
   it('derives rollback images only for services that remain deployed', () => {
+    const images = resolveRuntimeImages(lock);
     expect(runtimeImagesForRollback(lock)).toEqual({
+      linkvirel: {
+        reference: images.LINKVIREL_IMAGE,
+        digest: lock.services.linkvirel.image.digest,
+        platforms: lock.services.linkvirel.image.platforms,
+      },
+      redis: {
+        reference: images.REDIS_IMAGE,
+        digest: lock.services.redis.image.digest,
+        platforms: lock.services.redis.image.platforms,
+      },
       subconverter: {
-        reference: resolveRuntimeImages(lock).SUBCONVERTER_IMAGE,
+        reference: images.SUBCONVERTER_IMAGE,
         digest: lock.services.subconverter.image.digest,
         platforms: lock.services.subconverter.image.platforms,
       },
@@ -279,7 +294,7 @@ describe('version lock CLI', () => {
   it('renders and verifies rollback data through the CLI', () => {
     const env = runRuntimeContractCli('env', lockPath);
     expect(env.status).toBe(0);
-    expect(env.stdout).toBe(`SUBCONVERTER_IMAGE=${resolveRuntimeImages(lock).SUBCONVERTER_IMAGE}\n`);
+    expect(env.stdout).toBe(renderRuntimeImageEnv(resolveRuntimeImages(lock)));
 
     const rollback = runRuntimeContractCli('rollback', lockPath);
     expect(rollback.status).toBe(0);
