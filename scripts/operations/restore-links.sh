@@ -61,6 +61,37 @@ run_docker_environment docker run --rm \
   --entrypoint /bin/sh "$redis_image" -c "rm -rf /data/* /data/appendonlydir /data/.??* 2>/dev/null; cp /backup/$backup_name /data/dump.rdb" \
   || { restore_prerestore || operations_fail "restore install failed and the prerestore copy at $prerestore could not be applied."; operations_fail "restore install failed; prerestore copy kept at $prerestore."; }
 
+rebuild_aof() {
+  container="subweb-restore-aof-$$"
+  docker rm -f "$container" >/dev/null 2>&1 || true
+  # The snapshot was verified with redis-check-rdb before install. redis-cli
+  # RDB streams can carry a trailer that the server rejects on reload, so the
+  # loader disables only the trailer check while rebuilding the AOF.
+  run_docker_environment docker run -d --name "$container" \
+    -v "$volume_name":/data \
+    --entrypoint redis-server "$redis_image" \
+    --appendonly no --rdbchecksum no --requirepass "$password" >/dev/null \
+    || operations_fail 'unable to start Redis to rebuild the AOF.'
+  attempt=0
+  until docker exec "$container" redis-cli --no-auth-warning -a "$password" ping 2>/dev/null | grep -q PONG; do
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt 30 ] || { docker rm -f "$container" >/dev/null 2>&1 || true; operations_fail 'Redis did not become ready for AOF rebuild.'; }
+    sleep 1
+  done
+  docker exec "$container" redis-cli --no-auth-warning -a "$password" CONFIG SET appendonly yes >/dev/null \
+    || { docker rm -f "$container" >/dev/null 2>&1 || true; operations_fail 'unable to enable AOF for the restored data.'; }
+  attempt=0
+  until docker exec "$container" redis-cli --no-auth-warning -a "$password" INFO persistence 2>/dev/null | grep -q 'aof_rewrite_in_progress:0'; do
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt 60 ] || { docker rm -f "$container" >/dev/null 2>&1 || true; operations_fail 'AOF rebuild did not complete.'; }
+    sleep 1
+  done
+  docker exec "$container" redis-cli --no-auth-warning -a "$password" SHUTDOWN NOSAVE >/dev/null 2>&1 || true
+  docker rm -f "$container" >/dev/null 2>&1 || true
+}
+
+rebuild_aof
+
 if ! compose up -d --wait >/dev/null; then
   compose stop redis >/dev/null 2>&1 || true
   restore_prerestore || operations_fail "restart failed and the prerestore copy at $prerestore could not be applied."

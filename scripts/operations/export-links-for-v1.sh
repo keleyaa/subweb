@@ -38,9 +38,10 @@ while IFS= read -r code; do
   type=$(compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning TYPE "$code" | tr -d '\r')
   [ "$type" = string ] || operations_fail "non-string short-link value: $code"
   url=$(compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning GET "$code" | tr -d '\r')
-  case "$url" in
-    *"$(printf '\t')"*|*"$(printf '\r')"*|*"$(printf '\n')"*) operations_fail "unsafe short-link target: $code" ;;
-  esac
+  [ -n "$url" ] || operations_fail "empty short-link target: $code"
+  if printf '%s' "$url" | grep -q '[[:cntrl:]]'; then
+    operations_fail "unsafe short-link target: $code"
+  fi
   expiry=$(compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning PEXPIRETIME "$code" | tr -d '\r')
   case "$expiry" in
     -1) expires=0 ;;

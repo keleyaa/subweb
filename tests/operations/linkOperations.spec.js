@@ -78,6 +78,17 @@ describe('short-link data operations safety contracts', () => {
     expect(source).not.toMatch(/redis-cli/u);
   });
 
+  it('provides an isolated drill guarded against production projects', () => {
+    const source = fs.readFileSync(operation('verify-links-drill.sh'), 'utf8');
+
+    expect(source).toContain('SUBWEB_DRILL_ISOLATED');
+    expect(source).toContain('docker compose ls');
+    expect(source).toContain('refusing to drill');
+    expect(source).toContain('import-sqlite-links.sh');
+    expect(source).toContain('export-links-for-v1.sh');
+    expect(source).toContain('restore-links.sh');
+  });
+
   it('migrates a legacy RDB by validating it before replacing the volume', () => {
     const migration = fs.readFileSync(operation('migrate-to-linkvirel.sh'), 'utf8');
 
