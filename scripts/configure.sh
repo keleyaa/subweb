@@ -521,10 +521,23 @@ TURNSTILE_SECRET_KEY=$turnstile_secret_key
     linkvirel_api_token=$(generate_hex_secret) || fail 'Unable to generate LINKVIREL_API_TOKEN.'
     shortlink_redis_password=$(generate_hex_secret) || fail 'Unable to generate SHORTLINK_REDIS_PASSWORD.'
   fi
+  short_link_ttl_seconds=7776000
+  if [ "$rotate_secrets" -eq 0 ] && [ -f "$env_file" ]; then
+    existing_ttl=$(awk -F= '$1 == "SHORT_LINK_TTL_SECONDS" { count += 1; value = $2 } END { if (count == 1) { print value; exit 0 } exit (count > 1 ? 2 : 0) }' "$env_file") \
+      || fail 'Existing SHORT_LINK_TTL_SECONDS is duplicated or invalid.'
+    if [ -n "$existing_ttl" ]; then
+      case "$existing_ttl" in
+        *[!0-9]*|'') fail 'SHORT_LINK_TTL_SECONDS must be a positive integer.' ;;
+      esac
+      [ "${#existing_ttl}" -le 9 ] && [ "$existing_ttl" -gt 0 ] && [ "$existing_ttl" -le 315360000 ] \
+        || fail 'SHORT_LINK_TTL_SECONDS must be between 1 and 315360000.'
+      short_link_ttl_seconds=$existing_ttl
+    fi
+  fi
   short_link_secrets="IP_HASH_SECRET=$ip_hash_secret
 LINKVIREL_API_TOKEN=$linkvirel_api_token
 SHORTLINK_REDIS_PASSWORD=$shortlink_redis_password
-SHORT_LINK_TTL_SECONDS=7776000
+SHORT_LINK_TTL_SECONDS=$short_link_ttl_seconds
 "
 fi
 
@@ -575,6 +588,13 @@ ${turnstile_settings}${short_link_secrets}${preserved_settings_block}
 EOF
 
 if [ "$short_links_enabled" = true ]; then
+  final_short_link_ttl=$(awk -F= '$1 == "SHORT_LINK_TTL_SECONDS" { count += 1; value = $2 } END { if (count == 1) { print value; exit 0 } exit (count > 1 ? 2 : 0) }' "$env_file") \
+    || fail 'Final SHORT_LINK_TTL_SECONDS is duplicated or invalid.'
+  case "$final_short_link_ttl" in
+    *[!0-9]*|'') fail 'Final SHORT_LINK_TTL_SECONDS must be a positive integer.' ;;
+  esac
+  [ "${#final_short_link_ttl}" -le 9 ] && [ "$final_short_link_ttl" -gt 0 ] && [ "$final_short_link_ttl" -le 315360000 ] \
+    || fail 'Final SHORT_LINK_TTL_SECONDS must be between 1 and 315360000.'
   linkvirel_env_file=$(dirname -- "$env_file")/linkvirel.env
   temporary_linkvirel_env=$linkvirel_env_file.tmp.$$
   trap 'rm -f "$temporary_linkvirel_env"' 0
@@ -588,7 +608,7 @@ LINKVIREL_REDIS_DB=0
 LINKVIREL_REDIS_PASSWORD=${shortlink_redis_password}
 LINKVIREL_PORT=28765
 LINKVIREL_API_TOKEN=${linkvirel_api_token}
-LINKVIREL_SHORT_TTL_SECS=7776000
+LINKVIREL_SHORT_TTL_SECS=${final_short_link_ttl}
 LINKVIREL_REDIRECT_STATUS=302
 LINKVIREL_CACHE_CAPACITY=5000
 LINKVIREL_REDIS_CONNECTIONS=2

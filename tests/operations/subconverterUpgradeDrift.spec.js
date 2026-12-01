@@ -61,6 +61,13 @@ printf '%s\\n' "$*" >> "$DOCKER_CONFIG/docker.log"
   if [ "$1" = compose ]; then
     [ -z "\${COMPOSE_PROJECT_NAME-}" ] && [ -z "\${APP_DOMAIN-}" ] && [ -z "\${API_URL-}" ] || exit 65
   fi
+  if [ "$1" = compose ] && printf '%s' "$*" | grep -q ' config --services'; then
+    case "$*" in
+      *compose.disabled-short-links.yaml*) printf 'gateway\nsubconverter\n' ;;
+      *) printf 'gateway\nlinkvirel\nredis\nsubconverter\n' ;;
+    esac
+    exit 0
+  fi
   if [ "$1" = run ]; then
   printf '%s\\n' '${imageTemplateDigest}'
   exit 0
@@ -75,7 +82,7 @@ if [ "$1" = -f ]; then
   shift 2
 fi
 case "$compose_file:$*" in
-  'compose.yaml:pull gateway subconverter') exit 0 ;;
+  'compose.yaml:pull gateway linkvirel redis subconverter') exit 0 ;;
   'compose.yaml:up -d --no-build --pull never --remove-orphans --wait') exit 0 ;;
   'common:config --format json') [ "\${COMPOSE_FILE-}" = compose.yaml ] && printf '{"services":{"subconverter":{"image":"${image}"}}}\\n' ;;
   'common:ps -q subconverter') [ "\${COMPOSE_FILE-}" = compose.yaml ] && printf 'container-id\\n' ;;
@@ -111,7 +118,7 @@ describe('SubConverter upgrade runtime volume gate', () => {
 
     expect(result.status, result.stderr).toBe(0);
     const log = normalizeComposeSnapshot(await readFile(join(root, 'docker.log'), 'utf8'));
-    expect(log).toContain('compose --env-file <private-snapshot> -f compose.yaml pull gateway subconverter\n');
+    expect(log).toContain('compose --env-file <private-snapshot> -f compose.yaml pull gateway linkvirel redis subconverter\n');
     expect(log).toContain('compose --env-file <private-snapshot> -f compose.yaml up -d --no-build --pull never --remove-orphans --wait\n');
     expect(log).toContain('compose --env-file <private-snapshot> config --format json\n');
     expect(log).toContain('compose --env-file <private-snapshot> ps -q subconverter\n');

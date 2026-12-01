@@ -9,6 +9,26 @@ operations_fail() {
   exit 1
 }
 
+operations_lock_directory() {
+  printf '%s' "${SUBWEB_OPERATIONS_LOCK:-/tmp/subweb-links-operations.lock}"
+}
+
+acquire_operations_lock() {
+  lock_directory=$(operations_lock_directory)
+  if ! mkdir "$lock_directory" 2>/dev/null; then
+    operations_fail "another short-link operation holds $lock_directory."
+  fi
+  printf '%s' "$$" > "$lock_directory/pid"
+  trap 'release_operations_lock' 0 HUP INT TERM
+}
+
+release_operations_lock() {
+  lock_directory=$(operations_lock_directory)
+  if [ -d "$lock_directory" ] && [ "$(cat "$lock_directory/pid" 2>/dev/null || true)" = "$$" ]; then
+    rm -rf "$lock_directory"
+  fi
+}
+
 require_docker() {
   command -v docker >/dev/null 2>&1 || operations_fail 'docker is required.'
 }
@@ -39,6 +59,27 @@ require_private_directory() {
   mode=$(directory_mode "$1") || operations_fail 'unable to inspect output directory permissions.'
   mode_value=$((0$mode))
   [ $((mode_value & 077)) -eq 0 ] || operations_fail 'output directory must not grant group or other permissions.'
+}
+
+freeze_writes() {
+  compose stop -t 15 gateway >/dev/null \
+    || operations_fail 'unable to stop the Gateway; no data was changed.'
+  compose stop linkvirel >/dev/null \
+    || operations_fail 'unable to stop Linkvirel; restarting the Gateway.'
+  running=$(compose ps --status running --services 2>/dev/null || true)
+  case "$running" in
+    *gateway*|*linkvirel*) operations_fail 'short-link writers are still running.' ;;
+  esac
+}
+
+thaw_writes() {
+  compose up -d --wait >/dev/null || operations_fail 'short-link stack did not restart after the operation.'
+}
+
+snapshot_frozen() {
+  snapshot_path=$1
+  [ ! -e "$snapshot_path" ] || operations_fail "snapshot already exists: $snapshot_path"
+  "$operations_project_root/scripts/operations/backup-links.sh" --output "$snapshot_path" >/dev/null
 }
 
 operations_env_value() {

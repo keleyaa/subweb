@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/keleyaa/subweb/services/gateway/internal/privacy"
 	"github.com/keleyaa/subweb/services/gateway/internal/ratelimit"
 	"github.com/keleyaa/subweb/services/gateway/internal/runtimeconfig"
+	"github.com/keleyaa/subweb/services/gateway/internal/shortcode"
 	"github.com/keleyaa/subweb/services/gateway/internal/staticfiles"
 	"github.com/keleyaa/subweb/services/gateway/internal/turnstile"
 )
@@ -447,11 +449,11 @@ func runExportLinks(args []string) int {
 
 	writer := bufio.NewWriter(os.Stdout)
 	stats := exportStats{}
-	cutoff := time.Now().Add(60 * time.Second)
+	now := time.Now()
 
 	err = store.Walk(ctx, func(link linkstore.Link) error {
 		stats.scanned++
-		if !link.ExpiresAt.IsZero() && !link.ExpiresAt.After(cutoff) {
+		if !link.ExpiresAt.IsZero() && !link.ExpiresAt.After(now) {
 			stats.skippedExpired++
 			return nil
 		}
@@ -499,5 +501,13 @@ func writeRESPSet(writer *bufio.Writer, link linkstore.Link) error {
 }
 
 func importable(code, target string) bool {
-	return code != "" && target != ""
+	if !shortcode.ValidCode(code) {
+		return false
+	}
+	if target == "" || len(target) > 4096 {
+		return false
+	}
+	return !strings.ContainsFunc(target, func(r rune) bool {
+		return r < 0x20 || r == 0x7f
+	})
 }

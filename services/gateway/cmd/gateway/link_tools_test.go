@@ -81,11 +81,27 @@ func TestReadOnlySnapshotWalk(t *testing.T) {
 	}
 }
 
-func TestImportableRejectsEmptyValues(t *testing.T) {
-	if importable("", "https://example.com") || importable("code1234", "") {
-		t.Fatal("importable() should reject empty code or target")
+func TestImportableValidatesCodeAndTarget(t *testing.T) {
+	cases := []struct {
+		name   string
+		code   string
+		target string
+		want   bool
+	}{
+		{"valid", "code1234", "https://example.com", true},
+		{"empty code", "", "https://example.com", false},
+		{"empty target", "code1234", "", false},
+		{"minimum length code", "abc", "https://example.com", true},
+		{"invalid character", "code 1234", "https://example.com", false},
+		{"control character", "code1234", "https://example.com/\x01", false},
+		{"newline in target", "code1234", "https://example.com/\n", false},
+		{"oversized target", "code1234", "https://example.com/" + strings.Repeat("a", 4096), false},
 	}
-	if !importable("code1234", "https://example.com") {
-		t.Fatal("importable() should accept complete records")
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := importable(testCase.code, testCase.target); got != testCase.want {
+				t.Fatalf("importable() = %v, want %v", got, testCase.want)
+			}
+		})
 	}
 }

@@ -236,6 +236,33 @@ exit 23
     expect(environment.SHORT_DOMAIN).toBe('short.example.com');
   });
 
+  it('propagates the final short-link TTL into the Linkvirel configuration', async () => {
+    const cwd = await makeDirectory();
+    expect(runConfigure(cwd, baseArgs).status).toBe(0);
+    const generated = await readFile(join(cwd, '.env'), 'utf8');
+    const custom = generated.replace(/^SHORT_LINK_TTL_SECONDS=.*$/gmu, 'SHORT_LINK_TTL_SECONDS=86400');
+    await writeFile(join(cwd, '.env'), custom, { mode: 0o600 });
+
+    const result = runConfigure(cwd, baseArgs);
+
+    expect(result.status, result.stderr).toBe(0);
+    const environment = parseEnv(await readFile(join(cwd, '.env'), 'utf8'));
+    expect(environment.SHORT_LINK_TTL_SECONDS).toBe('86400');
+    const linkvirel = parseEnv(await readFile(join(cwd, 'linkvirel.env'), 'utf8'));
+    expect(linkvirel.LINKVIREL_SHORT_TTL_SECS).toBe('86400');
+  });
+
+  it('fails closed when the preserved short-link TTL is invalid', async () => {
+    const cwd = await makeDirectory();
+    await writeFile(join(cwd, '.env'), 'SHORT_LINK_TTL_SECONDS=0\n', { mode: 0o600 });
+
+    const result = runConfigure(cwd, baseArgs);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('SHORT_LINK_TTL_SECONDS');
+    await expect(stat(join(cwd, 'linkvirel.env'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('replaces external runtime image overrides with the version-lock contract', async () => {
     const cwd = await makeDirectory();
     await writeFile(join(cwd, '.env'), [

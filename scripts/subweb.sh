@@ -235,7 +235,7 @@ case "$command_name" in
         --lock "$version_lock_file") \
        || fail 'unable to derive locked runtime images for upgrade.'
      awk '
-       /^[[:space:]]*(export[[:space:]]+)?(REDIS_IMAGE|SUBCONVERTER_IMAGE|MYURLS_IMAGE)[[:space:]]*=/ { next }
+       /^[[:space:]]*(export[[:space:]]+)?(LINKVIREL_IMAGE|REDIS_IMAGE|SUBCONVERTER_IMAGE|MYURLS_IMAGE)[[:space:]]*=/ { next }
        { print }
      ' "$ENV_FILE" > "$upgrade_env_file" \
        || fail 'unable to prepare the upgrade environment snapshot.'
@@ -244,7 +244,10 @@ case "$command_name" in
      ENV_FILE=$upgrade_env_file
      export SUBWEB_ENV_FILE="$ENV_FILE"
       validate_compose
-    compose pull gateway subconverter
+    set -- $(compose config --services) \
+      || fail 'unable to enumerate Compose services for upgrade.'
+    [ "$#" -gt 0 ] || fail 'Compose configuration declared no services.'
+    compose pull "$@"
     compose up -d --no-build --pull never --remove-orphans --wait
     # Docker seeds a named volume from the image only while that volume is
     # empty, so an upgraded SubConverter keeps the previous image's /base tree

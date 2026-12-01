@@ -33,8 +33,8 @@
   --confirm-stop-writes
 ```
 
-- 备份通过 `redis-cli --rdb -` 在运行中的 Redis 上生成一致性快照，并用 `redis-check-rdb` 校验。
-- 恢复要求短链启用、备份路径是绝对路径的普通 RDB 文件，并显式确认停止写入。
+- 备份通过 `redis-cli --rdb -` 在运行中的 Redis 上生成一致性快照，并用 `redis-check-rdb` 校验；输出文件不可覆盖，同时生成 `.sha256` 与 `.keys`。
+- 恢复要求短链启用、备份路径是绝对路径的普通 RDB 文件，并显式确认停止写入；恢复前会把当前卷复制到 `prerestore-<时间戳>`，失败时自动回卷。
 - 恢复会停止 Gateway、SubConverter 与 Redis，把 RDB 装回 `redis-data` 卷并清掉 AOF，再启动并等待健康检查通过。
 - 普通 `./scripts/subweb.sh down` 只停止容器，不删除命名 volume。不要把删除 volume 作为首次故障排查步骤。
 
@@ -49,4 +49,4 @@
 
 ## 验证
 
-`./scripts/verify-unified-stack.sh` 使用真实锁定镜像覆盖：两服务拓扑、三 Host 路由、短链创建/解析/过期、Gateway 重启后的持久化、日志密钥泄漏检查，以及 disabled profile。MyUrls 已从运行时移除；从 v1.2.0 升级时先用 `migrate-to-linkvirel.sh --rdb <旧 RDB> --confirm-stop-writes` 把旧短链数据装回 Redis。
+`./scripts/verify-unified-stack.sh` 使用真实锁定镜像覆盖：两服务拓扑、三 Host 路由、短链创建/解析/过期、Gateway 重启后的持久化、日志密钥泄漏检查，以及 disabled profile。MyUrls 已从运行时移除。从 v1.2.0 升级用 `import-sqlite-links.sh --db <links.db> --confirm-stop-writes`；从更早的 Redis 栈升级用 `migrate-to-linkvirel.sh --rdb <旧 RDB> --confirm-stop-writes`。回滚与再前滚见 [回滚到 v1.2.0](rollback-v1.md)。

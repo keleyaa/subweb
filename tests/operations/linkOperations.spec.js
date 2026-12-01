@@ -21,9 +21,9 @@ describe('short-link data operations safety contracts', () => {
 
     expect(restore).toContain("restore requires --confirm-stop-writes.");
     expect(restore).toContain('require_absolute_regular_file "$backup" \'backup\'');
-    expect(restore).toContain('./scripts/operations/verify-links-backup.sh --backup "$backup"');
-    expect(restore).toContain('compose stop gateway subconverter');
-    expect(restore).toContain('compose up -d --wait');
+    expect(restore).toContain('verify-links-backup.sh" --backup "$backup"');
+    expect(restore).toContain('freeze_writes');
+    expect(restore).toContain('prerestore');
     expect(restore).toContain('/data/dump.rdb');
     expect(restore).not.toMatch(/compose down[^\n]*(?:--volumes|-v)/u);
   });
@@ -47,6 +47,35 @@ describe('short-link data operations safety contracts', () => {
     expect(command).not.toContain('backup-redis.sh');
     expect(command).not.toContain('restore-redis.sh');
     expect(command).not.toMatch(/compose down[^\n]*(?:--volumes|-v)/u);
+  });
+
+  it('imports SQLite rows with preflight conflicts and post-write verification', () => {
+    const source = fs.readFileSync(operation('import-sqlite-links.sh'), 'utf8');
+
+    expect(source).toContain('--export-links');
+    expect(source).toContain('PXAT');
+    expect(source).toContain('freeze_writes');
+    expect(source).toContain('EXISTS');
+    expect(source).toContain('mismatches');
+    expect(source).toContain('PEXPIRETIME');
+  });
+
+  it('exports v1-compatible rows without writing to Redis', () => {
+    const source = fs.readFileSync(operation('export-links-for-v1.sh'), 'utf8');
+
+    expect(source).toContain('--scan');
+    expect(source).toContain('PEXPIRETIME');
+    expect(source).toContain('/ 1000');
+    expect(source).not.toMatch(/redis-cli[^\n]*(?:SET|DEL|FLUSH)/u);
+  });
+
+  it('reports source differences without mutating either side', () => {
+    const source = fs.readFileSync(operation('compare-link-sources.sh'), 'utf8');
+
+    for (const key of ['identical=', 'redis_only=', 'sqlite_only=', 'url_mismatch=', 'expiry_mismatch=']) {
+      expect(source).toContain(key);
+    }
+    expect(source).not.toMatch(/redis-cli/u);
   });
 
   it('migrates a legacy RDB by validating it before replacing the volume', () => {
