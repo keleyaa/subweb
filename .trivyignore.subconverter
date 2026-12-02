@@ -20,3 +20,12 @@ CVE-2026-78667
 CVE-2026-78669
 CVE-2026-97031
 CVE-2026-111943
+#
+# CVE-2026-107494 and CVE-2026-124709 are OpenSSL 3.5.9 QUIC denial-of-service
+# advisories in the alpine libcrypto3/libssl3 base of the locked image. The
+# container runs no TLS listener and speaks no QUIC; all client traffic is plain
+# HTTP to Gateway over the internal subconverter network.
+# Re-verified 2026-12-02 with trivy 0.76.0 against v1.11.12: no upstream release
+# ships openssl 3.5.10-r0 yet. Recheck whenever the locked digest changes.
+CVE-2026-107494
+CVE-2026-124709
