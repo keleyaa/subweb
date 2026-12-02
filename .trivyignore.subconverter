@@ -29,3 +29,19 @@ CVE-2026-111943
 # ships openssl 3.5.10-r0 yet. Recheck whenever the locked digest changes.
 CVE-2026-107494
 CVE-2026-124709
+
+# CVE-2026-140044 (busybox 1.37.0-r31, fixed in 1.37.0-r32)
+#
+# Why this is not reachable here:
+# - The SubConverter image starts the subconverter binary as PID 1 through its
+#   entrypoint; it never runs BusyBox httpd, the component named by this
+#   advisory.
+# - The service has no published port and is attached only to the internal
+#   subconverter-egress network.
+#
+# Re-check trigger: remove this entry when the pinned SubConverter digest ships
+# busybox 1.37.0-r32 or later. Verify with:
+#   docker run --rm --entrypoint sh <image> -c \
+#     "grep -m1 '^P:busybox$' -A2 /lib/apk/db/installed"
+
+CVE-2026-140044
