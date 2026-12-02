@@ -147,6 +147,7 @@ jobs:
         with:
           version: "v0.76.0"
           image-ref: ${{ env.REDIS_IMAGE }}
+          trivyignores: .trivyignore.redis
           format: table
           exit-code: "1"
           ignore-unfixed: true

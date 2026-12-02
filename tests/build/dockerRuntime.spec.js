@@ -128,7 +128,7 @@ describe('Docker runtime contract', () => {
     expect(workflow).not.toMatch(/upload-artifact[\s\S]{0,500}(?:\.env|fullchain\.pem|privkey\.pem|compose\.log|services\.log)/);
     expect(workflow).toContain('aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25');
     expect(workflow).toContain('trivyignores: .trivyignore.subconverter');
-    expect(workflow).not.toContain('trivyignores: .trivyignore.redis');
+    expect(workflow).toContain('trivyignores: .trivyignore.redis');
     // Every image scan must pin the scanner version: the action default can
     // move ahead of the version the repository verifies with, and an unrelated
     // scanner upgrade must not decide release scope.
@@ -143,7 +143,8 @@ describe('Docker runtime contract', () => {
       workflow.indexOf('- name: Scan release candidate'),
       workflow.indexOf('- name: Promote verified candidate'),
     );
-    expect(finalImageScan).not.toContain('trivyignores:');
+    const finalImageStep = finalImageScan.slice(0, finalImageScan.indexOf('- name: Scan external runtime image (Linkvirel)'));
+    expect(finalImageStep).not.toContain('trivyignores:');
     expect(releaseCandidateScan).not.toContain('trivyignores:');
     expect(releaseVerifier).toContain('docker build --file Dockerfile --tag subweb:release-check .');
     for (const legacyContract of [

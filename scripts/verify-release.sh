@@ -95,7 +95,7 @@ stage gateway-image docker build --file Dockerfile --tag subweb:release-check .
 candidate_image=subweb:release-check
 stage image-security ./scripts/verify-image-security.sh "$candidate_image"
 stage image-security-linkvirel ./scripts/verify-image-security.sh "$LINKVIREL_IMAGE"
-stage image-security-redis ./scripts/verify-image-security.sh "$REDIS_IMAGE"
+stage image-security-redis ./scripts/verify-image-security.sh --ignorefile .trivyignore.redis "$REDIS_IMAGE"
 stage image-security-subconverter ./scripts/verify-image-security.sh --ignorefile .trivyignore.subconverter "$SUBCONVERTER_IMAGE"
 stage evidence node scripts/verify-evidence.mjs
 

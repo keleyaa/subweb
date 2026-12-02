@@ -1,0 +1,21 @@
+# Redis runtime image exceptions
+#
+# Image: docker.io/library/redis:8-alpine
+# Digest: sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+#
+# CVE-2026-107494, CVE-2026-124709 (openssl libcrypto3/libssl3 3.5.9-r0)
+#
+# Why this is not reachable here:
+# - Subweb runs Redis with requirepass on the private shortlink-redis network and
+#   does not enable TLS (`tls-port` is unset, no stunnel sidecar), so OpenSSL is
+#   never used for Redis traffic.
+# - Both advisories are QUIC denial-of-service bugs. Redis does not speak QUIC and
+#   the image exposes no QUIC listener.
+#
+# Re-check trigger: remove these entries as soon as the pinned Redis digest ships
+# Alpine openssl 3.5.10-r0 or later. Verify with:
+#   docker run --rm --entrypoint sh <image> -c 'apk info -v openssl libssl3'
+# The release scan must pass again before the next Redis lock refresh.
+
+CVE-2026-107494
+CVE-2026-124709
