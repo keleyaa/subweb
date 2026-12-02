@@ -19,3 +19,19 @@
 
 CVE-2026-107494
 CVE-2026-124709
+
+# CVE-2026-140044 (busybox 1.37.0-r30, fixed in 1.37.0-r31)
+#
+# Why this is not reachable here:
+# - The Redis service runs only redis-server with the command and healthcheck
+#   declared in compose.yaml. It never starts BusyBox httpd, which is the
+#   component named by this advisory.
+# - The Redis container has no published port and is attached only to the
+#   private shortlink-redis network.
+#
+# Re-check trigger: remove this entry as soon as the pinned Redis digest ships
+# busybox 1.37.0-r31 or later. Verify with:
+#   docker run --rm --entrypoint sh <image> -c \
+#     "grep -m1 '^P:busybox$' -A2 /lib/apk/db/installed"
+
+CVE-2026-140044
