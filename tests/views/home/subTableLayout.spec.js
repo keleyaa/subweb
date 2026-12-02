@@ -5,32 +5,24 @@ import { getSubLink } from '../../../src/views/home/index.js';
 
 const sourcePath = fileURLToPath(new URL('../../../src/views/home/SubTable.vue', import.meta.url));
 
-describe('SubTable configuration layout', () => {
-  it('keeps the conversion controls in their expected linear order', () => {
+describe('SubTable sentence layout', () => {
+  it('orders the sentence tokens before the colophon and editors', () => {
     const source = readFileSync(sourcePath, 'utf8');
-    const subscriptionUrlsIndex = source.indexOf('id="subscription-urls"');
-    const clientIndex = source.indexOf('id="client"');
-    const remoteIndex = source.indexOf('id="remote"');
-    const subscriptionBackendIndex = source.indexOf('id="subscription-backend-toggle"');
-    const apiIndex = source.indexOf('id="api"');
-    const moreConfigIndex = source.indexOf('id="more-config-toggle"');
-    const moreConfigIncludeIndex = source.indexOf('id="more-config-include"');
-    const moreConfigExcludeIndex = source.indexOf('id="more-config-exclude"');
-    const primaryActionIndex = source.indexOf('class="primary-action-row"');
-    const convertedSubUrlIndex = source.indexOf('id="converted-sub-url"');
-    const shortUrlResultIndex = source.indexOf('id="short-url-result"');
+    const urlToken = source.indexOf('data-edit="url"');
+    const targetToken = source.indexOf('data-edit="target"');
+    const configToken = source.indexOf('data-edit="config"');
+    const moreToken = source.indexOf('data-edit="more"');
+    const apiToken = source.indexOf('data-edit="api"');
+    const editor = source.indexOf('id="editor"');
+    const colophon = source.indexOf('class="colophon"');
 
-    expect(subscriptionUrlsIndex).toBeGreaterThan(-1);
-    expect(clientIndex).toBeGreaterThan(subscriptionUrlsIndex);
-    expect(remoteIndex).toBeGreaterThan(clientIndex);
-    expect(subscriptionBackendIndex).toBeGreaterThan(remoteIndex);
-    expect(apiIndex).toBeGreaterThan(subscriptionBackendIndex);
-    expect(moreConfigIndex).toBeGreaterThan(apiIndex);
-    expect(moreConfigIncludeIndex).toBeGreaterThan(moreConfigIndex);
-    expect(moreConfigExcludeIndex).toBeGreaterThan(moreConfigIncludeIndex);
-    expect(primaryActionIndex).toBeGreaterThan(moreConfigExcludeIndex);
-    expect(convertedSubUrlIndex).toBeGreaterThan(primaryActionIndex);
-    expect(shortUrlResultIndex).toBeGreaterThan(convertedSubUrlIndex);
+    expect(urlToken).toBeGreaterThan(-1);
+    expect(targetToken).toBeGreaterThan(urlToken);
+    expect(configToken).toBeGreaterThan(targetToken);
+    expect(moreToken).toBeGreaterThan(configToken);
+    expect(apiToken).toBeGreaterThan(moreToken);
+    expect(editor).toBeGreaterThan(moreToken);
+    expect(colophon).toBeGreaterThan(editor);
   });
 
   it('contains no local template UI, state, imports, or browser storage access', () => {
@@ -63,16 +55,15 @@ describe('SubTable configuration layout', () => {
     }
   });
 
-  it('uses collapsed subscription-backend and advanced-parameter status rows initially', () => {
+  it('opens one editor at a time and restores focus to the triggering token', () => {
     const source = readFileSync(sourcePath, 'utf8');
 
-    expect(source).toMatch(/isShowMoreConfig:\s*false/);
-    expect(source).toMatch(/isShowServiceSettings:\s*false/);
-    expect(source).toContain('订阅后端');
-    expect(source).toContain('默认后端');
-    expect(source).toContain('advancedConfigStatus');
-    expect(source).toContain('未设置');
-    expect(source).not.toContain('<span>服务设置</span>');
+    expect(source).toMatch(/activeEditor:\s*null/);
+    expect(source).toContain('lastTrigger');
+    expect(source).toContain('openEditor(kind, event)');
+    expect(source).toContain('closeEditor()');
+    expect(source).toContain('this.lastTrigger?.focus?.({ preventScroll: true })');
+    expect(source).toContain("if (event.key === 'Escape' && this.activeEditor)");
   });
 
   it('keeps advanced parameter edits as a draft until an explicit save or reset action', () => {
@@ -85,10 +76,10 @@ describe('SubTable configuration layout', () => {
     expect(source).toContain('重置高级参数');
   });
 
-  it('names the blank remote-config choice as the backend built-in configuration', () => {
+  it('names the blank remote-config choice as the backend default', () => {
     const source = readFileSync(sourcePath, 'utf8');
 
-    expect(source).toContain('<option value="">后端默认配置</option>');
+    expect(source).toContain('后端默认配置');
     expect(source).toContain('请先输入远程配置地址，或选择后端默认配置');
   });
 

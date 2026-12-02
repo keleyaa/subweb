@@ -67,7 +67,7 @@ describe('project cleanup and independent-maintenance boundary', () => {
     expect(readme).toContain('Fork 与来源说明');
     expect(readme).toContain('https://github.com/stilleshan/subweb');
     expect(readme).toContain('Aethersailor/SubConverter-Extended');
-    expect(readme).toContain('固定黑色命令界面');
+    expect(readme).toContain('固定黑色单句界面');
     expect(readme).toContain('受控请求策略');
     expect(readme).not.toContain('http://127.0.0.1:25500');
     expect(dockerfile).not.toContain('LABEL maintainer');

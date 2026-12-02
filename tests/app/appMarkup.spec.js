@@ -10,7 +10,7 @@ describe('application mount markup', () => {
   it('keeps the required document metadata and application entrypoints', async () => {
     const indexHtml = await readFile(indexUrl, 'utf8');
 
-    expect(indexHtml).toContain('<html lang="zh-CN">');
+    expect(indexHtml).toContain('<html lang="zh-CN" data-theme="dark">');
     expect(indexHtml).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg" />');
     expect(indexHtml).toContain('<title>Subconverter Web</title>');
     expect(indexHtml).toContain('<meta name="description" content="自托管订阅转换与短链服务，提供受控请求策略、隐私边界和 Docker 部署。" />');

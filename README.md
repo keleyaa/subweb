@@ -3,7 +3,7 @@
 > 自托管订阅转换与可选短链发行服务。统一 Go Gateway 是唯一公网边界；其余服务保持私有，并由 Compose 合同与锁定的运行时镜像约束。
 
 <p align="center">
-  <img src="./assets/readme/command-interface.png" alt="Subconverter Web 固定黑色命令界面：订阅输入、客户端选择、订阅后端、高级参数与转换并复制操作" width="100%">
+  <img src="./assets/readme/command-interface.png" alt="Subconverter Web 固定黑色单句界面：把订阅转成客户端、规则用远程配置、其余高级参数与转换并复制操作" width="100%">
 </p>
 
 ## 核心能力
@@ -112,7 +112,7 @@ git diff --check
 
 - [单一 HTTP Docker 集成验证](docs/validation/docker-integration.md)
 - [Compose-first 本地验证](docs/validation/local-dev.md)
-- [Command Interface 界面验证](docs/validation/interface.md)
+- [单句界面验证](docs/validation/interface.md)
 - [SubConverter 容器契约](deploy/subconverter/README.md)
 - [第三方来源](docs/third-party-sources.md)
 - [维护与验证](docs/maintenance.md)

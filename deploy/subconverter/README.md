@@ -10,6 +10,28 @@ SubConverter 的 `MANAGED_CONFIG_PREFIX` 指向 Gateway 的 API URL。启动 ent
 
 该文件只包含镜像内的本地规则基（`clash_rule_base=base/forcerule.yml`）和关闭规则生成器的开关，不含远程 URL，也不使用镜像自带的示例配置：SubConverter v1.11.12 无法导入镜像内示例配置中的 `!!import:snippets/...`，而 `default_external_config` 留空会回落到程序内置的远程 Custom_OpenClash_Rules 地址。用户显式选择的 `config=` 仍然按请求传入，并继续经过 Gateway 的 egress 策略。`snippets/` 等相对资源必须与偏好文件位于同一 `/base` 树中。
 
+## 客户端目标格式
+
+前端只暴露锁定后端实际接受、且对混合协议订阅不会必然报错的 target：
+
+| target | 客户端 | 输出 |
+|---|---|---|
+| `clash` | Mihomo / Clash | Clash/Mihomo YAML 或 proxy-provider |
+| `stash` | Stash | 独立 Stash YAML |
+| `surge&ver=6` | Surge 6 | Surge managed config |
+| `quanx` | Quantumult X | Quantumult X 配置 |
+| `loon` | Loon | Loon 配置 |
+| `singbox` | Sing-box | Sing-box JSON |
+| `surfboard` | Surfboard | Surfboard managed config |
+| `shadowrocket` | Shadowrocket | Base64 分享链接订阅 |
+| `v2rayn` | v2rayN | Base64 分享链接订阅 |
+| `v2rayng` | v2rayNG | Base64 分享链接订阅 |
+| `mixed` | 通用分享链接 | Base64 分享链接订阅 |
+
+兼容项为 `clashr`、`quan` 与 `surge&ver=4`。`ss`、`ssr`、`v2ray`、`vless`、`trojan`、`hysteria2` 属于协议专用 target：订阅中没有对应协议时后端返回 `400`，因此不作为普通客户端格式暴露。
+
+Surge 必须保留 `target=surge&ver=6` 的两个参数，不能把整个值编码成 `surge%26ver%3D6`。
+
 ## 权限
 
 Compose 以 root 启动只执行一次 volume bootstrap，临时只授予 `CHOWN`、`SETUID`、`SETGID`，并使用只读 passwd/group 文件映射。entrypoint 完成目录初始化后切换到 UID/GID `101:101`，再启动上游进程。最终 PID 1 的 `CapEff` 必须为全零；不要授予 `NET_ADMIN`、`SYS_ADMIN` 或完整 capabilities。

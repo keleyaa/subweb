@@ -1,33 +1,67 @@
+@font-face {
+  font-family: 'Smiley Sans';
+  src: url('/fonts/smiley-sans.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root,
-html[data-theme='light'],
 html[data-theme='dark'] {
   color-scheme: dark;
-  font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --canvas: #111212;
-  --surface: #191a1a;
-  --surface-hover: #202222;
-  --text-primary: #f4f3ee;
-  --text-secondary: #c4c7c4;
-  --text-muted: #9b9e9c;
-  --line: #353837;
-  --line-strong: #5d6160;
-  --accent: #d8ff63;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI',
+    'Noto Sans CJK SC', sans-serif;
+
+  --bg: #12110f;
+  --surface: #1c1a17;
+  --ink: #f1ede4;
+  --ink-2: #c9c3b6;
+  --ink-3: #9a9487;
+  --rule: #2e2b26;
+  --rule-strong: #4d483f;
+  --hover: #25221e;
+  --lime: #d4f25a;
+  --stamp: #ff6a4d;
+  --error: #ff8a75;
+  --success: #86d9a8;
+  --focus: #ff6a4d;
+  --key: #f1ede4;
+  --key-hover: #ffffff;
+  --key-ink: #12110f;
+  --key-side: #8c8679;
+  --overlay: rgb(0 0 0 / 68%);
+
+  /* Backwards-compatible aliases for the shell, dialog and Turnstile. */
+  --canvas: var(--bg);
+  --surface-hover: var(--hover);
+  --surface-control: var(--surface);
+  --surface-control-hover: var(--hover);
+  --surface-control-active: var(--hover);
+  --text-primary: var(--ink);
+  --text-secondary: var(--ink-2);
+  --text-muted: var(--ink-3);
+  --line: var(--rule);
+  --line-strong: var(--rule-strong);
+  --accent: var(--lime);
   --accent-hover: #e2ff8d;
   --accent-active: #c7ef51;
-  --accent-disabled: #4d534c;
-  --accent-contrast: #142000;
-  --focus-ring: #d8ff63;
-  --surface-control: #131414;
-  --surface-control-hover: #1f2221;
-  --surface-control-active: #282b2a;
-  --success: #d8ff63;
-  --error: #ff917b;
-  --warning: #ffd48a;
-  --tone-neutral: #202222;
+  --accent-disabled: var(--rule);
+  --accent-contrast: #16130f;
+  --focus-ring: var(--focus);
+  --warning: #f0c063;
+  --tone-neutral: var(--hover);
   --tone-error: #3b2521;
   --tone-success: #202a17;
   --tone-warning: #393019;
-  --overlay: rgb(0 0 0 / 72%);
+  --surface-overlay: var(--surface);
+  --surface-glass-edge: var(--rule);
+  --shadow-glass: 0 24px 60px -30px rgb(0 0 0 / 65%);
+
+  --sans: var(--font-sans, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', sans-serif);
+  --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  --display: 'Smiley Sans', var(--sans);
+  --out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 * {
@@ -43,12 +77,14 @@ body,
 
 html,
 body {
-  background: var(--canvas);
+  background: var(--bg);
 }
 
 body {
   min-width: 320px;
-  color: var(--text-primary);
+  color: var(--ink);
+  font: 16px/1.6 var(--sans);
+  -webkit-font-smoothing: antialiased;
 }
 
 button,
@@ -56,15 +92,20 @@ input,
 select,
 textarea {
   font: inherit;
+  color: inherit;
 }
 
 button:not(:disabled) {
   cursor: pointer;
 }
 
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
 ::selection {
-  background: var(--accent);
-  color: var(--accent-contrast);
+  background: var(--lime);
+  color: #16130f;
 }
 
 .visually-hidden {
@@ -90,7 +131,8 @@ button:not(:disabled) {
 }
 
 @media (prefers-contrast: more) {
-  :root {
-    --line: var(--line-strong);
+  :root,
+  html[data-theme='dark'] {
+    --rule: var(--rule-strong);
   }
 }

@@ -1,6 +1,8 @@
 const { expect, test } = require('@playwright/test');
 const { applyBrowserPreferences } = require('./helpers/browserPreferences');
 
+const EDITOR_ORIGIN = 'http://127.0.0.1:4173';
+
 test.beforeEach(async ({ page }) => {
   await page.route('**/sub?*', async (route) => {
     await route.fulfill({ status: 200, contentType: 'text/plain', body: 'proxy-providers:\n  demo:\n' });
@@ -20,6 +22,17 @@ function recordBrowserErrors(page) {
   return errors;
 }
 
+async function openUrlEditor(page, value) {
+  await page.locator('[data-edit="url"]').click();
+  await page.getByLabel('订阅链接').fill(value);
+  await page.getByRole('button', { name: '完成' }).click();
+}
+
+async function selectTarget(page, name) {
+  await page.locator('[data-edit="target"]').click();
+  await page.locator('.opt', { hasText: name }).click();
+}
+
 test('serves the favicon as a static SVG resource', async ({ page }) => {
   const favicon = await page.request.get('/favicon.svg');
   expect(favicon.status()).toBe(200);
@@ -32,12 +45,10 @@ test('serves the favicon as a static SVG resource', async ({ page }) => {
   expect(await faviconHead.body()).toHaveLength(0);
 });
 
-test('converts, copies, and creates a short link through the same-origin Rust adapter', async ({ context, page }) => {
+test('converts, copies, and creates a short link through the same-origin adapter', async ({ context, page }) => {
   const browserErrors = recordBrowserErrors(page);
   let shortRequestContentType = '';
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
-    origin: 'http://127.0.0.1:4173',
-  });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: EDITOR_ORIGIN });
   await page.route('**/conf/config.js', async (route) => {
     await route.fulfill({
       contentType: 'application/javascript',
@@ -63,17 +74,19 @@ test('converts, copies, and creates a short link through the same-origin Rust ad
 
   await page.goto('/');
   await expect(page).toHaveTitle('Subconverter Web');
-  await expect(page.getByRole('link', { name: 'Subconverter Web，返回首页' })).toBeVisible();
-  await expect(page.getByRole('group', { name: '转换结果' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Subconverter，返回首页' })).toBeVisible();
+  await expect(page.locator('.link')).toHaveText('补全订阅后显示链接');
 
-  await page.getByLabel('订阅链接').fill('https://subscription.example.test/token');
+  await openUrlEditor(page, 'https://subscription.example.test/token');
+  await expect(page.locator('.link')).toContainText('https://api.ml1.one/sub?target=clash');
   await page.getByRole('button', { name: '转换并复制' }).click();
 
   const expectedUrl =
     'https://api.ml1.one/sub?target=clash&url=https%3A%2F%2Fsubscription.example.test%2Ftoken';
-  await expect(page.getByLabel('转换链接')).toHaveValue(expectedUrl);
+  await expect(page.locator('.link')).toHaveText(expectedUrl);
   await expect(page.getByRole('button', { name: '复制订阅' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expectedUrl);
+  await expect(page.locator('.status')).toHaveText('订阅链接已复制');
 
   await page.getByRole('button', { name: '生成并复制短链' }).click();
   await expect(page.getByLabel('短链')).toHaveValue('https://short.example.test/e2e-result');
@@ -82,17 +95,47 @@ test('converts, copies, and creates a short link through the same-origin Rust ad
   expect(browserErrors).toEqual([]);
 });
 
-test('uses a fixed black command surface without a visible theme switcher', async ({ page }) => {
+test('uses one fixed black editorial surface without a theme control', async ({ page }) => {
   const browserErrors = recordBrowserErrors(page);
   await page.goto('/');
 
   await expect(page.getByRole('button', { name: /切换到.*模式/ })).toHaveCount(0);
-  const colors = await page.locator('body').evaluate((element) => getComputedStyle(element).backgroundColor);
-  expect(colors).toBe('rgb(17, 18, 18)');
+  const background = await page.locator('body').evaluate((element) => getComputedStyle(element).backgroundColor);
+  expect(background).toBe('rgb(18, 17, 15)');
+  expect(await page.locator('.sentence').innerText()).toContain('把');
+  expect(await page.locator('.sentence').innerText()).toContain('转成');
   expect(browserErrors).toEqual([]);
 });
 
-test('loads Turnstile only after challenge_required and retries the same conversion automatically', async ({ page }) => {
+test('offers the latest client formats with a client-specific accent', async ({ page }) => {
+  await page.goto('/');
+  await openUrlEditor(page, 'https://subscription.example.test/token');
+  const accent = () =>
+    page.locator('form.poster').evaluate((element) =>
+      getComputedStyle(element).getPropertyValue('--client-accent').trim(),
+    );
+
+  await expect(page.locator('.sentence')).toContainText('Mihomo');
+  expect(await accent()).toBe('#d4f25a');
+
+  await page.locator('[data-edit="target"]').click();
+  await expect(page.locator('.opt', { hasText: 'Surge 6' })).toBeVisible();
+  await expect(page.locator('.opt', { hasText: 'Stash' })).toBeVisible();
+  await expect(page.locator('.opt', { hasText: 'Sing-box' })).toBeVisible();
+
+  await page.locator('.opt', { hasText: 'Surge 6' }).click();
+  await expect(page.locator('.link')).toContainText('target=surge&ver=6');
+  expect(await accent()).toBe('#ff8a5c');
+
+  await page.locator('[data-edit="target"]').click();
+  await page.locator('.opt', { hasText: 'Stash' }).click();
+  await expect(page.locator('.link')).toContainText('target=stash');
+  expect(await accent()).toBe('#7cc7ff');
+});
+
+test('loads Turnstile only after challenge_required and retries the same conversion automatically', async ({
+  page,
+}) => {
   let attempts = 0;
   await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', async (route) => {
     await route.fulfill({
@@ -132,7 +175,7 @@ test('loads Turnstile only after challenge_required and retries the same convers
 
   await page.goto('/');
   await expect(page.locator('script[data-turnstile]')).toHaveCount(0);
-  await page.getByLabel('订阅链接').fill('https://subscription.example.test/challenge');
+  await openUrlEditor(page, 'https://subscription.example.test/challenge');
   await page.getByRole('button', { name: '转换并复制' }).click();
   await page.getByRole('button', { name: '生成并复制短链' }).click();
   await expect(page.getByLabel('短链')).toHaveValue('https://short.example.test/challenge-result');
@@ -184,7 +227,7 @@ test('retries a failed Turnstile script load without reloading the page', async 
   });
 
   await page.goto('/');
-  await page.getByLabel('订阅链接').fill('https://subscription.example.test/challenge-retry');
+  await openUrlEditor(page, 'https://subscription.example.test/challenge-retry');
   await page.getByRole('button', { name: '转换并复制' }).click();
   await page.getByRole('button', { name: '生成并复制短链' }).click();
   await expect(page.getByText('验证服务暂时不可用，请稍后重试。')).toBeVisible();
@@ -225,7 +268,7 @@ test('shows and enforces the short-link rate-limit retry window', async ({ page 
   });
 
   await page.goto('/');
-  await page.getByLabel('订阅链接').fill('https://subscription.example.test/rate-limit');
+  await openUrlEditor(page, 'https://subscription.example.test/rate-limit');
   await page.getByRole('button', { name: '转换并复制' }).click();
   const shortButton = page.locator('button.result-action-button');
   await shortButton.click();
@@ -244,7 +287,7 @@ test('keeps the complete workflow within a 390px mobile viewport', async ({ page
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
 
-  await expect(page.getByRole('link', { name: 'Subconverter Web，返回首页' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Subconverter，返回首页' })).toBeVisible();
   await expect(page.getByRole('button', { name: '转换并复制' })).toBeVisible();
   const widths = await page.evaluate(() => ({
     document: document.documentElement.scrollWidth,
@@ -264,7 +307,7 @@ test('keeps generated links selectable when clipboard access is rejected', async
     Document.prototype.execCommand = () => false;
   });
   await page.goto('/');
-  await page.getByLabel('订阅链接').fill('https://subscription.example.test/manual-copy');
+  await openUrlEditor(page, 'https://subscription.example.test/manual-copy');
   await page.getByRole('button', { name: '转换并复制' }).click();
 
   await expect(page.getByLabel('转换链接')).toHaveValue(/manual-copy/);
@@ -272,96 +315,58 @@ test('keeps generated links selectable when clipboard access is rejected', async
   await expect(page.getByText(/复制成功/)).toHaveCount(0);
 });
 
-test('hides stale results as soon as a conversion input changes', async ({ context, page }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
-    origin: 'http://127.0.0.1:4173',
-  });
+test('invalidates copied state as soon as a conversion input changes', async ({ context, page }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: EDITOR_ORIGIN });
   await page.goto('/');
-  await page.getByLabel('订阅链接').fill('https://subscription.example.test/original');
+  await openUrlEditor(page, 'https://subscription.example.test/original');
   await page.getByRole('button', { name: '转换并复制' }).click();
-  await expect(page.getByLabel('转换链接')).toBeVisible();
+  await expect(page.locator('.status')).toHaveText('订阅链接已复制');
 
-  await page.getByLabel('客户端').selectOption('singbox');
-  await expect(page.getByLabel('转换链接')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '生成并复制短链' })).toHaveCount(0);
+  await selectTarget(page, 'Sing-box');
+  await expect(page.locator('.status')).toHaveText('');
+  await expect(page.getByRole('button', { name: '复制订阅' })).toHaveCount(0);
+  await expect(page.locator('.link')).toContainText('target=singbox');
 });
 
-test('keeps status rows mutually exclusive, smoothly staged, tactile, and keyboard accessible', async ({ page }) => {
+test('opens one editor at a time and restores focus to the triggering token', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('.sub-table--modern')).toBeVisible();
-  const geometry = await page.evaluate(() => {
-    const targets = [...document.querySelectorAll('button, textarea, select')].map((element) => {
-      const rect = element.getBoundingClientRect();
-      return { width: rect.width, height: rect.height };
-    });
-    return {
-      scrollWidth: document.documentElement.scrollWidth,
-      innerWidth: window.innerWidth,
-      targets,
-    };
-  });
-  expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.innerWidth);
-  expect(geometry.targets.every(({ width, height }) => width >= 44 && height >= 44)).toBe(true);
-
-  const backendToggle = page.getByRole('button', { name: /订阅后端.*默认后端/ });
-  const advancedToggle = page.getByRole('button', { name: /高级参数.*未设置/ });
-  const backendPanel = page.locator('#subscription-backend-panel');
-  const advancedPanel = page.locator('#advanced-config-panel');
-
-  await backendToggle.focus();
+  const urlToken = page.locator('[data-edit="url"]');
+  await urlToken.focus();
   await page.keyboard.press('Enter');
-  await expect(backendToggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(backendPanel).toBeVisible();
-  await expect.poll(() => page.evaluate(() => {
-    const backendToggleElement = document.querySelector('#subscription-backend-toggle');
-    const backendPanelElement = document.querySelector('#subscription-backend-panel');
-    const advancedToggleElement = document.querySelector('#more-config-toggle');
-    return Boolean(
-      backendToggleElement?.compareDocumentPosition(backendPanelElement) & Node.DOCUMENT_POSITION_FOLLOWING
-      && backendPanelElement?.compareDocumentPosition(advancedToggleElement) & Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-  })).toBe(true);
+  await expect(page.locator('#editor')).toBeVisible();
+  await expect(urlToken).toHaveAttribute('aria-expanded', 'true');
 
-  await advancedToggle.focus();
-  await page.keyboard.press('Space');
-  await expect(backendToggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(backendPanel).toBeHidden();
-  await expect(advancedPanel).toBeVisible();
-  await expect(advancedToggle).toHaveAttribute('aria-expanded', 'true');
-  await expect.poll(() => page.evaluate(() => {
-    const advancedToggleElement = document.querySelector('#more-config-toggle');
-    const advancedPanelElement = document.querySelector('#advanced-config-panel');
-    return Boolean(advancedToggleElement?.compareDocumentPosition(advancedPanelElement) & Node.DOCUMENT_POSITION_FOLLOWING);
-  })).toBe(true);
-  const transition = await advancedPanel.evaluate((element) => getComputedStyle(element).transitionProperty);
-  expect(transition).toContain('max-height');
+  await page.locator('[data-edit="target"]').click();
+  await expect(page.locator('#editor')).toBeVisible();
+  await expect(page.locator('[data-edit="target"]')).toHaveAttribute('aria-expanded', 'true');
+  await expect(urlToken).toHaveAttribute('aria-expanded', 'false');
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#editor')).toHaveCount(0);
+  await expect(page.locator('[data-edit="target"]')).toBeFocused();
 });
 
-test('applies and resets advanced parameter drafts through the status row', async ({ page }) => {
+test('applies and resets advanced parameter drafts through the sentence token', async ({ page }) => {
   await page.goto('/');
-
-  const advancedToggle = page.getByRole('button', { name: /高级参数.*未设置/ });
-  await advancedToggle.click();
-  await page.getByLabel('Include').fill('Hong Kong');
-  await expect(advancedToggle).toHaveAttribute('aria-expanded', 'true');
+  const moreToken = page.locator('[data-edit="more"]');
+  await moreToken.click();
+  await page.getByLabel('只保留包含这些词的节点').fill('Hong Kong');
   await page.getByRole('button', { name: '保存高级参数' }).click();
-  await expect(page.getByRole('button', { name: /高级参数.*已设置/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(moreToken).toHaveText('只保留「Hong Kong」');
 
-  await page.getByRole('button', { name: /高级参数.*已设置/ }).click();
+  await moreToken.click();
   await page.getByRole('button', { name: '重置高级参数' }).click();
-  await expect(page.getByRole('button', { name: /高级参数.*未设置/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(moreToken).toHaveText('按默认');
 });
 
-test('honors reduced motion, reduced transparency, and increased contrast', async ({ page }) => {
+test('honors reduced motion for the editor and keycap', async ({ page }) => {
   await page.goto('/');
   const restore = await applyBrowserPreferences(page, {
     reducedMotion: 'reduce',
-    reducedTransparency: true,
-    moreContrast: true,
   });
-  const table = page.locator('.sub-table--modern');
-  await expect(table).toHaveCSS('backdrop-filter', 'none');
-  await expect(table).toHaveCSS('border-top-width', '1px');
-  await expect(page.getByRole('button', { name: '转换并复制' })).toHaveCSS('justify-content', 'center');
+  await expect(page.locator('.poster')).toHaveCSS('backdrop-filter', 'none');
+  await expect(page.locator('.key .cap')).toHaveCSS('transition-property', 'background-color');
+  await page.locator('[data-edit="target"]').click();
+  await expect(page.locator('#editor')).toHaveCSS('transform', 'none');
   await restore();
 });

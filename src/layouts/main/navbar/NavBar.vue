@@ -18,21 +18,32 @@ export default {
 <style scoped>
 .site-header {
   width: 100%;
-  padding: 30px 30px 0;
+  padding: 0 64px;
 }
 
 .site-header__inner {
   display: flex;
   width: 100%;
+  max-width: 1440px;
+  height: 64px;
   align-items: center;
-  max-width: 860px;
+  gap: 16px;
   margin: 0 auto;
-  justify-content: flex-start;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 1024px) {
   .site-header {
-    padding: 18px 18px 0;
+    padding: 0 32px;
+  }
+}
+
+@media (max-width: 700px) {
+  .site-header {
+    padding: 0 20px;
+  }
+
+  .site-header__inner {
+    height: 56px;
   }
 }
 </style>

@@ -475,7 +475,7 @@ describe("documentation contract", () => {
     for (const text of [
       "自托管订阅转换与可选短链发行服务",
       "唯一公网边界",
-      "固定黑色命令界面",
+      "固定黑色单句界面",
       "assets/readme/command-interface.png",
       "ghcr.io/keleyaa/subweb",
       "npm run verify:ci",

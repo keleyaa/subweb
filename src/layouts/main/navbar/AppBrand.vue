@@ -1,26 +1,37 @@
 <template>
-  <a href="/" class="app-brand-link" aria-label="Subconverter Web，返回首页">
-    Subconverter Web<span aria-hidden="true">.</span>
+  <a href="/" class="app-brand-link" aria-label="Subconverter，返回首页">
+    subconverter<span class="app-brand-sub">订阅转换</span>
   </a>
 </template>
 
 <style scoped>
 .app-brand-link {
-  color: var(--text-primary);
-  font-size: 18px;
-  font-weight: 720;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--ink);
+  font: 400 24px/1 var(--display);
   letter-spacing: 0;
   text-decoration: none;
 }
 
-.app-brand-link span {
-  margin-left: 1px;
-  color: var(--accent);
-  font-size: 24px;
+.app-brand-sub {
+  color: var(--ink-3);
+  font: 400 13px/1 var(--sans);
 }
 
 .app-brand-link:focus-visible {
-  outline: 3px solid var(--focus-ring);
+  outline: 3px solid var(--focus);
   outline-offset: 4px;
+}
+
+@media (max-width: 700px) {
+  .app-brand-link {
+    font-size: 22px;
+  }
+
+  .app-brand-sub {
+    font-size: 12px;
+  }
 }
 </style>

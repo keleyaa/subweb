@@ -1,154 +1,297 @@
 <template>
-  <form class="sub-table sub-table--modern" @submit.prevent="handleSubscriptionAction">
-
-    <fieldset class="configuration-section">
-      <legend class="visually-hidden">订阅输入与配置</legend>
-      <div class="subscription-input">
-        <div class="form-field command-url-field">
-          <label for="subscription-urls">订阅链接</label>
-          <textarea id="subscription-urls" v-model.trim="urls" :placeholder="placeholder" rows="3"></textarea>
-        </div>
-      </div>
-
-      <div class="base-config-grid">
-        <div class="form-field">
-          <label for="client">客户端</label>
-          <select id="client" v-model="target">
-            <option v-for="option in targetOptions" :key="option.value" :value="option.value">
-              {{ option.text }}
-            </option>
-          </select>
-        </div>
-
-        <div class="form-field">
-          <label for="remote">远程配置</label>
-          <select id="remote" @change="selectRemoteConfig">
-            <option value="">后端默认配置</option>
-            <option v-for="option in remoteConfigOptions" :key="option.value" :value="option.value">
-              {{ option.text }}
-            </option>
-            <option value="manual">自定义远程配置地址</option>
-          </select>
-          <Transition name="field-reveal">
-            <div v-if="isShowRemoteConfig" class="conditional-field">
-              <label for="manual-remote-config">自定义远程配置地址</label>
-              <input id="manual-remote-config" v-model="remoteConfig" placeholder="自定义远程配置地址" />
-            </div>
-          </Transition>
-        </div>
-      </div>
-    </fieldset>
-
-    <button
-      v-if="customBackendEnabled"
-      id="subscription-backend-toggle"
-      type="button"
-      class="settings-status-row"
-      :aria-expanded="isShowServiceSettings"
-      aria-controls="subscription-backend-panel"
-      @click="showServiceSettings"
-    >
-      <span class="settings-status-label">订阅后端</span>
-      <span class="settings-status-value">{{ backendStatus }}</span>
-      <span class="settings-status-chevron" aria-hidden="true"></span>
-    </button>
-
-    <Transition v-if="customBackendEnabled" name="advanced-reveal" @after-leave="openPendingSettingsPanel">
-      <fieldset v-if="isShowServiceSettings" id="subscription-backend-panel" class="advanced-config">
-        <legend class="visually-hidden">订阅后端</legend>
-        <div class="form-field">
-          <label for="api">订阅后端</label>
-          <select id="api" @change="selectApi">
-            <option :value="apiUrl">默认后端</option>
-            <option value="manual">自定义后端 API 地址</option>
-          </select>
-          <Transition name="field-reveal">
-            <div v-if="isShowManualApiUrl" class="conditional-field">
-              <label for="manual-api-url">自定义后端 API 地址</label>
-              <input
-                id="manual-api-url"
-                v-model="api"
-                placeholder="自定义后端 API 地址示例：https://converter.example.com"
-              />
-            </div>
-          </Transition>
-        </div>
-      </fieldset>
-    </Transition>
-
-    <button
-      id="more-config-toggle"
-      type="button"
-      class="settings-status-row"
-      :aria-expanded="isShowMoreConfig"
-      aria-controls="advanced-config-panel"
-      @click="showMoreConfig"
-    >
-      <span class="settings-status-label">高级参数</span>
-      <span class="settings-status-value">{{ advancedConfigStatus }}</span>
-      <span class="settings-status-chevron" aria-hidden="true"></span>
-    </button>
-
-    <Transition name="advanced-reveal" @after-leave="openPendingSettingsPanel">
-      <fieldset v-if="isShowMoreConfig" id="advanced-config-panel" class="advanced-config">
-        <legend class="visually-hidden">高级参数</legend>
-        <div class="advanced-fields-grid">
-          <div class="form-field">
-            <label for="more-config-include">Include</label>
-            <input id="more-config-include" v-model="moreConfigDraft.include" placeholder="Include: 可选" />
-          </div>
-          <div class="form-field">
-            <label for="more-config-exclude">Exclude</label>
-            <input id="more-config-exclude" v-model="moreConfigDraft.exclude" placeholder="Exclude: 可选" />
-          </div>
-        </div>
-        <div class="checkbox-group">
-          <label class="checkbox-field"><input id="emoji" v-model="moreConfigDraft.emoji" type="checkbox" /><span>Emoji</span></label>
-          <label class="checkbox-field"><input id="udp" v-model="moreConfigDraft.udp" type="checkbox" /><span>开启 UDP</span></label>
-          <label class="checkbox-field"><input id="sort" v-model="moreConfigDraft.sort" type="checkbox" /><span>排序节点</span></label>
-          <label class="checkbox-field"><input id="scv" v-model="moreConfigDraft.scv" type="checkbox" /><span>关闭证书检查</span></label>
-          <label class="checkbox-field"><input id="nodelist" v-model="moreConfigDraft.list" type="checkbox" /><span>Node List</span></label>
-        </div>
-        <div class="advanced-config-actions">
-          <button type="button" class="settings-action-button" @click="applyMoreConfig">保存高级参数</button>
-          <button type="button" class="settings-action-button settings-action-button--quiet" @click="resetMoreConfig">
-            重置高级参数
+  <form
+    class="poster"
+    :data-editing="Boolean(activeEditor)"
+    :data-instant="instantAction"
+    :style="{ '--client-accent': targetAccent }"
+    @submit.prevent="handleSubscriptionAction"
+  >
+    <div class="poster-body">
+      <h1 id="conversion-title" class="sentence">
+        <span class="clause">
+          <span class="fw">把</span>
+          <button
+            type="button"
+            class="tk"
+            data-edit="url"
+          aria-controls="editor"
+          :aria-expanded="activeEditor === 'url'"
+          :data-set="urls.trim() !== ''"
+          :data-invalid="invalidField === 'url'"
+          @click="openEditor('url', $event)"
+        >
+            {{ urlsLabel }}
           </button>
-        </div>
-      </fieldset>
-    </Transition>
+        </span>
+        <span class="clause">
+          <span class="fw">转成</span>
+          <span class="closing">
+          <button
+            type="button"
+            class="tk"
+            data-edit="target"
+            aria-controls="editor"
+            :aria-expanded="activeEditor === 'target'"
+            :data-set="target !== 'clash'"
+            @click="openEditor('target', $event)"
+          >
+              {{ targetLabel }}
+            </button><span class="punct">，</span>
+          </span>
+        </span>
+        <span class="clause">
+          <span class="fw">规则用</span>
+          <span class="closing">
+          <button
+            type="button"
+            class="tk"
+            data-edit="config"
+            aria-controls="editor"
+            :aria-expanded="activeEditor === 'config'"
+            :data-set="Boolean(remoteConfig)"
+            :data-invalid="invalidField === 'config'"
+            @click="openEditor('config', $event)"
+          >
+              {{ remoteLabel }}
+            </button><span class="punct">，</span>
+          </span>
+        </span>
+        <span class="clause">
+          <span class="fw">其余</span>
+          <span class="closing">
+          <button
+            type="button"
+            class="tk"
+            data-edit="more"
+            aria-controls="editor"
+            :aria-expanded="activeEditor === 'more'"
+            :data-set="hasAppliedMoreConfig"
+            @click="openEditor('more', $event)"
+          >
+              {{ moreSummary }}
+            </button><span class="stop" :data-stamped="keyLocked">。</span>
+          </span>
+        </span>
+      </h1>
 
-    <div class="primary-action-row">
-      <button type="submit" class="primary-action-button" :disabled="isSubscriptionCopying">
-        {{ subscriptionActionLabel }}
-      </button>
+      <p v-if="inlineError" class="error" role="alert">{{ inlineError }}</p>
+
+      <section v-if="activeEditor" id="editor" class="editor" aria-label="编辑区">
+        <div class="ed-head">
+          <h2 id="ed-title" class="ed-title">{{ edTitle }}</h2>
+          <p class="note">{{ edNote }}</p>
+          <button type="button" class="textbtn" @click="closeEditor">完成</button>
+        </div>
+
+        <div v-if="activeEditor === 'url'" class="field">
+          <label for="subscription-urls">订阅链接</label>
+          <textarea
+            id="subscription-urls"
+            v-model="urls"
+            class="input"
+            rows="3"
+            spellcheck="false"
+            :placeholder="placeholder"
+          ></textarea>
+          <p class="note">多条会用 <code>|</code> 合并成一个 <code>url=</code> 参数。</p>
+          <label class="check">
+            <input v-model="showToken" type="checkbox" />
+            <span>在落款里显示完整 token</span>
+          </label>
+        </div>
+
+        <div v-else-if="activeEditor === 'target'" class="opts" role="radiogroup" aria-label="客户端格式">
+          <div class="opts-big">
+            <label
+              v-for="option in commonTargets"
+              :key="option.value"
+              class="opt"
+              :style="{ '--opt-accent': option.accent }"
+            >
+              <input
+                type="radio"
+                name="client"
+                :value="option.value"
+                :checked="target === option.value"
+                @change="selectTarget(option.value)"
+              />
+              <span>{{ option.text }}</span>
+            </label>
+          </div>
+          <div class="opts-small">
+            <label
+              v-for="option in extraTargets"
+              :key="option.value"
+              class="opt"
+              :style="{ '--opt-accent': option.accent }"
+            >
+              <input
+                type="radio"
+                name="client"
+                :value="option.value"
+                :checked="target === option.value"
+                @change="selectTarget(option.value)"
+              />
+              <span>{{ option.text }}</span>
+            </label>
+          </div>
+        </div>
+
+        <div v-else-if="activeEditor === 'config'" class="field">
+          <div class="rows" role="radiogroup" aria-label="远程配置">
+            <label class="row">
+              <input
+                type="radio"
+                name="remote"
+                value=""
+                :checked="!remoteConfig && !isShowRemoteConfig"
+                @change="selectRemote('')"
+              />
+              <span>后端默认配置</span>
+            </label>
+            <label v-for="option in remoteConfigOptions" :key="option.value" class="row">
+              <input
+                type="radio"
+                name="remote"
+                :value="option.value"
+                :checked="remoteConfig === option.value && !isShowRemoteConfig"
+                @change="selectRemote(option.value)"
+              />
+              <span>{{ option.text }}</span>
+            </label>
+            <label class="row">
+              <input
+                type="radio"
+                name="remote"
+                value="manual"
+                :checked="isShowRemoteConfig"
+                @change="selectRemote('manual')"
+              />
+              <span>自定义远程配置地址</span>
+            </label>
+          </div>
+          <div v-if="isShowRemoteConfig" class="field">
+            <label for="manual-remote-config">自定义远程配置地址</label>
+            <input
+              id="manual-remote-config"
+              v-model.trim="remoteConfig"
+              class="input"
+              placeholder="https://example.com/config.ini"
+            />
+          </div>
+        </div>
+
+        <div v-else-if="activeEditor === 'api'" class="field">
+          <div class="rows" role="radiogroup" aria-label="订阅后端">
+            <label class="row">
+              <input
+                type="radio"
+                name="api"
+                :value="apiUrl"
+                :checked="!isShowManualApiUrl && api === apiUrl"
+                @change="selectApi(apiUrl)"
+              />
+              <span>默认后端 · {{ apiHost }}</span>
+            </label>
+            <label class="row">
+              <input
+                type="radio"
+                name="api"
+                value="manual"
+                :checked="isShowManualApiUrl"
+                @change="selectApi('manual')"
+              />
+              <span>自定义后端 API 地址</span>
+            </label>
+          </div>
+          <div v-if="isShowManualApiUrl" class="field">
+            <label for="manual-api-url">自定义后端 API 地址</label>
+            <input
+              id="manual-api-url"
+              v-model.trim="api"
+              class="input"
+              placeholder="https://converter.example.com"
+            />
+          </div>
+        </div>
+
+        <div v-else-if="activeEditor === 'more'" class="field">
+          <div class="two">
+            <div class="field">
+              <label for="more-config-include">只保留包含这些词的节点</label>
+              <input id="more-config-include" v-model="moreConfigDraft.include" class="input" placeholder="香港|日本" />
+            </div>
+            <div class="field">
+              <label for="more-config-exclude">去掉包含这些词的节点</label>
+              <input id="more-config-exclude" v-model="moreConfigDraft.exclude" class="input" placeholder="到期|剩余" />
+            </div>
+          </div>
+          <div class="checks">
+            <label class="check"><input id="emoji" v-model="moreConfigDraft.emoji" type="checkbox" /><span>Emoji</span></label>
+            <label class="check"><input id="udp" v-model="moreConfigDraft.udp" type="checkbox" /><span>开启 UDP</span></label>
+            <label class="check"><input id="sort" v-model="moreConfigDraft.sort" type="checkbox" /><span>排序节点</span></label>
+            <label class="check"><input id="scv" v-model="moreConfigDraft.scv" type="checkbox" /><span>关闭证书检查</span></label>
+            <label class="check"><input id="nodelist" v-model="moreConfigDraft.list" type="checkbox" /><span>Node List</span></label>
+          </div>
+          <p class="note">保存后只要与默认不同，五个开关会一起写入链接，与现有产品一致。</p>
+          <div class="ed-actions">
+            <button type="button" class="solid" @click="applyMoreConfig">保存高级参数</button>
+            <button type="button" class="textbtn" @click="resetMoreConfig">重置高级参数</button>
+          </div>
+        </div>
+      </section>
     </div>
 
-    <Transition name="result-materialize">
-      <fieldset v-if="hasCurrentSubscriptionResult" class="results-section">
-        <legend>转换结果</legend>
-        <p class="results-status" :class="{ 'results-status--success': copyFeedback }" aria-live="polite">
-          {{ copyFeedback || '转换链接已生成' }}
+    <footer v-if="!activeEditor" class="colophon">
+      <div class="imprint">
+        <p class="sig">
+          由<button
+            v-if="customBackendEnabled"
+            type="button"
+            class="tk-s"
+            data-edit="api"
+            aria-controls="editor"
+            :aria-expanded="activeEditor === 'api'"
+            :data-set="isCustomApi"
+            :data-invalid="invalidField === 'api'"
+            @click="openEditor('api', $event)"
+          >
+            {{ apiHost }}
+          </button><span v-else class="tk-s">{{ apiHost }}</span>生成，得到
         </p>
-        <div class="form-field result-field">
-          <label for="converted-sub-url">转换链接</label>
-          <input id="converted-sub-url" :value="result.subUrl" readonly />
+        <div class="linkrow" :data-empty="!displayLink" :data-open="linkExpanded">
+          <p class="link" :title="displaySourceUrl">
+            {{ displayLink || '补全订阅后显示链接' }}
+          </p>
+          <button
+            v-if="displayLink && canExpandLink"
+            type="button"
+            class="linktoggle"
+            aria-controls="link"
+            @click="linkExpanded = !linkExpanded"
+          >
+            {{ linkExpanded ? '收起' : '展开' }}
+          </button>
         </div>
-        <div v-if="hasCurrentShortUrl" class="form-field result-field">
-          <label for="short-url-result">短链</label>
-          <input id="short-url-result" :value="result.shortUrl" readonly />
-          <small v-if="result.shortUrlExpiresAt">有效期至 {{ shortUrlExpiryLabel }}</small>
+
+        <div v-if="requiresManualLink" class="manual">
+          <p>浏览器没有允许写入剪贴板。下面是完整链接，已全选，按 ⌘C / Ctrl+C 复制。</p>
+          <textarea
+            ref="manualText"
+            class="input"
+            :value="result.subUrl"
+            readonly
+            rows="2"
+            aria-label="完整链接"
+          ></textarea>
         </div>
-        <button
-          v-if="shortLinksEnabled"
-          type="button"
-          class="secondary-action-button result-action-button"
-          :disabled="isGeneratingShortUrl || isShortCopying || shortRateLimitSeconds > 0"
-          :aria-busy="isGeneratingShortUrl"
-          @click="handleShortUrlAction"
-        >
-          {{ shortActionLabel }}
-        </button>
+
+        <p v-if="hasCurrentShortUrl" class="shortline">
+          <span>短链</span>
+          <a :href="result.shortUrl" target="_blank" rel="noreferrer">{{ result.shortUrl }}</a>
+          <span v-if="shortUrlExpiryLabel">有效期至 {{ shortUrlExpiryLabel }}</span>
+        </p>
+
         <TurnstileChallenge
           v-if="shortLinksEnabled && shortChallenge"
           :key="shortChallengeKey"
@@ -157,15 +300,52 @@
           @token="retryShortLink"
           @error="handleChallengeError"
         />
-        <p v-else-if="shortLinksEnabled && shortStatusMessage" class="short-link-feedback" role="status" aria-live="polite">
+        <p v-else-if="shortStatusMessage" class="shortmsg" role="status" aria-live="polite">
           {{ shortStatusMessage }}
         </p>
-      </fieldset>
-    </Transition>
+
+        <div class="visually-hidden">
+          <label for="converted-sub-url">转换链接</label>
+          <input id="converted-sub-url" :value="displaySourceUrl" readonly tabindex="-1" />
+          <label for="short-url-result">短链</label>
+          <input id="short-url-result" :value="result.shortUrl" readonly tabindex="-1" />
+        </div>
+      </div>
+
+      <div class="actions">
+        <button
+          type="submit"
+          class="key primary-action-button"
+          :data-down="keyDown"
+          :disabled="isSubscriptionCopying"
+          @pointerdown="keyPressed = true"
+          @pointerup="keyPressed = false"
+          @pointercancel="keyPressed = false"
+          @pointerleave="keyPressed = false"
+          @click="handleKeyClick"
+        >
+          <span class="cap">{{ subscriptionActionLabel }}</span>
+        </button>
+        <div class="act-row">
+          <p class="status" :data-tone="statusTone" role="status" aria-live="polite">{{ statusText }}</p>
+          <button
+            v-if="shortLinksEnabled"
+            type="button"
+            class="textbtn secondary-action-button result-action-button"
+            :disabled="isGeneratingShortUrl || isShortCopying || shortRateLimitSeconds > 0"
+            :aria-busy="isGeneratingShortUrl"
+            @click="handleShortUrlAction"
+          >
+            {{ shortActionLabel }}
+          </button>
+        </div>
+      </div>
+    </footer>
   </form>
 </template>
 
 <script>
+import { nextTick } from 'vue';
 import TurnstileChallenge from '@/components/turnstile/TurnstileChallenge.vue';
 import { resolveRuntimeConfig } from '@/runtime/config';
 import { copyText } from '@/features/clipboard/copy';
@@ -188,13 +368,41 @@ import {
 } from './index.js';
 
 const runtimeConfig = resolveRuntimeConfig(window);
+const ERROR_MESSAGES = {
+  missingUrls: '请先输入订阅链接或节点。',
+  invalidRuntimeApi: '后端服务配置无效，请检查运行时配置。',
+  invalidApi: '请检查后端 API 地址，或选择默认后端服务。',
+  missingRemoteConfig: '请先输入远程配置地址，或选择后端默认配置。',
+  invalidRemoteConfig: '请检查远程配置地址，或选择后端默认配置。',
+};
+const ERROR_FIELDS = {
+  missingUrls: 'url',
+  invalidApi: 'api',
+  missingRemoteConfig: 'config',
+  invalidRemoteConfig: 'config',
+};
+
+function hostOf(value) {
+  try {
+    return new URL(value).host;
+  } catch {
+    return value;
+  }
+}
+
+function maskToken(url) {
+  return String(url).replace(/([?&](?:token|access_token|key)=)([^&#]*)/giu, (match, prefix, value) => {
+    if (!value) return match;
+    return prefix + (value.length > 4 ? '•••' + value.slice(-4) : '••••');
+  });
+}
 
 export default {
   name: 'SubTable',
   components: { TurnstileChallenge },
   data() {
     return {
-      placeholder: '多订阅链接或节点请确保每行一条\n支持手动使用"|"分割多链接或节点',
+      placeholder: '每行一条订阅链接或节点',
       targetOptions: TARGET_OPTIONS.map((option) => ({ ...option })),
       apiUrl: runtimeConfig.apiUrl,
       remoteConfigOptions: runtimeConfig.remoteConfigOptions,
@@ -203,18 +411,24 @@ export default {
       turnstileSiteKey: runtimeConfig.turnstileSiteKey,
       moreConfig: createDefaultMoreConfig(),
       moreConfigDraft: createDefaultMoreConfig(),
-      isShowServiceSettings: false,
-      isShowMoreConfig: false,
-      pendingSettingsPanel: null,
-      isShowManualApiUrl: false,
+      activeEditor: null,
+      lastTrigger: null,
+      inlineError: '',
+      invalidField: '',
+      showToken: false,
+      linkExpanded: false,
+      keyPressed: false,
+      instantAction: false,
+      instantTimer: null,
       isShowRemoteConfig: false,
+      isShowManualApiUrl: false,
       isGeneratingShortUrl: false,
       shortLinkAbortController: null,
       shortChallenge: null,
-       shortChallengeKey: 0,
-       shortStatusMessage: '',
-       shortRateLimitSeconds: 0,
-       shortRateLimitTimer: null,
+      shortChallengeKey: 0,
+      shortStatusMessage: '',
+      shortRateLimitSeconds: 0,
+      shortRateLimitTimer: null,
       shortLinkWorkflow: runtimeConfig.shortLinksEnabled
         ? createShortLinkWorkflow({
             client: createShortLinkClient(),
@@ -243,11 +457,52 @@ export default {
       const defaults = createDefaultMoreConfig();
       return Object.keys(defaults).some((key) => this.moreConfig[key] !== defaults[key]);
     },
-    backendStatus() {
-      return this.isShowManualApiUrl || this.api !== this.apiUrl ? '自定义后端' : '默认后端';
+    commonTargets() {
+      return this.targetOptions.filter((option) => option.common);
     },
-    advancedConfigStatus() {
-      return this.hasAppliedMoreConfig ? '已设置' : '未设置';
+    extraTargets() {
+      return this.targetOptions.filter((option) => !option.common);
+    },
+    targetOption() {
+      return this.targetOptions.find((option) => option.value === this.target) || this.targetOptions[0];
+    },
+    targetLabel() {
+      return this.targetOption?.text || this.target;
+    },
+    targetAccent() {
+      return this.targetOption?.accent || '#d4f25a';
+    },
+    remoteLabel() {
+      if (!this.remoteConfig) return '后端默认';
+      return this.remoteConfigOptions.find((option) => option.value === this.remoteConfig)?.text || hostOf(this.remoteConfig);
+    },
+    moreSummary() {
+      if (!this.hasAppliedMoreConfig) return '按默认';
+      const parts = [];
+      if (this.moreConfig.include) parts.push('只保留「' + this.moreConfig.include + '」');
+      if (this.moreConfig.exclude) parts.push('排除「' + this.moreConfig.exclude + '」');
+      const defaults = createDefaultMoreConfig();
+      const changed = ['emoji', 'udp', 'sort', 'scv', 'list'].filter(
+        (key) => this.moreConfig[key] !== defaults[key],
+      );
+      if (changed.length) parts.push(changed.length + ' 个开关');
+      return parts.length ? parts.slice(0, 2).join('，') : '按默认';
+    },
+    urlsLabel() {
+      const list = this.urls.split('\n').map((line) => line.trim()).filter(Boolean);
+      if (!list.length) return '粘贴订阅链接';
+      if (list.length === 1) {
+        const host = hostOf(list[0]);
+        const shortHost = host.length > 18 ? host.split('.').slice(-2).join('.') : host;
+        return shortHost + ' 的订阅';
+      }
+      return '这 ' + list.length + ' 条订阅';
+    },
+    apiHost() {
+      return hostOf(this.apiUrl);
+    },
+    isCustomApi() {
+      return this.isShowManualApiUrl || this.api !== this.apiUrl;
     },
     hasCurrentSubscriptionResult() {
       return hasCurrentConversionResult(this.result, this.conversionInput);
@@ -255,38 +510,99 @@ export default {
     hasCurrentShortUrl() {
       return this.shortLinksEnabled && hasCurrentShortUrlResult(this.result, this.conversionInput);
     },
+    previewSubUrl() {
+      const prepared = prepareConversion({
+        urls: this.urls,
+        api: this.api,
+        apiUrl: this.apiUrl,
+        target: this.target,
+        remoteConfig: this.remoteConfig,
+        isShowManualApiUrl: this.isShowManualApiUrl,
+        customBackendEnabled: this.customBackendEnabled,
+        isShowRemoteConfig: this.isShowRemoteConfig,
+        isShowMoreConfig: this.hasAppliedMoreConfig,
+        moreConfig: this.moreConfig,
+      });
+      return prepared.ok ? prepared.subUrl : '';
+    },
+    displaySourceUrl() {
+      return this.hasCurrentSubscriptionResult ? this.result.subUrl : this.previewSubUrl;
+    },
+    displayLink() {
+      if (!this.displaySourceUrl) return '';
+      return this.showToken ? this.displaySourceUrl : maskToken(this.displaySourceUrl);
+    },
+    canExpandLink() {
+      return this.displayLink.length > 110;
+    },
     isSubscriptionCopying() {
       return this.result.subscriptionCopyStatus === COPY_STATUS.COPYING;
     },
     isShortCopying() {
       return this.result.shortCopyStatus === COPY_STATUS.COPYING;
     },
+    requiresManualLink() {
+      return this.hasCurrentSubscriptionResult && this.result.subscriptionCopyStatus === COPY_STATUS.MANUAL;
+    },
+    keyLocked() {
+      return this.keyPressed || (this.hasCurrentSubscriptionResult && this.isSubscriptionCopied);
+    },
+    keyDown() {
+      return this.keyLocked ? 'true' : 'false';
+    },
+    isSubscriptionCopied() {
+      return this.result.subscriptionCopyStatus === COPY_STATUS.COPIED;
+    },
     subscriptionActionLabel() {
+      if (this.hasCurrentSubscriptionResult && this.result.subscriptionCopyStatus === COPY_STATUS.MANUAL) {
+        return '复制订阅';
+      }
       return getSubscriptionActionLabel({
         hasResult: this.hasCurrentSubscriptionResult,
         copyStatus: this.result.subscriptionCopyStatus,
       });
     },
-     shortActionLabel() {
-       if (this.shortRateLimitSeconds > 0) return `请等待 ${this.shortRateLimitSeconds} 秒`;
-       return getShortActionLabel({
+    shortActionLabel() {
+      if (this.shortRateLimitSeconds > 0) return `请等待 ${this.shortRateLimitSeconds} 秒`;
+      return getShortActionLabel({
         hasShortUrl: this.hasCurrentShortUrl,
         copyStatus: this.result.shortCopyStatus,
         isGenerating: this.isGeneratingShortUrl,
       });
     },
-    copyFeedback() {
+    statusText() {
+      if (this.requiresManualLink) return '链接已生成，请手动复制';
       return (
         getCopyFeedback({ resource: '短链', copyStatus: this.result.shortCopyStatus }) ||
         getCopyFeedback({ resource: '订阅链接', copyStatus: this.result.subscriptionCopyStatus })
       );
     },
+    statusTone() {
+      return this.result.subscriptionCopyStatus === COPY_STATUS.MANUAL ? 'manual' : 'success';
+    },
     shortUrlExpiryLabel() {
       if (!this.result.shortUrlExpiresAt) return '';
-      return new Intl.DateTimeFormat('zh-CN', {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-      }).format(new Date(this.result.shortUrlExpiresAt));
+      return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' }).format(
+        new Date(this.result.shortUrlExpiresAt)
+      );
+    },
+    edTitle() {
+      return {
+        url: '订阅链接',
+        target: '客户端格式',
+        config: '远程配置',
+        api: '订阅后端',
+        more: '高级参数',
+      }[this.activeEditor] || '';
+    },
+    edNote() {
+      return {
+        url: '多条会用 | 合并成一个 url 参数。',
+        target: '常用 6 种在上，其余 9 种在下面；选中即生效。',
+        config: '预设来自运行时配置；自定义需要填写完整地址。',
+        api: '默认使用运行时地址；自定义需要填写完整地址。',
+        more: '保存后只要与默认不同，五个开关会一起写入链接。',
+      }[this.activeEditor] || '';
     },
   },
   watch: {
@@ -294,100 +610,111 @@ export default {
       deep: true,
       handler() {
         this.shortLinkAbortController?.abort();
-         if (this.shortChallenge) {
-           this.shortChallenge = null;
-           this.shortStatusMessage = '';
-         }
-         this.clearShortRateLimit();
+        if (this.shortChallenge) {
+          this.shortChallenge = null;
+          this.shortStatusMessage = '';
+        }
+        this.clearShortRateLimit();
+        this.result.subscriptionCopyStatus = COPY_STATUS.IDLE;
+        this.result.shortCopyStatus = COPY_STATUS.IDLE;
+        this.inlineError = '';
+        this.invalidField = '';
       },
     },
   },
-   beforeUnmount() {
-     this.shortLinkAbortController?.abort();
-     this.clearShortRateLimit();
-   },
+  mounted() {
+    window.addEventListener('keydown', this.handleGlobalKeydown);
+  },
+  beforeUnmount() {
+    window.removeEventListener('keydown', this.handleGlobalKeydown);
+    if (this.instantTimer !== null) clearTimeout(this.instantTimer);
+    this.shortLinkAbortController?.abort();
+    this.clearShortRateLimit();
+  },
   methods: {
-    showServiceSettings() {
-      if (!this.customBackendEnabled) return;
-      this.toggleSettingsPanel('backend');
+    flashInstant(duration = 240) {
+      this.instantAction = true;
+      if (this.instantTimer !== null) clearTimeout(this.instantTimer);
+      this.instantTimer = setTimeout(() => {
+        this.instantAction = false;
+        this.instantTimer = null;
+      }, duration);
     },
-    showMoreConfig() {
-      this.toggleSettingsPanel('advanced');
+    handleKeyClick(event) {
+      if (event.detail === 0) this.flashInstant(600);
     },
-    toggleSettingsPanel(panel) {
-      if (panel === 'backend' && !this.customBackendEnabled) return;
-      const isOpen = panel === 'backend' ? this.isShowServiceSettings : this.isShowMoreConfig;
-
-      if (isOpen) {
-        this.pendingSettingsPanel = null;
-        this.closeSettingsPanels();
+    openEditor(kind, event) {
+      if (event?.detail === 0) this.flashInstant();
+      this.lastTrigger = event?.currentTarget || null;
+      this.inlineError = '';
+      this.invalidField = '';
+      if (this.activeEditor === kind) {
+        this.closeEditor();
         return;
       }
-
-      if (this.isShowServiceSettings || this.isShowMoreConfig) {
-        this.pendingSettingsPanel = panel;
-        this.closeSettingsPanels();
+      this.activeEditor = kind;
+      if (kind === 'more') this.moreConfigDraft = { ...this.moreConfig };
+      if (kind === 'config') {
+        this.isShowRemoteConfig =
+          this.isShowRemoteConfig ||
+          (Boolean(this.remoteConfig) &&
+            !this.remoteConfigOptions.some((option) => option.value === this.remoteConfig));
+      }
+      if (kind === 'api') this.isShowManualApiUrl = this.isCustomApi;
+      nextTick(() => {
+        const first = document.querySelector('#editor input, #editor textarea');
+        first?.focus({ preventScroll: true });
+      });
+    },
+    closeEditor() {
+      this.activeEditor = null;
+      nextTick(() => this.lastTrigger?.focus?.({ preventScroll: true }));
+    },
+    handleGlobalKeydown(event) {
+      if (event.key === 'Escape' && this.activeEditor) {
+        event.preventDefault();
+        this.flashInstant();
+        this.closeEditor();
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        event.preventDefault();
+        this.flashInstant(600);
+        void this.handleSubscriptionAction();
+      }
+    },
+    selectTarget(value) {
+      this.target = value;
+      this.closeEditor();
+    },
+    selectRemote(value) {
+      if (value === 'manual') {
+        this.isShowRemoteConfig = true;
+        this.remoteConfig = '';
         return;
       }
-
-      this.openSettingsPanel(panel);
+      this.isShowRemoteConfig = false;
+      this.remoteConfig = value;
+      this.closeEditor();
     },
-    closeSettingsPanels() {
-      this.isShowServiceSettings = false;
-      this.isShowMoreConfig = false;
-    },
-    openSettingsPanel(panel) {
-      if (panel === 'backend') {
-        this.isShowServiceSettings = true;
-        return;
-      }
-
-      this.moreConfigDraft = { ...this.moreConfig };
-      this.isShowMoreConfig = true;
-    },
-    openPendingSettingsPanel() {
-      if (!this.pendingSettingsPanel) return;
-
-      const panel = this.pendingSettingsPanel;
-      this.pendingSettingsPanel = null;
-      this.openSettingsPanel(panel);
-    },
-    selectApi(event) {
-      if (!this.customBackendEnabled) {
-        this.isShowManualApiUrl = false;
-        this.api = this.apiUrl;
-        return;
-      }
-      if (event.target.value === 'manual') {
-        this.api = '';
+    selectApi(value) {
+      if (value === 'manual') {
         this.isShowManualApiUrl = true;
-      } else {
-        this.isShowManualApiUrl = false;
-        this.api = event.target.value;
-        this.pendingSettingsPanel = null;
-        this.closeSettingsPanels();
+        this.api = '';
+        return;
       }
+      this.isShowManualApiUrl = false;
+      this.api = value;
+      this.closeEditor();
     },
     applyMoreConfig() {
       this.moreConfig = { ...this.moreConfigDraft };
-      this.pendingSettingsPanel = null;
-      this.closeSettingsPanels();
+      this.closeEditor();
     },
     resetMoreConfig() {
       const defaults = createDefaultMoreConfig();
       this.moreConfig = { ...defaults };
       this.moreConfigDraft = { ...defaults };
-      this.pendingSettingsPanel = null;
-      this.closeSettingsPanels();
-    },
-    selectRemoteConfig(event) {
-      if (event.target.value === 'manual') {
-        this.remoteConfig = '';
-        this.isShowRemoteConfig = true;
-      } else {
-        this.isShowRemoteConfig = false;
-        this.remoteConfig = event.target.value;
-      }
+      this.closeEditor();
     },
     async copyResult(url, resource) {
       if (!url) return false;
@@ -399,6 +726,12 @@ export default {
         return true;
       } catch {
         this.result[statusField] = COPY_STATUS.MANUAL;
+        if (resource === 'subscription') {
+          await nextTick();
+          const textarea = this.$refs.manualText;
+          textarea?.focus?.({ preventScroll: true });
+          textarea?.select?.();
+        }
         return false;
       }
     },
@@ -409,14 +742,14 @@ export default {
       }
       await this.getSubUrl();
     },
-     async handleShortUrlAction() {
-       if (
-         !this.shortLinksEnabled ||
-         !this.shortLinkWorkflow ||
-         this.isGeneratingShortUrl ||
-         this.isShortCopying ||
-         this.shortRateLimitSeconds > 0
-       ) return;
+    async handleShortUrlAction() {
+      if (
+        !this.shortLinksEnabled ||
+        !this.shortLinkWorkflow ||
+        this.isGeneratingShortUrl ||
+        this.isShortCopying ||
+        this.shortRateLimitSeconds > 0
+      ) return;
       if (this.hasCurrentShortUrl) {
         await this.copyResult(this.result.shortUrl, 'short');
         return;
@@ -437,24 +770,19 @@ export default {
         moreConfig: this.moreConfig,
       });
       if (!prepared.ok) {
-        const messages = {
-          missingUrls: ['warning', '注意', '请先输入订阅链接或节点'],
-          invalidRuntimeApi: ['error', '失败', '后端服务配置无效，请检查运行时配置'],
-          invalidApi: ['warning', '注意', '请检查后端 API 地址，或选择默认后端服务'],
-          missingRemoteConfig: ['warning', '注意', '请先输入远程配置地址，或选择后端默认配置'],
-          invalidRemoteConfig: ['warning', '注意', '请检查远程配置地址，或选择后端默认配置'],
-        };
-        const [type, title, message] = messages[prepared.error];
-        this.$showDialog(type, title, message);
+        this.inlineError = ERROR_MESSAGES[prepared.error] || '转换失败，请检查输入。';
+        this.invalidField = ERROR_FIELDS[prepared.error] || '';
         return false;
       }
       this.api = prepared.api;
-       this.result = createEmptyResultState();
-       this.shortChallenge = null;
-       this.shortStatusMessage = '';
-       this.clearShortRateLimit();
+      this.result = createEmptyResultState();
+      this.shortChallenge = null;
+      this.shortStatusMessage = '';
+      this.clearShortRateLimit();
       this.result.subUrl = prepared.subUrl;
       this.result.conversionKey = createConversionInputKey(this.conversionInput);
+      this.inlineError = '';
+      this.invalidField = '';
       return true;
     },
     async getSubUrl() {
@@ -487,19 +815,23 @@ export default {
           this.shortChallengeKey += 1;
           return;
         }
-         if (outcome.kind === 'error') {
-           this.shortChallenge = null;
-           if (outcome.code === 'rate_limited' && Number.isInteger(outcome.retryAfterSeconds) && outcome.retryAfterSeconds > 0) {
-             this.startShortRateLimit(outcome.retryAfterSeconds);
-             this.shortStatusMessage = `短链请求过于频繁，请在 ${outcome.retryAfterSeconds} 秒后重试。`;
-           } else {
-             this.shortStatusMessage = outcome.message;
-           }
-           return;
-         }
+        if (outcome.kind === 'error') {
+          this.shortChallenge = null;
+          if (
+            outcome.code === 'rate_limited' &&
+            Number.isInteger(outcome.retryAfterSeconds) &&
+            outcome.retryAfterSeconds > 0
+          ) {
+            this.startShortRateLimit(outcome.retryAfterSeconds);
+            this.shortStatusMessage = `短链请求过于频繁，请在 ${outcome.retryAfterSeconds} 秒后重试。`;
+          } else {
+            this.shortStatusMessage = outcome.message;
+          }
+          return;
+        }
 
-         this.clearShortRateLimit();
-         this.shortChallenge = null;
+        this.clearShortRateLimit();
+        this.shortChallenge = null;
         this.result.shortUrl = outcome.result.shortUrl;
         this.result.shortUrlExpiresAt = outcome.result.expiresAt;
         this.result.shortUrlConversionKey = requestConversionKey;
@@ -511,26 +843,26 @@ export default {
         }
       }
     },
-     startShortRateLimit(seconds) {
-       this.clearShortRateLimit();
-       this.shortRateLimitSeconds = Math.ceil(seconds);
-       this.shortRateLimitTimer = setInterval(() => {
-         if (this.shortRateLimitSeconds <= 1) {
-           this.clearShortRateLimit();
-           return;
-         }
-         this.shortRateLimitSeconds -= 1;
-       }, 1000);
-     },
-     clearShortRateLimit() {
-       if (this.shortRateLimitTimer !== null) clearInterval(this.shortRateLimitTimer);
-       this.shortRateLimitTimer = null;
-       this.shortRateLimitSeconds = 0;
-     },
-     retryShortLink(token) {
-       if (!this.shortLinksEnabled) return;
-       void this.getShortUrl(token);
-     },
+    startShortRateLimit(seconds) {
+      this.clearShortRateLimit();
+      this.shortRateLimitSeconds = Math.ceil(seconds);
+      this.shortRateLimitTimer = setInterval(() => {
+        if (this.shortRateLimitSeconds <= 1) {
+          this.clearShortRateLimit();
+          return;
+        }
+        this.shortRateLimitSeconds -= 1;
+      }, 1000);
+    },
+    clearShortRateLimit() {
+      if (this.shortRateLimitTimer !== null) clearInterval(this.shortRateLimitTimer);
+      this.shortRateLimitTimer = null;
+      this.shortRateLimitSeconds = 0;
+    },
+    retryShortLink(token) {
+      if (!this.shortLinksEnabled) return;
+      void this.getShortUrl(token);
+    },
     handleChallengeError() {
       if (!this.shortLinksEnabled) return;
       this.shortStatusMessage = '验证服务暂时不可用，请稍后重试。';
