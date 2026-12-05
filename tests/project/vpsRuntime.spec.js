@@ -131,8 +131,46 @@ describe('VPS runtime contract', () => {
     expect(unit).toContain('StartLimitBurst=3');
     expect(unit).toContain('NoNewPrivileges=true');
     expect(unit).toContain('ProtectSystem=strict');
+    expect(unit).toContain('ReadWritePaths=/opt/subweb/.runtime /opt/subweb/.local /var/lib/subweb-locks\n');
     expect(unit).not.toContain('compose down --volumes');
   });
+
+  it.runIf(process.env.SUBWEB_TEST_SYSTEMD_LOCKS === '1')('locks the installed environment and version file with a read-only Linux release', async () => {
+    const fixture = await mkdtemp(join(tmpdir(), 'subweb-linux-locks-'));
+    temporaryDirectories.push(fixture);
+    await mkdir(join(fixture, 'deploy'));
+    await writeFile(join(fixture, 'path-lock.sh'), await read('scripts/lib/path-lock.sh'));
+    const image = spawnSync(process.execPath, [
+      fileURLToPath(new URL('scripts/runtime-image-contract.mjs', root)), 'env',
+    ], { encoding: 'utf8' }).stdout.match(/^REDIS_IMAGE=(.+)$/mu)?.[1];
+    expect(image).toBeTruthy();
+
+    const result = spawnSync('docker', [
+      'run', '--rm', '--pull=never', '--network=none', '--read-only', '--cap-drop=ALL',
+      '--user=0:0', '--tmpfs', '/var/lib/subweb-locks:mode=0700',
+      '--mount', `type=bind,src=${fixture},dst=/opt/subweb,readonly`,
+      '--entrypoint', '/bin/sh', image, '-eu', '-c', `
+        . /opt/subweb/path-lock.sh
+        for target in /opt/subweb/.env /opt/subweb/deploy/../deploy/versions.lock.json; do
+          acquire_path_lock "$target"
+          [ "$PATH_LOCK_DIRECTORY" = "/var/lib/subweb-locks/\${target##*/}.lock" ]
+          sh -eu -c '
+            . /opt/subweb/path-lock.sh
+            [ "$(path_lock_directory_for_target "$1")" = "$PATH_LOCK_DIRECTORY" ]
+            validate_path_lock_handoff "$PATH_LOCK_DIRECTORY" "$PATH_LOCK_TOKEN"
+          ' sh "$target"
+          release_path_lock "$PATH_LOCK_DIRECTORY"
+          [ ! -L "$PATH_LOCK_DIRECTORY" ]
+        done
+        chmod 0770 /var/lib/subweb-locks
+        if acquire_path_lock /opt/subweb/.env; then
+          echo 'accepted a writable-by-group host lock directory' >&2
+          exit 1
+        fi
+      `,
+    ], { encoding: 'utf8', timeout: 15_000 });
+    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+  }, 20_000);
 
   it('defines a bounded backup timer and a host backup policy', async () => {
     const service = await read('deploy/systemd/subweb-backup.service');
@@ -167,7 +205,8 @@ describe('VPS runtime contract', () => {
     expect(backupPath).toContain('$path_label must be under a systemd ReadWritePaths entry.');
     expect(backup).toContain('require_supported_backup_path BACKUP_DIRECTORY');
     expect(verifyBackup).toContain('require_supported_backup_path BACKUP_DIRECTORY');
-      expect(service).toContain('ReadWritePaths=/opt/subweb/.env.lock /opt/subweb/.runtime /var/lib/subweb-backups /mnt/subweb-backups');
+     expect(service).toContain('ProtectSystem=strict');
+     expect(service).toContain('ReadWritePaths=/var/lib/subweb-locks /opt/subweb/.runtime /var/lib/subweb-backups -/mnt/subweb-backups\n');
      expect(verifyService).toContain('ReadWritePaths=/opt/subweb/.runtime /var/lib/subweb-backups /mnt/subweb-backups');
      for (const unit of [service, verifyService]) {
        expect(unit).toContain('RequiresMountsFor=/var/lib/subweb-backups /mnt/subweb-backups');
@@ -199,7 +238,11 @@ describe('VPS runtime contract', () => {
     expect(installer).toContain('release tree must not contain symbolic links');
     expect(installer).toContain('installed .env must be a regular file');
      expect(installer).toContain('install -d -o subweb -g subweb -m 0700 "$TARGET_DIRECTORY/.runtime" "$TARGET_DIRECTORY/.local"');
-     expect(installer).toContain('reconcile_release_tree "$SOURCE_DIRECTORY" "$TARGET_DIRECTORY"');
+     const provisionLocks = 'install -d -o root -g root -m 0700 /var/lib/subweb-locks';
+     const cutover = 'reconcile_release_tree "$SOURCE_DIRECTORY" "$TARGET_DIRECTORY"';
+     expect(installer).toContain(provisionLocks);
+     expect(installer).toContain(cutover);
+     expect(installer.indexOf(provisionLocks)).toBeLessThan(installer.indexOf(cutover));
      expect(installer).not.toContain('cp -a "$SOURCE_DIRECTORY/." "$TARGET_DIRECTORY/"');
       expect(installer).toContain('normalize_installed_release_tree');
       expect(installer).toContain('-path "$installed_tree/.runtime" -o -path "$installed_tree/.local"');

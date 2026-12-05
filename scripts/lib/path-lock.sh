@@ -8,6 +8,18 @@ path_lock_directory_for_target() {
   path_lock_target_parent=$(dirname "$path_lock_target") || return 1
   path_lock_target_name=$(basename "$path_lock_target") || return 1
   path_lock_target_parent=$(CDPATH='' cd -- "$path_lock_target_parent" && pwd -P) || return 1
+  case "$path_lock_target_parent/$path_lock_target_name" in
+    /opt/subweb/.env|/opt/subweb/deploy/versions.lock.json)
+      # Keep VPS locks outside the read-only, replaceable release tree. Select
+      # by canonical target so systemd, the CLI and handoffs share the lock.
+      path_lock_target_parent=/var/lib/subweb-locks
+      if [ ! -d "$path_lock_target_parent" ] || [ -L "$path_lock_target_parent" ] ||
+        [ "$(stat -c '%u:%g:%a' "$path_lock_target_parent" 2>/dev/null)" != '0:0:700' ]; then
+        printf '%s\n' 'VPS lock directory /var/lib/subweb-locks must be a root:root mode 0700 directory; provision it with the VPS installer.' >&2
+        return 1
+      fi
+      ;;
+  esac
   printf '%s/%s.lock\n' "$path_lock_target_parent" "$path_lock_target_name"
 }
 

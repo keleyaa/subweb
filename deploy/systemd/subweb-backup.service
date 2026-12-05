@@ -19,4 +19,4 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/opt/subweb/.env.lock /opt/subweb/.runtime /var/lib/subweb-backups /mnt/subweb-backups
+ReadWritePaths=/var/lib/subweb-locks /opt/subweb/.runtime /var/lib/subweb-backups -/mnt/subweb-backups

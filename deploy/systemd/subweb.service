@@ -22,7 +22,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/opt/subweb/.runtime /opt/subweb/.local
+ReadWritePaths=/opt/subweb/.runtime /opt/subweb/.local /var/lib/subweb-locks
 
 [Install]
 WantedBy=multi-user.target

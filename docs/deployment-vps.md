@@ -2,13 +2,14 @@
 
 本页定义主机层部署合同。应用仍由仓库的 `scripts/subweb.sh` 和锁定的 Compose/release 合同负责；systemd 不实现第二套部署逻辑。支持 Debian 12 和 Ubuntu 24.04 LTS，使用 systemd、Docker Engine 27+、Docker Compose v2 和外部 Nginx。TLS、DNS、SSH、主机防火墙和证书续期属于管理员职责。
 
-> **已知限制：**当前 systemd unit 禁止写安装根目录，但应用与备份入口需要在 `.env` 同级创建锁；启用短链的 release 切换也需要核对部署生成的 `linkvirel.env`。这条主机安装路径尚未通过当前版本的 Linux 实机验收。优先使用 [Docker 部署](deployment-docker.md)，不要为绕过锁错误而放宽整个安装目录权限。
+> **验收范围：**应用与备份的锁已迁到专用目录，并通过只读 Linux 容器回归；尚未在 Linux 主机上完整验收 systemd 安装、启停和定时备份。启用短链的 release 切换仍需单独核对部署生成的 `linkvirel.env`。
 
 ## 主机布局和权限
 
 - `/opt/subweb`：经过审查的 release checkout，由 `root:subweb` 持有，目录 `0750`。
 - `/opt/subweb/.env`：普通非符号链接文件，所有者 `subweb:subweb`，权限 `0600`。
 - `/opt/subweb/.runtime`、`/opt/subweb/.local`：`subweb:subweb`、`0700`，用于验证器或本地运行时状态。
+- `/var/lib/subweb-locks`：安装器创建的 `root:root`、`0700` 专用目录。systemd 和管理员通过已安装脚本操作 `.env` 或 `deploy/versions.lock.json` 时使用同一锁；release 树和这些文件不需加入 systemd 写入白名单。其他路径的普通 checkout 继续使用相邻的锁。
 - `/var/lib/subweb-backups`：`subweb:subweb`、`0700`；自定义 `BACKUP_DIRECTORY` 和 `BACKUP_REMOTE_MOUNT` 只能位于 `/var/lib/subweb-backups` 或 `/mnt/subweb-backups`，以符合 systemd backup unit 的 `ReadWritePaths`；若使用远端挂载，备份目录还必须位于挂载点之下。
 - `/etc/subweb/backup.env`：`root:root`、`0600`，只存备份策略和 age recipient/identity 路径，不存数据库密钥。
 
@@ -34,7 +35,7 @@ sudo systemctl stop subweb.service
 sudo journalctl -u subweb.service -n 200 --no-pager
 ```
 
-升级前先把新 release 放入 `/srv/releases`，核对 release 对应的 Git tag 和不可变 Gateway manifest digest，然后在维护窗口执行：
+升级前先把新 release 放入 `/srv/releases`，核对 release 对应的 Git tag 和不可变 Gateway manifest digest。迁移锁路径时，应在维护窗口内让旧版运维命令退出，再用安装器一并更新脚本和 unit；不要让新旧两套脚本并行访问同一部署，也不要手动清理仍在使用的锁：
 
 ```sh
 sudo systemctl stop subweb.service

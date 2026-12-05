@@ -232,6 +232,9 @@ reconcile_snapshot_managed_unit_enablement || fail 'unable to snapshot unit enab
 pause_enabled_release_timers \
   || fail 'unable to pause enabled backup or verification timers.'
 install -d -o subweb -g subweb -m 0700 /var/lib/subweb-backups
+[ ! -L /var/lib/subweb-locks ] || fail 'VPS lock directory must not be a symlink.'
+install -d -o root -g root -m 0700 /var/lib/subweb-locks \
+  || fail 'unable to provision the VPS lock directory.'
 reconcile_release_tree "$SOURCE_DIRECTORY" "$TARGET_DIRECTORY" \
   || fail 'unable to stage and cut over the installed release tree.'
 install -d -o subweb -g subweb -m 0700 "$TARGET_DIRECTORY/.runtime" "$TARGET_DIRECTORY/.local"
