@@ -404,6 +404,72 @@ const ERROR_FIELDS = {
   invalidRemoteConfig: 'config',
 };
 
+const MAX_CHECK_PROBLEM_BYTES = 4096;
+const CHECK_TIMEOUT_HINT = '等待后端响应超时。请稍后重试；如果仍然超时，请检查默认后端是否可访问。';
+
+async function readCheckProblem(body) {
+  if (!body) return null;
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return JSON.parse(text + decoder.decode());
+      bytes += value.byteLength;
+      if (bytes > MAX_CHECK_PROBLEM_BYTES) return null;
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function subscriptionCheckMessage(response) {
+  try {
+    const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() ?? '';
+    if (response.status === 200) {
+      if (!CHECK_CONTENT_TYPES.test(type) || response.headers.get('content-length') === '0') {
+        return '后端未返回预期的配置。';
+      }
+      return '后端已返回配置；请在客户端导入验证。';
+    }
+
+    const fallback = `订阅检查失败（HTTP ${response.status}）。请核对订阅链接和所选客户端格式后重试。`;
+    if (type !== 'application/problem+json') return fallback;
+    const problem = await readCheckProblem(response.body);
+    if (problem?.status !== response.status) return fallback;
+
+    switch (problem.code) {
+      case 'upstream_timeout':
+        return '后端转换超时，请稍后重试；多条订阅可拆成单条检查。';
+      case 'dns_timeout':
+        return '后端解析订阅或远程配置域名超时，请稍后重试。';
+      case 'dns_unresolvable':
+        return '后端无法解析订阅或远程配置的域名。请核对地址，或尝试恢复默认规则。';
+      case 'rate_limited':
+        return Number.isSafeInteger(problem.retryAfterSeconds) && problem.retryAfterSeconds > 0
+          ? `检查过于频繁，请在 ${problem.retryAfterSeconds} 秒后重试。`
+          : '检查过于频繁，请稍后重试。';
+      case 'concurrency_limited':
+        return '转换服务正忙，请稍后重试。';
+      case 'private_address':
+        return '后端不允许访问私网地址，请改用公网 HTTPS 订阅或远程配置地址。';
+      case 'url_not_allowed':
+        return '输入不符合后端访问策略，请检查是否使用公网 HTTPS 地址或受支持的节点链接。';
+      case 'upstream_error':
+        return '后端未能生成配置，无法确定具体原因。请确认原订阅可用，再核对客户端格式和远程配置。';
+      default:
+        return fallback;
+    }
+  } finally {
+    void response.body?.cancel().catch(() => {});
+  }
+}
+
 function hostOf(value) {
   try {
     return new URL(value).host;
@@ -794,19 +860,15 @@ export default {
           referrerPolicy: 'no-referrer',
           signal: controller.signal,
         });
-        void response.body?.cancel().catch(() => {});
-        if (this.checkController !== controller) return;
-        const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() ?? '';
-        if (response.status !== 200) {
-          this.checkMessage = `订阅检查失败（HTTP ${response.status}）。`;
-        } else if (!CHECK_CONTENT_TYPES.test(type) || response.headers.get('content-length') === '0') {
-          this.checkMessage = '后端未返回预期的配置。';
-        } else {
-          this.checkMessage = '后端已返回配置；请在客户端导入验证。';
+        const message = await subscriptionCheckMessage(response);
+        if (this.checkController === controller) {
+          this.checkMessage = controller.signal.aborted ? CHECK_TIMEOUT_HINT : message;
         }
       } catch {
         if (this.checkController === controller) {
-          this.checkMessage = controller.signal.aborted ? '订阅检查超时。' : '无法检查订阅，请检查网络或后端设置。';
+          this.checkMessage = controller.signal.aborted
+            ? CHECK_TIMEOUT_HINT
+            : '无法检查订阅，请先确认默认后端可访问，再重试。';
         }
       } finally {
         clearTimeout(timeout);

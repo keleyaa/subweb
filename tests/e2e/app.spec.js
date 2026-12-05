@@ -121,7 +121,7 @@ test('copies first and checks the actual conversion URL only when asked', async 
   await expect(page.getByText(/专用 DNS、ECH 或规则可能丢失/)).toBeVisible();
   expect(requests).toBe(0);
   await page.getByRole('button', { name: '检查订阅' }).click();
-  await expect(page.getByText('订阅检查失败（HTTP 400）。')).toBeVisible();
+  await expect(page.getByText('订阅检查失败（HTTP 400）。请核对订阅链接和所选客户端格式后重试。')).toBeVisible();
   await page.getByRole('button', { name: '检查订阅' }).click();
   await expect(page.getByText('后端未返回预期的配置。')).toBeVisible();
   await page.getByRole('button', { name: '检查订阅' }).click();
@@ -137,6 +137,42 @@ test('copies first and checks the actual conversion URL only when asked', async 
   await expect(page.getByText('自定义后端不在这里检查，请在客户端导入验证。')).toBeVisible();
   await expect(page.getByRole('button', { name: '检查订阅' })).toHaveCount(0);
   expect(requests).toBe(3);
+});
+
+test('explains known subscription failures without exposing upstream text', async ({ page }) => {
+  const diagnosticCases = [
+    [504, 'upstream_timeout', {}, '后端转换超时，请稍后重试；多条订阅可拆成单条检查。'],
+    [403, 'dns_timeout', {}, '后端解析订阅或远程配置域名超时，请稍后重试。'],
+    [403, 'dns_unresolvable', {}, '后端无法解析订阅或远程配置的域名。请核对地址，或尝试恢复默认规则。'],
+    [429, 'rate_limited', { retryAfterSeconds: 30 }, '检查过于频繁，请在 30 秒后重试。'],
+    [429, 'rate_limited', { retryAfterSeconds: 'secret-upstream-token' }, '检查过于频繁，请稍后重试。'],
+    [429, 'concurrency_limited', {}, '转换服务正忙，请稍后重试。'],
+    [403, 'private_address', {}, '后端不允许访问私网地址，请改用公网 HTTPS 订阅或远程配置地址。'],
+    [403, 'url_not_allowed', {}, '输入不符合后端访问策略，请检查是否使用公网 HTTPS 地址或受支持的节点链接。'],
+    [502, 'upstream_error', {}, '后端未能生成配置，无法确定具体原因。请确认原订阅可用，再核对客户端格式和远程配置。'],
+    [400, 'unknown_secret-upstream-token', {}, '订阅检查失败（HTTP 400）。请核对订阅链接和所选客户端格式后重试。'],
+    [429, 'rate_limited', { detail: 'x'.repeat(8192), retryAfterSeconds: 30 }, '订阅检查失败（HTTP 429）。请核对订阅链接和所选客户端格式后重试。'],
+  ];
+  let index = 0;
+  await page.route('**/sub?*', async (route) => {
+    const [status, code, fields] = diagnosticCases[index++];
+    await route.fulfill({
+      status,
+      contentType: 'application/problem+json; charset=utf-8',
+      body: JSON.stringify({ status, code, detail: 'secret-upstream-token', ...fields }),
+      headers: { 'access-control-allow-origin': EDITOR_ORIGIN },
+    });
+  });
+
+  await page.goto('/');
+  await openUrlEditor(page, 'https://subscription.example.test/token');
+  await page.getByRole('button', { name: '转换并复制' }).click();
+  for (const [, , , message] of diagnosticCases) {
+    await page.getByRole('button', { name: '检查订阅' }).click();
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+    await expect(page.getByText(/secret-upstream-token/)).toHaveCount(0);
+  }
+  expect(index).toBe(diagnosticCases.length);
 });
 
 test('uses one fixed black editorial surface without a theme control', async ({ page }) => {
