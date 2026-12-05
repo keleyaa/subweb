@@ -234,5 +234,92 @@ for (const attempt of ["initial", "refresh"]) {
 }
 ' "$temporary_directory" "$node_fixture" || fail 'unexpected conversion output.'
 
+if [ -n "${MIHOMO_BIN:-}${SING_BOX_STABLE_BIN:-}${SING_BOX_PREVIEW_BIN:-}" ]; then
+  for binary in "${MIHOMO_BIN:-}" "${SING_BOX_STABLE_BIN:-}" "${SING_BOX_PREVIEW_BIN:-}"; do
+    case "$binary" in /*) [ -x "$binary" ] || fail 'native checker is not executable.' ;; *) fail 'provide absolute paths to all native checkers.' ;; esac
+  done
+  "$MIHOMO_BIN" -v | grep -F 'v1.19.32' >/dev/null || fail 'expected Mihomo v1.19.32.'
+  "$SING_BOX_STABLE_BIN" version | grep -Fx 'sing-box version 1.14.7' >/dev/null || fail 'expected sing-box 1.14.7.'
+  "$SING_BOX_PREVIEW_BIN" version | grep -Fx 'sing-box version 1.15.0-alpha.16' >/dev/null || fail 'expected sing-box 1.15.0-alpha.16.'
+  mkdir -m 700 "$temporary_directory/mihomo"
+  for attempt in initial refresh; do
+    "$MIHOMO_BIN" -t -d "$temporary_directory/mihomo" -f "$temporary_directory/clash-$attempt"
+    "$SING_BOX_STABLE_BIN" check -c "$temporary_directory/singbox-$attempt"
+    "$SING_BOX_PREVIEW_BIN" check -c "$temporary_directory/singbox-$attempt"
+  done
+  printf '%s\n' 'Native client configuration matrix passed.'
+fi
+
+assert_status "$(request api.app.test GET '/sub?target=clash&inspect=1' --get --data-urlencode "url=$node_fixture")" 200 'inspection summary'
+node -e '
+const assert = require("node:assert/strict");
+const body = require("node:fs").readFileSync(process.argv[1], "utf8");
+const report = JSON.parse(body);
+assert.equal(report.inspection, 1);
+assert.equal(report.outputStatus, "parsed");
+assert.equal(report.sources[0].kind, "nodes");
+assert.equal(report.comparison.dns, "unknown");
+assert.equal(body.includes("192.0.2.10"), false);
+' "$temporary_directory/body"
+
+if [ "${SUBWEB_VERIFY_MANAGED:-0}" = 1 ]; then
+  managed_admin=$(openssl rand -hex 32)
+  printf 'MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN=%s\n' "$managed_admin" >> "$env_file"
+  compose_files="$compose_files:$project_root/compose.managed-subscriptions.yaml"
+  export COMPOSE_FILE="$compose_files"
+  docker compose up -d --no-build --wait >/dev/null
+  managed_request() {
+    request app.test POST /managed-api/links \
+      --header 'Origin: https://app.test' --header 'Content-Type: application/json' \
+      --data-binary "@$temporary_directory/manage.json"
+  }
+  node -e '
+    const [adminToken, fixture] = process.argv.slice(1);
+    const conversionUrl = "https://api.app.test/sub?target=surge&ver=6&url=" + encodeURIComponent(fixture);
+    process.stdout.write(JSON.stringify({action:"create",adminToken,conversionUrl}));
+  ' "$managed_admin" "$node_fixture" > "$temporary_directory/manage.json"
+  assert_status "$(managed_request)" 201 'managed subscription publish'
+  cp "$temporary_directory/body" "$temporary_directory/published.json"
+  access_path() {
+    node -e '
+      const address = new URL(JSON.parse(require("node:fs").readFileSync(process.argv[1])).url);
+      if (address.origin !== "https://api.app.test" || !/^\/managed\/[a-f0-9]{64}$/u.test(address.pathname)) process.exit(1);
+      process.stdout.write(address.pathname);
+    ' "$1"
+  }
+  managed_path=$(access_path "$temporary_directory/published.json") || fail 'managed address is invalid.'
+  assert_status "$(request api.app.test GET "$managed_path")" 200 'managed first pull'
+  grep -F "#!MANAGED-CONFIG https://api.app.test$managed_path" "$temporary_directory/body" >/dev/null \
+    || fail 'Surge management header did not preserve the managed URL.'
+  assert_status "$(request app.test GET "$managed_path")" 404 'APP host cannot pull managed subscriptions'
+  docker compose restart gateway >/dev/null
+  docker compose up -d --no-build --wait >/dev/null
+  managed_action() {
+    node -e '
+      const [file, action] = process.argv.slice(1);
+      const {ownerToken} = JSON.parse(require("node:fs").readFileSync(file));
+      process.stdout.write(JSON.stringify({action,ownerToken}));
+    ' "$temporary_directory/published.json" "$1" > "$temporary_directory/manage.json"
+  }
+  managed_action status
+  assert_status "$(managed_request)" 200 'managed status after Gateway restart'
+  node -e '
+    const state = JSON.parse(require("node:fs").readFileSync(process.argv[1]));
+    if (state.lastResult !== "live" || state.lastSuccess <= 0 || state.ownerToken || state.snapshotEnabled) process.exit(1);
+  ' "$temporary_directory/body"
+  managed_action rotate
+  assert_status "$(managed_request)" 200 'managed URL rotation'
+  rotated_path=$(access_path "$temporary_directory/body") || fail 'rotated address is invalid.'
+  assert_status "$(request api.app.test GET "$managed_path")" 404 'old managed URL after rotation'
+  assert_status "$(request api.app.test GET "$rotated_path")" 200 'new managed URL after rotation'
+  managed_action revoke
+  assert_status "$(managed_request)" 200 'managed revoke'
+  assert_status "$(request api.app.test GET "$rotated_path")" 404 'revoked managed URL'
+  if docker compose logs --no-log-prefix gateway 2>/dev/null | grep -q "$managed_admin"; then
+    fail 'gateway logs exposed the managed publisher token.'
+  fi
+  printf '%s\n' 'Managed subscription integration passed.'
+fi
+
 docker compose down --volumes --remove-orphans >/dev/null
 printf '%s\n' 'Unified production stack verification passed.'

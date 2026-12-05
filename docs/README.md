@@ -14,6 +14,10 @@
 - [运维与数据备份](operations.md) · [维护与发布](maintenance.md) · [SubConverter 容器](../deploy/subconverter/README.md)
 - [第三方来源](third-party-sources.md) · [接口设计](interface-design.md) · [产品与验收约束](architecture-prd.md)
 
+## 在办交付
+
+- [订阅体验升级 PRD 与逐项验收](subscription-delivery.md)
+
 ## 验证与历史迁移
 
 - [Docker 集成](validation/docker-integration.md) · [本地开发契约](validation/local-dev.md) · [浏览器与客户端验收](validation/interface.md)

@@ -108,12 +108,15 @@ func (service *Service) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 	defer release()
 
-	if err := service.validateQuery(requestContext, request.URL.Query()); err != nil {
-		if request.Context().Err() != nil {
+	query := request.URL.Query()
+	if query.Get("inspect") != "1" && query.Get("native") != "1" {
+		if err := service.validateQuery(requestContext, request.URL.Query()); err != nil {
+			if request.Context().Err() != nil {
+				return
+			}
+			service.writeError(response, requestID, err)
 			return
 		}
-		service.writeError(response, requestID, err)
-		return
 	}
 
 	clientIP, err := requestClientIP(request.RemoteAddr)
@@ -146,6 +149,15 @@ func (service *Service) ServeHTTP(response http.ResponseWriter, request *http.Re
 			return
 		}
 		service.writeError(response, requestID, err)
+		return
+	}
+
+	if request.URL.Query().Get("inspect") == "1" {
+		service.inspect(response, request.WithContext(requestContext))
+		return
+	}
+	if request.URL.Query().Get("native") == "1" {
+		service.serveOverlay(response, request.WithContext(requestContext))
 		return
 	}
 

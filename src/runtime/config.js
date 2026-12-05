@@ -11,6 +11,8 @@ function localDevelopmentApiUrl(value = import.meta.env.VITE_LOCAL_SUBCONVERTER_
 export const DEFAULT_RUNTIME_CONFIG = {
   apiUrl: localDevelopmentApiUrl() ?? 'https://api.ml1.one',
   shortLinksEnabled: true,
+  managedLinksEnabled: false,
+  managedSnapshotsEnabled: false,
   customBackendEnabled: true,
   turnstileSiteKey: '',
   menuItem: [{ title: 'GitHub', link: 'https://github.com/keleyaa/subweb', target: '_blank' }],
@@ -76,6 +78,8 @@ export function normalizeRuntimeConfig(config) {
   return {
     apiUrl: normalizeApiUrl(source),
     shortLinksEnabled: normalizeBoolean(source.shortLinksEnabled, DEFAULT_RUNTIME_CONFIG.shortLinksEnabled),
+    managedLinksEnabled: source.managedLinksEnabled === true,
+    managedSnapshotsEnabled: source.managedLinksEnabled === true && source.managedSnapshotsEnabled === true,
     customBackendEnabled: normalizeBoolean(source.customBackendEnabled, DEFAULT_RUNTIME_CONFIG.customBackendEnabled),
     turnstileSiteKey: normalizeTurnstileSiteKey(source.turnstileSiteKey),
     menuItem: (Array.isArray(source.menuItem) ? source.menuItem.filter(isSafeGithubMenuItem) : DEFAULT_RUNTIME_CONFIG.menuItem)

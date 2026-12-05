@@ -96,3 +96,21 @@ SubConverter 的锁定版本、平台 digest 与来源只从 [版本锁](../depl
 SubConverter 的 `/base` 运行卷按项目名与镜像 digest 选择；新镜像使用自己的配置卷，老卷保留。已有安装第一次使用这个流程会离开旧布局；有自行维护的 `/base` 文件时，先核对并另行备份、迁移所需配置。不要删除 `redis-data`。
 
 `./scripts/subweb.sh restore` 仅在短链启用时可用，需要校验备份并显式确认停止写入，详见 [短链运维](operations.md#数据与备份)。备份目录须提前创建且不授予组或其他用户权限。启用短链时，`configure.sh` 还生成包含 Redis 密码与 API Token 的 `linkvirel.env`；文件会绑定挂载给非 root 容器，宿主机的上级目录必须限制其他账户访问。不要将 `.env`、`linkvirel.env`、备份文件、IP 哈希密钥、Turnstile 私钥或完整短码放入日志、Issue 或截图。
+
+## 7. 可选：托管订阅链接
+
+普通转换、现有短链及其 Redis 备份不变。托管订阅使用独立的 API 路径和 SQLite 命名卷，默认关闭。它供自托管管理员发行可轮换、可撤销的链接，不是匿名短链的替代品。启用前请确认外层代理、CDN 和日志均不会记录 `/managed/` 完整地址、`/managed-api/links` 请求体或转换查询。
+
+在支持该能力的镜像与同一版本的 checkout 上，将 `MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN` 设置为独立的 64 位小写十六进制随机字符串，妥善保存于已有 `0600` 的部署环境文件，不把值放进 shell 历史、日志、示例文件或浏览器持久存储。`API_URL` 必须为本机 `API_DOMAIN` 对应的 HTTPS 根地址。选择现有的 Compose 入口，再显式叠加 [`compose.managed-subscriptions.yaml`](../compose.managed-subscriptions.yaml)：
+
+```sh
+# 启用短链的部署示例。仅转换部署把 BASE 替换成 compose.disabled-short-links.yaml。
+BASE=compose.yaml
+docker compose -f "$BASE" -f compose.managed-subscriptions.yaml up -d --no-build --wait
+```
+
+启用后，使用相同的两个文件管理该 Compose 项目；普通 `subweb.sh` 命令不会自动带上此覆盖文件。重建、升级、排查时先核对覆盖项和原有项目名，保留 `managed-subscriptions` 卷。它不在 Redis 备份内；应对这一独立卷做受限、一致的独立备份，不在运行时直接复制活跃 SQLite 文件。首次使用前在隔离环境验证启停、恢复和卷属主，而非用生产链接试错。
+
+- 管理员在网页提交发布令牌；每条链接另有一次性显示的管理令牌，可查询、轮换或撤销。轮换后需要在客户端重新导入新的地址；已下载的内容和原始来源不会被追回。管理令牌丢失时不可通过访问 URL 找回。
+- 每条链接默认 90 天有效、每实例最多 128 条。链接保存转换参数（可能含真实订阅凭据）；普通转换仍不持久化。撤销/过期后地址不能再拉取；过期记录在下一次发行时清理。该卷和它的备份都必须当作敏感数据保管。
+- 刷新状态以实际拉取为准，不定时访问上游。不默认保存转换结果。只有部署者设置 `MANAGED_SUBSCRIPTIONS_ALLOW_SNAPSHOTS=true`，且链接创建者主动勾选，才会保存不超过 256 KiB 的上一份已识别结果。上游错误或无效响应才可能返回带 `X-Subscription-Status: stale` 的副本，权限拒绝和限流不会绕过。保留托管覆盖文件、将快照开关设为 `false` 并重启后，Gateway 会清除该卷中的旧快照；已有外部备份不受影响。

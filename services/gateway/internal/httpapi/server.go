@@ -27,6 +27,7 @@ import (
 type Dependencies struct {
 	Converter     http.Handler
 	AppShortLinks http.Handler
+	ManagedLinks  http.Handler
 	ShortLinks    http.Handler
 	Static        http.Handler
 	RuntimeConfig http.Handler
@@ -187,6 +188,8 @@ func accessRoute(hostKind hostKind, request *http.Request) string {
 			return "sub"
 		}
 		return "foreign-host"
+	case "/managed-api/links":
+		return "managed-control"
 	case "/short-api/links":
 		if hostKind == appHost {
 			return "short-create"
@@ -194,6 +197,9 @@ func accessRoute(hostKind hostKind, request *http.Request) string {
 		return "foreign-host"
 	case "/conf/config.js":
 		return "runtime-config"
+	}
+	if strings.HasPrefix(path, "/managed/") {
+		return "managed-read"
 	}
 	if shortcode.ValidPath(path) {
 		return "short-resolve"
@@ -218,6 +224,11 @@ func accessHostClass(hostKind hostKind) string {
 }
 
 func (handler gatewayHandler) serveAPI(writer http.ResponseWriter, request *http.Request, requestID string) {
+	if strings.HasPrefix(request.URL.Path, "/managed/") && handler.deps.ManagedLinks != nil {
+		handler.serveDependency(handler.deps.ManagedLinks, writer, request, requestID, handler.cfg.APIDomain)
+		return
+	}
+
 	if request.URL.Path != "/sub" {
 		writeStatusProblem(writer, requestID, http.StatusNotFound, "not_found")
 		return
@@ -242,6 +253,24 @@ func (handler gatewayHandler) serveAPI(writer http.ResponseWriter, request *http
 }
 
 func (handler gatewayHandler) serveApp(writer http.ResponseWriter, request *http.Request, requestID string) {
+	if strings.HasPrefix(request.URL.Path, "/managed/") {
+		writeStatusProblem(writer, requestID, http.StatusNotFound, "not_found")
+		return
+	}
+	if strings.HasPrefix(request.URL.Path, "/managed-api/") {
+		if handler.deps.ManagedLinks == nil || request.URL.Path != "/managed-api/links" {
+			writeStatusProblem(writer, requestID, http.StatusNotFound, "not_found")
+			return
+		}
+		origins := request.Header.Values("Origin")
+		if len(origins) != 1 || origins[0] != "https://"+handler.cfg.AppDomain {
+			writeStatusProblem(writer, requestID, http.StatusForbidden, "origin_invalid")
+			return
+		}
+		handler.serveDependency(handler.deps.ManagedLinks, writer, request, requestID, handler.cfg.AppDomain)
+		return
+	}
+
 	if request.URL.Path == "/short-api/links" {
 		if request.URL.RawQuery != "" {
 			writeStatusProblem(writer, requestID, http.StatusNotFound, "not_found")

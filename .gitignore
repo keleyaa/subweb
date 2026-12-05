@@ -49,6 +49,8 @@ links.db
 links.db-journal
 links.db-shm
 links.db-wal
+managed.sqlite
+managed.sqlite-*
 links.tsv
 links.tsv.sha256
 links.tsv.tmp.*

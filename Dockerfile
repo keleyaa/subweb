@@ -17,8 +17,10 @@ COPY services/gateway/go.mod services/gateway/go.sum ./services/gateway/
 WORKDIR /src/services/gateway
 RUN go mod download
 COPY services/gateway .
+COPY tests/fixtures/subscription-preservation.yaml /src/tests/fixtures/subscription-preservation.yaml
 RUN go test ./...
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/gateway ./cmd/gateway
+RUN mkdir -p /out/runtime && mkdir -m 0700 /out/runtime/managed-subscriptions
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 
@@ -31,6 +33,7 @@ COPY --from=frontend-build --chown=65532:65532 /app/dist /app/dist
 COPY --from=gateway-build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=gateway-build /usr/share/zoneinfo /usr/share/zoneinfo
 COPY --from=gateway-build --chown=65532:65532 /out/gateway /app/gateway
+COPY --from=gateway-build --chown=65532:65532 /out/runtime/ /app/
 
 USER 65532:65532
 WORKDIR /app

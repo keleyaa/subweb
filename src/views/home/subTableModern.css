@@ -769,3 +769,19 @@ textarea.input {
     text-decoration-color: var(--ink);
   }
 }
+
+.inspection-details {
+  margin-block: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.inspection-details summary {
+  cursor: pointer;
+}
+
+.inspection-details .textbtn + .textbtn {
+  margin-inline-start: 0.5rem;
+}

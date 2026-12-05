@@ -450,3 +450,105 @@ test('honors reduced motion for the editor and keycap', async ({ page }) => {
   await expect(page.locator('#editor')).toHaveCSS('transform', 'none');
   await restore();
 });
+
+test('displays only the requested sanitized inspection and invalidates it on editing', async ({ page }) => {
+  let asked = 0;
+  await page.route('**/conf/config.js', (route) => route.fulfill({
+    contentType: 'application/javascript',
+    body: 'window.config = { apiUrl: "https://api.example.test" };',
+  }));
+  await page.route('**/sub?*', (route) => {
+    asked += 1;
+    expect(new URL(route.request().url()).searchParams.get('inspect')).toBe('1');
+    return route.fulfill({
+      json: {
+        inspection: 1, outputStatus: 'parsed', output: { kind: 'provider', deferred: true },
+        sources: [{ status: 'parsed', kind: 'mihomo', nodes: 2 }, { status: 'unavailable', kind: 'private-fixture' }],
+        comparison: { dns: 'dropped', ech: 'private-fixture', rules: 'changed' },
+      },
+      headers: { 'access-control-allow-origin': EDITOR_ORIGIN },
+    });
+  });
+  await page.goto('/');
+  await openUrlEditor(page, 'https://example.test/sub\nhttps://example.test/another');
+  await page.getByRole('button', { name: '转换并复制' }).click();
+  expect(asked).toBe(0);
+  await page.getByRole('button', { name: '检查订阅' }).click();
+  await expect(page.getByText(/来源检查不完整/)).toBeVisible();
+  await expect(page.getByText(/DNS 丢弃 · ECH 无法判断 · 规则 变更/)).toBeVisible();
+  await expect(page.getByText('private-fixture', { exact: false })).toHaveCount(0);
+  await selectTarget(page, 'Surge 6');
+  await expect(page.getByText(/来源检查不完整/)).toHaveCount(0);
+});
+
+test('offers original import and requires a current preview before copying an overlay', async ({ page }) => {
+  let requests = 0;
+  await page.route('**/conf/config.js', (route) => route.fulfill({
+    contentType: 'application/javascript', body: 'window.config = { apiUrl: "https://api.example.test" };',
+  }));
+  await page.route('**/sub?*', (route) => {
+    requests += 1;
+    const params = new URL(route.request().url()).searchParams;
+    const native = params.get('native') === '1';
+    if (native) expect(params.get('direct')).toBe('overlay.example.test');
+    return route.fulfill({ json: {
+      inspection: 1, outputStatus: 'parsed', output: { kind: 'mihomo', nodes: 1 },
+      sources: [{ status: 'parsed', kind: 'mihomo', nodes: 2, expiresAt: 1800000000, traffic: { used: 8, total: 10 } }],
+      comparison: { dns: 'kept', ech: 'kept', rules: 'kept' },
+      ...(native ? { changes: { rulesAdded: 1, duplicates: 1 } } : {}),
+    }, headers: { 'access-control-allow-origin': EDITOR_ORIGIN } });
+  });
+  await page.goto('/');
+  await openUrlEditor(page, 'https://example.test/sub');
+  await page.getByRole('button', { name: '转换并复制' }).click();
+  await expect(page.getByRole('button', { name: '复制原始订阅链接' })).toHaveCount(0);
+  await page.getByRole('button', { name: '检查订阅' }).click();
+  await expect(page.getByRole('button', { name: '复制原始订阅链接' })).toBeVisible();
+  await expect(page.getByText(/来源到期：/)).not.toHaveText('来源到期：未知');
+  await expect(page.getByText('来源流量：已用 8 B / 10 B。')).toBeVisible();
+  await page.getByText('Mihomo 同格式覆写', { exact: true }).click();
+  await page.getByLabel('精确直连域名').fill('overlay.example.test');
+  await page.getByRole('checkbox', { name: /只合并名称/ }).check();
+  await expect(page.getByRole('button', { name: '确认并复制覆写链接' })).toHaveCount(0);
+  await page.getByRole('button', { name: '预览覆写' }).click();
+  await expect(page.getByText(/新增 1 条规则，合并 1 个/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '确认并复制覆写链接' })).toBeVisible();
+  await page.getByLabel('精确直连域名').fill('changed.example.test');
+  await expect(page.getByRole('button', { name: '确认并复制覆写链接' })).toHaveCount(0);
+  expect(requests).toBe(2);
+});
+
+test('allows opt-in managed publishing and keeps the management token out of persistent browser state', async ({ page }) => {
+  const actions = [];
+  const admin = 'a'.repeat(64);
+  const owner = 'b'.repeat(64);
+  await page.route('**/conf/config.js', (route) => route.fulfill({
+    contentType: 'application/javascript',
+    body: 'window.config = { apiUrl: "https://api.example.test", managedLinksEnabled: true, managedSnapshotsEnabled: false };',
+  }));
+  await page.route('**/managed-api/links', (route) => {
+    const payload = route.request().postDataJSON();
+    actions.push(payload.action);
+    if (payload.action === 'create') {
+      expect(payload.adminToken).toBe(admin);
+      expect(payload.keepSnapshot).toBe(false);
+      return route.fulfill({ status: 201, json: { url: `https://api.example.test/managed/${'c'.repeat(64)}`, ownerToken: owner, lastResult: 'never', expiresAt: 1800000000 } });
+    }
+    expect(payload.ownerToken).toBe(owner);
+    return route.fulfill({ json: { revoked: true } });
+  });
+  await page.goto('/');
+  await openUrlEditor(page, 'https://example.test/sub');
+  await page.getByRole('button', { name: '转换并复制' }).click();
+  await page.getByText('托管订阅链接', { exact: true }).click();
+  await page.getByLabel('发布令牌').fill(admin);
+  await page.getByRole('button', { name: '发布托管链接' }).click();
+  await expect(page.getByRole('button', { name: '复制管理令牌' })).toBeVisible();
+  await expect(page.getByText(/尚未刷新/)).toBeVisible();
+  await expect(page.getByLabel('发布令牌')).toHaveValue('');
+  expect(await page.evaluate(() => String(Object.values(localStorage)) + String(Object.values(sessionStorage)))).not.toContain(owner);
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: '撤销托管链接' }).click();
+  await expect(page.getByText('链接已撤销。')).toBeVisible();
+  expect(actions).toEqual(['create', 'revoke']);
+});

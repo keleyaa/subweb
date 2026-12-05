@@ -276,16 +276,31 @@
 
         <div v-if="hasCurrentSubscriptionResult" class="import-guide">
           <p>{{ importHint }}</p>
+          <p v-if="target === 'clash'">原生校验基线：Mihomo v1.19.32。</p>
+          <p v-else-if="target === 'singbox'">原生校验基线：sing-box 1.14.7；1.15.0-alpha.16 仅预发行验证。</p>
+          <p v-else-if="target === 'surge&ver=6' || target === 'shadowrocket'">已验证 HTTP 拉取；尚无该 App 真机导入与刷新的验收记录。</p>
           <p>如果服务商已提供同客户端的原生订阅且无需改规则，优先直接导入原链接。用模板重新生成配置时，专用 DNS、ECH 或规则可能丢失。</p>
           <button
             v-if="!isCustomApi"
             type="button"
             class="textbtn"
             :disabled="Boolean(checkController)"
-            @click="checkSubscription"
+            @click="checkSubscription()"
           >{{ checkController ? '检查中…' : '检查订阅' }}</button>
           <p v-else>自定义后端不在这里检查，请在客户端导入验证。</p>
           <p v-if="!isCustomApi" role="status">{{ checkMessage }}</p>
+          <InspectionResult :report="inspectionReport" :can-copy-original="canCopyOriginal" @copy-original="copyOriginal" />
+          <details v-if="canOfferOverlay" class="inspection-details">
+            <summary>Mihomo 同格式覆写</summary>
+            <p>只对下方指定的域名在最前面加一条直连规则，保留原配置其他字段。覆写链接按请求重新读取原订阅。</p>
+            <label for="native-direct-domain">精确直连域名（可留空）</label>
+            <input id="native-direct-domain" v-model.trim="overlayDomain" class="input" placeholder="example.test" maxlength="253" />
+            <label class="check"><input v-model="overlayDedupe" type="checkbox" />只合并名称和完整配置都相同的内联节点</label>
+            <button type="button" class="textbtn" :disabled="Boolean(checkController) || (!overlayDomain && !overlayDedupe)" @click="previewOverlay">预览覆写</button>
+            <p v-if="overlayReport" role="status">预览：新增 {{ overlayReport.rulesAdded }} 条规则，合并 {{ overlayReport.duplicates }} 个完全相同的节点。</p>
+            <button v-if="overlayReport" type="button" class="textbtn" @click="copyOverlay">确认并复制覆写链接</button>
+          </details>
+          <p v-if="inspectionActionMessage" role="status">{{ inspectionActionMessage }}</p>
         </div>
 
         <div v-if="requiresManualLink" class="manual">
@@ -326,6 +341,12 @@
         </div>
       </div>
 
+      <ManagedSubscriptions
+        v-if="managedLinksEnabled"
+        :conversion-url="hasCurrentSubscriptionResult && !isCustomApi ? (overlayReport ? overlayLink : result.subUrl) : ''"
+        :allow-snapshots="managedSnapshotsEnabled"
+      />
+
       <div class="actions">
         <button
           type="submit"
@@ -361,6 +382,9 @@
 <script>
 import { nextTick } from 'vue';
 import TurnstileChallenge from '@/components/turnstile/TurnstileChallenge.vue';
+import InspectionResult from '@/features/conversion/InspectionResult.vue';
+import ManagedSubscriptions from '@/features/short-link/ManagedSubscriptions.vue';
+import { canUseOriginal, nativeOverlayUrl, normalizeInspection } from '@/features/conversion/inspection';
 import { resolveRuntimeConfig } from '@/runtime/config';
 import { copyText } from '@/features/clipboard/copy';
 import { TARGET_OPTIONS, createDefaultMoreConfig } from '@/features/conversion/options';
@@ -487,7 +511,7 @@ function maskToken(url) {
 
 export default {
   name: 'SubTable',
-  components: { TurnstileChallenge },
+  components: { TurnstileChallenge, InspectionResult, ManagedSubscriptions },
   data() {
     return {
       placeholder: '每行一条订阅链接或节点',
@@ -495,6 +519,8 @@ export default {
       apiUrl: runtimeConfig.apiUrl,
       remoteConfigOptions: runtimeConfig.remoteConfigOptions,
       shortLinksEnabled: runtimeConfig.shortLinksEnabled,
+      managedLinksEnabled: runtimeConfig.managedLinksEnabled,
+      managedSnapshotsEnabled: runtimeConfig.managedSnapshotsEnabled,
       customBackendEnabled: runtimeConfig.customBackendEnabled,
       turnstileSiteKey: runtimeConfig.turnstileSiteKey,
       moreConfig: createDefaultMoreConfig(),
@@ -514,6 +540,11 @@ export default {
       shortLinkAbortController: null,
       checkController: null,
       checkMessage: '',
+      inspectionReport: null,
+      inspectionActionMessage: '',
+      overlayDomain: '',
+      overlayDedupe: false,
+      overlayPreview: null,
       shortChallenge: null,
       shortChallengeKey: 0,
       shortStatusMessage: '',
@@ -599,6 +630,28 @@ export default {
     },
     isCustomApi() {
       return this.isShowManualApiUrl || normalizeApi(this.api) !== normalizeApi(this.apiUrl);
+    },
+    singleSourceUrl() {
+      const sources = this.urls.split(/[|\r\n]+/u).map((part) => part.trim()).filter(Boolean);
+      if (sources.length !== 1) return '';
+      try {
+        const url = new URL(sources[0]);
+        return url.protocol === 'https:' && !url.username && !url.password && !sources[0].includes('#') ? sources[0] : '';
+      } catch {
+        return '';
+      }
+    },
+    canCopyOriginal() {
+      return Boolean(this.singleSourceUrl && !this.remoteConfig && !this.hasAppliedMoreConfig && canUseOriginal(this.inspectionReport, this.target));
+    },
+    canOfferOverlay() {
+      return this.canCopyOriginal && this.target === 'clash';
+    },
+    overlayLink() {
+      return this.canOfferOverlay ? nativeOverlayUrl(this.result.subUrl, this.singleSourceUrl, this.overlayDomain, this.overlayDedupe) : '';
+    },
+    overlayReport() {
+      return this.overlayPreview?.url === this.overlayLink ? this.overlayPreview.changes : null;
     },
     hasCurrentSubscriptionResult() {
       return hasCurrentConversionResult(this.result, this.conversionInput);
@@ -709,6 +762,11 @@ export default {
         this.checkController?.abort();
         this.checkController = null;
         this.checkMessage = '';
+        this.inspectionReport = null;
+        this.inspectionActionMessage = '';
+        this.overlayPreview = null;
+        this.overlayDomain = '';
+        this.overlayDedupe = false;
         if (this.shortChallenge) {
           this.shortChallenge = null;
           this.shortStatusMessage = '';
@@ -843,14 +901,36 @@ export default {
       }
       await this.getSubUrl();
     },
-    async checkSubscription() {
+    async copyOriginal() {
+      if (this.canCopyOriginal) await this.copyInspectedLink(this.singleSourceUrl, '已复制原始订阅链接。');
+    },
+    async copyOverlay() {
+      if (this.overlayReport) await this.copyInspectedLink(this.overlayLink, '已复制覆写链接。');
+    },
+    async copyInspectedLink(url, message) {
+      try {
+        await copyText(url);
+        this.inspectionActionMessage = message;
+      } catch {
+        this.inspectionActionMessage = '无法写入剪贴板，请检查浏览器权限。';
+      }
+    },
+    async previewOverlay() {
+      if (!this.canOfferOverlay || (!this.overlayDomain && !this.overlayDedupe)) return;
+      await this.checkSubscription(this.overlayLink);
+    },
+    async checkSubscription(overlay = '') {
       if (!this.hasCurrentSubscriptionResult || this.isCustomApi || this.checkController) return;
       const controller = new AbortController();
       this.checkController = controller;
       this.checkMessage = '';
+      this.inspectionActionMessage = '';
+      if (overlay) this.overlayPreview = null;
+      else this.inspectionReport = null;
       const timeout = setTimeout(() => controller.abort(), 15_000);
       try {
-        const url = new URL(this.result.subUrl);
+        const url = new URL(overlay || this.result.subUrl);
+        url.searchParams.set('inspect', '1');
         const localDevelopment = import.meta.env.DEV && url.protocol === 'http:' &&
           (url.hostname === '127.0.0.1' || url.hostname === 'localhost');
         const response = await fetch(localDevelopment ? url.pathname + url.search : url.toString(), {
@@ -860,7 +940,18 @@ export default {
           referrerPolicy: 'no-referrer',
           signal: controller.signal,
         });
-        const message = await subscriptionCheckMessage(response);
+        const isJSON = response.status === 200 && response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() === 'application/json';
+        const report = isJSON ? normalizeInspection(await readCheckProblem(response.body)) : null;
+        if (report && this.checkController === controller && !controller.signal.aborted) {
+          if (overlay) {
+            this.overlayPreview = report.changes ? { url: overlay, changes: report.changes } : null;
+            if (!report.changes) this.checkMessage = '不能预览覆写：请核对域名与源配置。';
+          } else {
+            this.inspectionReport = report;
+          }
+          return;
+        }
+        const message = overlay ? '后端未能预览覆写。' : await subscriptionCheckMessage(response);
         if (this.checkController === controller) {
           this.checkMessage = controller.signal.aborted ? CHECK_TIMEOUT_HINT : message;
         }

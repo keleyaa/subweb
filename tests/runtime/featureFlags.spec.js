@@ -17,6 +17,8 @@ describe('runtime business feature flags', () => {
       customBackendEnabled: false,
       turnstileSiteKey: 'public-site-key',
       redisPassword: 'must-not-reach-the-browser',
+      managedLinksAdminToken: 'must-not-reach-the-browser',
+      managedSnapshotsEnabled: true,
       myurlsUpstream: 'http://myurls:3000',
     });
 
@@ -24,6 +26,8 @@ describe('runtime business feature flags', () => {
       apiUrl: validApiUrl,
       shortLinksEnabled: false,
       customBackendEnabled: false,
+      managedLinksEnabled: false,
+      managedSnapshotsEnabled: false,
       turnstileSiteKey: 'public-site-key',
       menuItem: DEFAULT_RUNTIME_CONFIG.menuItem,
       remoteConfigOptions: DEFAULT_RUNTIME_CONFIG.remoteConfigOptions,

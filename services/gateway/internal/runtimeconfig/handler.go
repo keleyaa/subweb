@@ -13,16 +13,19 @@ type Handler struct {
 }
 
 // New creates a cache-disabled runtime configuration response.
-func New(apiURL string, shortLinksEnabled, customBackendEnabled bool, turnstileSiteKey string) *Handler {
+func New(apiURL string, shortLinksEnabled, customBackendEnabled bool, turnstileSiteKey string, managedEnabled, snapshotsEnabled bool) *Handler {
+
 	body := []byte(fmt.Sprintf(`/* global window */
 window.__SUBWEB_CONFIG__ = {
   apiUrl: %q,
   shortLinksEnabled: %s,
   customBackendEnabled: %s,
   turnstileSiteKey: %q,
+  managedLinksEnabled: %t,
+  managedSnapshotsEnabled: %t,
 };
 window.config = window.__SUBWEB_CONFIG__;
-`, apiURL, strconv.FormatBool(shortLinksEnabled), strconv.FormatBool(customBackendEnabled), turnstileSiteKey))
+`, apiURL, strconv.FormatBool(shortLinksEnabled), strconv.FormatBool(customBackendEnabled), turnstileSiteKey, managedEnabled, snapshotsEnabled))
 	return &Handler{body: body}
 }
 

@@ -1,0 +1,12 @@
+# Optional overlay; do not use without a base Compose file.
+services:
+  gateway:
+    environment:
+      MANAGED_SUBSCRIPTIONS_DIRECTORY: /app/managed-subscriptions
+      MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN: "${MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN:?set a 64-character hex admin token}"
+      MANAGED_SUBSCRIPTIONS_ALLOW_SNAPSHOTS: "${MANAGED_SUBSCRIPTIONS_ALLOW_SNAPSHOTS:-false}"
+    volumes:
+      - managed-subscriptions:/app/managed-subscriptions
+
+volumes:
+  managed-subscriptions: {}

@@ -20,6 +20,7 @@ coverage
 docs
 assets/readme
 tests
+!tests/fixtures/subscription-preservation.yaml
 output
 prototypes
 playwright-report
@@ -71,6 +72,8 @@ pnpm-debug.log*
 **/links.db-journal
 **/links.db-shm
 **/links.db-wal
+**/managed.sqlite
+**/managed.sqlite-*
 **/links.tsv
 **/links.tsv.sha256
 **/links.tsv.tmp.*

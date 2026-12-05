@@ -24,6 +24,7 @@ import (
 	"github.com/keleyaa/subweb/services/gateway/internal/egress"
 	"github.com/keleyaa/subweb/services/gateway/internal/httpapi"
 	"github.com/keleyaa/subweb/services/gateway/internal/linkstore"
+	"github.com/keleyaa/subweb/services/gateway/internal/managedlinks"
 	"github.com/keleyaa/subweb/services/gateway/internal/myurls"
 	"github.com/keleyaa/subweb/services/gateway/internal/policy"
 	"github.com/keleyaa/subweb/services/gateway/internal/privacy"
@@ -222,7 +223,7 @@ func buildServers(cfg config.Config, logger *slog.Logger) (gatewayServers, func(
 		staticRoot = "/app/dist"
 	}
 	static := staticfiles.New(staticRoot, cfg.AppDomain)
-	runtime := runtimeconfig.New(cfg.APIURL.String(), cfg.ShortLinksEnabled, cfg.CustomBackendEnabled, cfg.TurnstileSiteKey)
+	runtime := runtimeconfig.New(cfg.APIURL.String(), cfg.ShortLinksEnabled, cfg.CustomBackendEnabled, cfg.TurnstileSiteKey, cfg.ManagedLinksDirectory != "", cfg.ManagedSnapshotsEnabled)
 	dependencies := httpapi.Dependencies{
 		Converter:     converter,
 		Static:        static,
@@ -265,6 +266,16 @@ func buildServers(cfg config.Config, logger *slog.Logger) (gatewayServers, func(
 			return gatewayServers{}, func() {}, err
 		}
 		servers = append(servers, egress.NewProxyServer(cfg.EgressRestrictedListenAddr, restrictedProxy))
+	}
+	if cfg.ManagedLinksDirectory != "" {
+		managed, err := managedlinks.Open(cfg.ManagedLinksDirectory, cfg.ManagedLinksAdminToken, cfg.APIDomain, cfg.ManagedSnapshotsEnabled, converter, conversion.IsRecognizedProfile)
+		if err != nil {
+			closeStore()
+			return gatewayServers{}, func() {}, err
+		}
+		previousClose := closeStore
+		closeStore = func() { _ = managed.Close(); previousClose() }
+		dependencies.ManagedLinks = managed
 	}
 	public := httpapi.NewServer(cfg, dependencies)
 	return gatewayServers{public: public, all: append(servers, public)}, closeStore, nil

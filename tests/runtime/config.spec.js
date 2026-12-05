@@ -18,6 +18,8 @@ describe('normalizeRuntimeConfig', () => {
     expect(Object.keys(config)).toEqual([
       'apiUrl',
       'shortLinksEnabled',
+      'managedLinksEnabled',
+      'managedSnapshotsEnabled',
       'customBackendEnabled',
       'turnstileSiteKey',
       'menuItem',

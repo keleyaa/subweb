@@ -81,6 +81,10 @@ type Config struct {
 	ConversionMaxConcurrency      int
 	ConversionMaxConcurrencyPerIP int
 
+	ManagedLinksDirectory   string
+	ManagedLinksAdminToken  string
+	ManagedSnapshotsEnabled bool
+
 	ShortLinkTTL           time.Duration
 	ShortLinkCreateLimit   int
 	ShortLinkCreateWindow  time.Duration
@@ -174,6 +178,18 @@ func Load(getenv func(string) string) (Config, error) {
 		CustomBackendEnabled:       customBackendEnabled,
 		TrustedProxyCIDR:           trustedProxyCIDR,
 		SubConverterUpstream:       subConverterUpstream,
+	}
+	if directory := getenv("MANAGED_SUBSCRIPTIONS_DIRECTORY"); directory != "" {
+		if cfg.APIURL.String() != "https://"+cfg.APIDomain && cfg.APIURL.String() != "https://"+cfg.APIDomain+"/" {
+			return Config{}, fmt.Errorf("managed subscriptions require API_URL to match the HTTPS API domain")
+		}
+		snapshots, err := loadBoolean("MANAGED_SUBSCRIPTIONS_ALLOW_SNAPSHOTS", getenv("MANAGED_SUBSCRIPTIONS_ALLOW_SNAPSHOTS"), false)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.ManagedLinksDirectory = directory
+		cfg.ManagedLinksAdminToken = getenv("MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN")
+		cfg.ManagedSnapshotsEnabled = snapshots
 	}
 
 	if shortLinksEnabled {

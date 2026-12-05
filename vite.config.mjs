@@ -43,6 +43,26 @@ export default defineConfig({
           });
         },
       },
+      '/managed-api': {
+        target: `http://127.0.0.1:${localGatewayPort}`,
+        changeOrigin: false,
+        headers: {
+          host: 'app.local.test',
+          origin: 'https://app.local.test',
+        },
+        configure(proxy) {
+          proxy.on('proxyReq', (request) => {
+            request.removeHeader('authorization');
+            request.removeHeader('proxy-authorization');
+            request.removeHeader('cookie');
+            request.removeHeader('forwarded');
+            request.removeHeader('x-forwarded-for');
+            request.removeHeader('x-forwarded-host');
+            request.removeHeader('x-forwarded-proto');
+            request.removeHeader('x-real-ip');
+          });
+        },
+      },
     },
   },
   resolve: {

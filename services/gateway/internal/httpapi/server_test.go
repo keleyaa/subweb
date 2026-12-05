@@ -1042,3 +1042,42 @@ func addSpoofedForwardingHeaders(request *http.Request) {
 	request.Header["fOrWaRdEd"] = []string{"spoofed-forwarded-mixed-case"}
 	request.Header["x-FoRwArDeD-Client-Cert"] = []string{"spoofed-client-cert"}
 }
+
+func TestManagedRoutesSeparateOriginAndHost(t *testing.T) {
+	calls := 0
+	s := newTestServer(t, Dependencies{ManagedLinks: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+			t.Fatal("forwarded sensitive headers")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}), Static: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })})
+	cases := []struct {
+		method, host, path, origin string
+		want                       int
+	}{
+		{http.MethodPost, "app.example.test", "/managed-api/links", "https://untrusted.example.test", 403},
+		{http.MethodPost, "app.example.test", "/managed-api/links", "", 403},
+		{http.MethodPost, "api.example.test", "/managed-api/links", "https://app.example.test", 404},
+		{http.MethodPost, "app.example.test", "/managed-api/links", "https://app.example.test", 204},
+		{http.MethodGet, "api.example.test", "/managed/a", "", 204},
+		{http.MethodGet, "short.example.test", "/managed/a", "", 404},
+		{http.MethodGet, "app.example.test", "/managed/a", "", 404},
+	}
+	for _, tt := range cases {
+		r := httptest.NewRequest(tt.method, "https://"+tt.host+tt.path, nil)
+		if tt.origin != "" {
+			r.Header.Set("Origin", tt.origin)
+		}
+		r.Header.Set("Cookie", "test=synthetic")
+		r.Header.Set("Authorization", "Bearer synthetic")
+		w := httptest.NewRecorder()
+		s.Handler.ServeHTTP(w, r)
+		if w.Code != tt.want {
+			t.Errorf("%s %s %s status %d, want %d", tt.method, tt.host, tt.path, w.Code, tt.want)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("unexpected dependency calls: %d", calls)
+	}
+}
