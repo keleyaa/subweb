@@ -12,7 +12,7 @@
 
 ## 快速部署
 
-准备 Docker Engine、Compose v2、Node.js 24+、两个不同域名和外层 HTTPS 代理。启用短链时，再准备独立的 SHORT 域名和 Cloudflare Turnstile 配置。
+准备 Docker Engine、Compose v2、Buildx、Node.js 24+、GitHub CLI（`gh`）、两个不同域名和外层 HTTPS 代理。启用短链时，再准备独立的 SHORT 域名和 Cloudflare Turnstile 配置。
 
 ```sh
 git clone https://github.com/keleyaa/subweb.git

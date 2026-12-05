@@ -18,14 +18,17 @@ cd subweb
 
 启用短链时，Turnstile Site Key 与 Secret Key 必须由部署者提供。默认值为 `SHORT_LINKS_ENABLED=true` 与 `CUSTOM_BACKEND_ENABLED=true`；IP 哈希密钥由脚本生成或保留已有值，除非显式要求轮换，不要在部署过程中更换它。`configure.sh` 同时从 [`deploy/versions.lock.json`](../deploy/versions.lock.json) 生成 SubConverter、Linkvirel 和 Redis 的镜像引用。
 
-## 2. 手动验证与启动
+## 2. 日常管理
+
+安装命令已拉取镜像并等待健康，不必再执行 `verify` 或 `up`。仅在需要单独核对部署配置时运行 `./scripts/subweb.sh verify`。日常从部署目录使用：
 
 ```sh
-./scripts/validate-compose.sh
-./scripts/subweb.sh verify
-./scripts/subweb.sh up
 ./scripts/subweb.sh status
+./scripts/subweb.sh logs gateway
+./scripts/subweb.sh up     # 已停机时重新启动
 ```
+
+安装向导需要 Docker Compose、Node.js 24+、Buildx 和 GitHub CLI（`gh`）；自动化中也可通过已经核验的 `--image` 输入跳过版本解析。当需要直接使用 Compose 时，必须保留工作目录中的公共 Compose 文件、绑定挂载文件和生成配置，并用 `-f` 选择正确模式；日常推荐脚本自动选择。不要并行运行会改动同一项目的 Compose 命令与部署脚本。
 
 启用短链时 Compose 运行 `gateway`、`subconverter`、`linkvirel`、`redis` 四个服务。只有 Gateway 发布宿主机端口，且端口绑定 `127.0.0.1`。短链数据保存在仅由 Redis 挂载的 `redis-data` 卷中。
 
@@ -39,7 +42,7 @@ cd subweb
 - `API_DOMAIN`：转换 API
 - `SHORT_DOMAIN`：短码跳转
 
-短链关闭时不设置 `SHORT_DOMAIN` 或短链路由，外层反向代理只转发 `APP_DOMAIN` 和 `API_DOMAIN` 到 `http://127.0.0.1:<SUBWEB_PORT>`。外层代理负责证书、TLS、HSTS 和公网 DNS。必须保留 Host，并按部署者实际代理地址配置 `TRUSTED_PROXY_CIDR`；`configure.sh` 的部署入口接受精确 IPv4 CIDR，不要把任意公网 IPv4 网段配置为可信代理。Gateway 仅在 TCP peer 命中该 CIDR 时信任 `X-Forwarded-For`/`X-Real-IP`，并使用代理链中最右侧的非可信地址作为客户端身份；否则只使用 socket peer。可参考 [外部 TLS 反向代理示例](deployment-nginx.md)，但示例不是项目运行时。
+短链关闭时不设置 `SHORT_DOMAIN` 或短链路由，外层反向代理只转发 `APP_DOMAIN` 和 `API_DOMAIN` 到 `http://127.0.0.1:<SUBWEB_PORT>`。外层代理负责证书、TLS、HSTS 和公网 DNS。必须保留 Host，并按部署者实际代理地址配置 `TRUSTED_PROXY_CIDR`；`configure.sh` 的部署入口接受精确 IPv4 CIDR，不要把任意公网 IPv4 网段配置为可信代理。Gateway 仅在 TCP peer 命中该 CIDR 时信任 `X-Forwarded-For`/`X-Real-IP`，并使用代理链中最右侧的非可信地址作为客户端身份；否则只使用 socket peer。可参考 [外部 TLS 反向代理示例](deployment-nginx.md)，但示例不是项目运行时。反代生效后，用合成订阅通过实际 HTTPS API 域名做一次转换；启用短链时再检查创建和跳转。`npm run verify:integration` 只验证隔离测试栈，不替代入口验收。
 
 ## 4. 关闭短链
 
@@ -52,7 +55,6 @@ cd subweb
   --short-links-enabled false \
   --app-domain app.example.com \
   --api-domain api.example.com
-./scripts/subweb.sh verify
 ./scripts/subweb.sh up
 ```
 
@@ -75,24 +77,22 @@ printf '%s\n' "$TURNSTILE_SECRET_KEY" | ./scripts/subweb.sh install \
 
 SubConverter 的锁定版本、平台 digest 与来源只从 [版本锁](../deploy/versions.lock.json) 的 runtime-image contract 派生，不能手工覆盖。`scripts/runtime-image-contract.mjs` 为 Compose、部署和 release rollback 生成同一组不可变引用。推送匹配 `vX.Y.Z` 的 Git tag 会自动触发 Docker release workflow；也可以通过 `workflow_dispatch` 的 `version` 输入手动补跑已有 tag。普通分支推送和 Pull Request 不会触发该工作流。
 
-`subweb.sh upgrade` 会先验证 Compose/版本锁合同，再拉取镜像。不要执行 `cat .env`。
+不要执行 `cat .env`。
 
-生产命令要求 `.env` 是权限 `0600` 的普通文件，且不能是符号链接。`./scripts/subweb.sh down` 只停止服务，不使用 `--volumes`；启动或升级失败不会自动重置短链数据库。备份使用 Redis RDB 一致性快照；恢复必须显式确认停止写入。
+生产命令要求 `.env` 是权限 `0600` 的普通文件，且不能是符号链接。`./scripts/subweb.sh down` 停止服务并移除容器，不使用 `--volumes`；启动或升级失败不会自动重置短链数据库。备份使用 Redis RDB 一致性快照；恢复必须显式确认停止写入。
 
-## 6. 常用运维命令
+## 6. 升级、备份与恢复
+
+准备目标 release 对应的 checkout 和版本锁，保留现有部署目录及 Compose 项目标识。启用短链时先备份 Redis，再升级：
 
 ```sh
-./scripts/subweb.sh logs gateway
-./scripts/subweb.sh down
-./scripts/subweb.sh upgrade
-./scripts/subweb.sh backup --output /absolute/path/backup.rdb
-./scripts/subweb.sh restore --backup /absolute/path/backup.rdb --confirm-stop-writes
+./scripts/subweb.sh backup --output /absolute/path/backup.rdb  # 仅短链模式
+./scripts/subweb.sh upgrade --version vX.Y.Z
+./scripts/subweb.sh status
 ```
 
-备份和恢复仅在短链启用时可用；确认停止写入仅用于恢复。备份目录须提前创建且不授予组或其他用户权限。启用短链时，`configure.sh` 还生成包含 Redis 密码与 API Token 的 `linkvirel.env`；文件会绑定挂载给非 root 容器，宿主机的上级目录必须限制其他账户访问。不要将 `.env`、`linkvirel.env`、备份文件、IP 哈希密钥、Turnstile 私钥或完整短码放入日志、Issue 或截图。
+自动化可用 `upgrade --image repository@sha256:<digest>`；不带参数则保留当前 Gateway 镜像引用，仅应用当前版本锁。升级内置配置校验、拉取、健康等待和 SubConverter 运行卷检查，通过后原子保存 `.env`。若启动或验证失败，会尝试用原环境重新应用 Compose；不会删除卷或回滚 Redis 数据，不能替代备份。若自动回退失败，保留原配置、镜像和数据，参考 [维护与发布](maintenance.md#备份与升级顺序) 处理。Redis 镜像跨版本变更前需核对数据兼容性。
 
-## 当前运行时版本
+SubConverter 的 `/base` 运行卷按项目名与镜像 digest 选择；新镜像使用自己的配置卷，老卷保留。已有安装第一次使用这个流程会离开旧布局；有自行维护的 `/base` 文件时，先核对并另行备份、迁移所需配置。不要删除 `redis-data`。
 
-启用短链时运行四个服务；关闭短链时只启动 `gateway` 和 `subconverter`。外部服务具体 manifest 与平台 digest 以 [`deploy/versions.lock.json`](../deploy/versions.lock.json) 为准。
-
-升级前执行 `./scripts/subweb.sh verify`，升级使用 `./scripts/subweb.sh upgrade`；不要手工替换 SubConverter 的镜像 tag，也不要使用 `latest`。升级后执行 `npm run verify:integration`，在独立测试栈验证转换及短链创建、解析和过期；另用 `subweb.sh status` 和受信任的客户端检查实际部署。
+`./scripts/subweb.sh restore` 仅在短链启用时可用，需要校验备份并显式确认停止写入，详见 [短链运维](operations.md#备份与恢复)。备份目录须提前创建且不授予组或其他用户权限。启用短链时，`configure.sh` 还生成包含 Redis 密码与 API Token 的 `linkvirel.env`；文件会绑定挂载给非 root 容器，宿主机的上级目录必须限制其他账户访问。不要将 `.env`、`linkvirel.env`、备份文件、IP 哈希密钥、Turnstile 私钥或完整短码放入日志、Issue 或截图。

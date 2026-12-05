@@ -102,7 +102,7 @@ export function verifyDocs({ root }) {
     ['docs/third-party-sources.md', '不提供已维护的镜像 digest 或 rollback manifest'],
     ['docs/deployment.md', 'Gateway 发布镜像由 release workflow 独立构建'],
     ['docs/deployment-docker.md', '生产命令要求 `.env` 是权限 `0600` 的普通文件'],
-    ['docs/deployment-docker.md', '`./scripts/subweb.sh down` 只停止服务，不使用 `--volumes`'],
+    ['docs/deployment-docker.md', '`./scripts/subweb.sh down` 停止服务并移除容器，不使用 `--volumes`'],
     ['docs/operations.md', 'redis-check-rdb'],
     ['docs/deployment-vps.md', 'subweb-backup-verify.timer'],
     ['docs/deployment-vps.md', 'BACKUP_REMOTE_MOUNT'],

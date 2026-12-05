@@ -48,4 +48,4 @@ docker compose ps subconverter
 
 ## 镜像升级
 
-Docker 只在命名卷为空时把镜像自带的 `/base` 复制进卷，因此升级镜像后运行容器会继续使用旧卷中的 `pref.example.toml`、`profiles/` 和 `snippets/`，健康检查不会告警。`./scripts/subweb.sh upgrade` 会在启动后自动比对镜像与运行卷中的 `pref.example.toml`，不一致时以非零退出并打印修复步骤；也可以单独运行 `npm run verify:subconverter-runtime`。如需重新播种 `/base`，先确认实际挂载及自定义文件，保留必要配置，并确认停机与目标卷后再操作。不要删除短链使用的 `redis-data` 卷。
+Docker 只在命名卷为空时把镜像自带的 `/base` 复制进卷。安装和升级流程按 Compose 项目名与镜像 digest 选择运行卷；新镜像不会继续沿用另一版本的 `pref.example.toml`、`profiles/` 和 `snippets/`。`./scripts/subweb.sh upgrade` 会比对镜像与运行卷中的 `pref.example.toml`，校验通过才保存环境配置；也可以单独运行 `npm run verify:subconverter-runtime`。旧卷不会自动删除，有自定义文件时先确认实际挂载并备份，再另行迁移；不要删除短链使用的 `redis-data` 卷。

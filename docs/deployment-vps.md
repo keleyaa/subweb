@@ -2,18 +2,19 @@
 
 本页定义主机层部署合同。应用仍由仓库的 `scripts/subweb.sh` 和锁定的 Compose/release 合同负责；systemd 不实现第二套部署逻辑。支持 Debian 12 和 Ubuntu 24.04 LTS，使用 systemd、Docker Engine 27+、Docker Compose v2 和外部 Nginx。TLS、DNS、SSH、主机防火墙和证书续期属于管理员职责。
 
-> **验收范围：**应用与备份的锁已迁到专用目录，并通过只读 Linux 容器回归；尚未在 Linux 主机上完整验收 systemd 安装、启停和定时备份。启用短链的 release 切换仍需单独核对部署生成的 `linkvirel.env`。
+> **验收范围：**应用与备份的锁已迁到专用目录，并通过只读 Linux 容器回归；尚未在 Linux 主机上完整验收 systemd 安装、启停和定时备份。启用短链时，release 切换会保留与 `.env` 配对的 `linkvirel.env`。
 
 ## 主机布局和权限
 
 - `/opt/subweb`：经过审查的 release checkout，由 `root:subweb` 持有，目录 `0750`。
 - `/opt/subweb/.env`：普通非符号链接文件，所有者 `subweb:subweb`，权限 `0600`。
+- `/opt/subweb/linkvirel.env`：仅短链模式需要，与 `.env` 一起生成及保留。绑定挂载文件为 `0444`，供非 root 的 Linkvirel 读取；宿主机安装目录 `0750` 限制访问。
 - `/opt/subweb/.runtime`、`/opt/subweb/.local`：`subweb:subweb`、`0700`，用于验证器或本地运行时状态。
 - `/var/lib/subweb-locks`：安装器创建的 `root:root`、`0700` 专用目录。systemd 和管理员通过已安装脚本操作 `.env` 或 `deploy/versions.lock.json` 时使用同一锁；release 树和这些文件不需加入 systemd 写入白名单。其他路径的普通 checkout 继续使用相邻的锁。
 - `/var/lib/subweb-backups`：`subweb:subweb`、`0700`；自定义 `BACKUP_DIRECTORY` 和 `BACKUP_REMOTE_MOUNT` 只能位于 `/var/lib/subweb-backups` 或 `/mnt/subweb-backups`，以符合 systemd backup unit 的 `ReadWritePaths`；若使用远端挂载，备份目录还必须位于挂载点之下。
 - `/etc/subweb/backup.env`：`root:root`、`0600`，只存备份策略和 age recipient/identity 路径，不存数据库密钥。
 
-主机安装只支持固定根目录 `/opt/subweb`；`SUBWEB_ROOT` 的其他值会被拒绝。安装命令不会生成 `.env`，也不会删除现有 Compose volume。首次安装前，release checkout 中必须已有普通非符号链接的 `.env`；升级可保留既有 `/opt/subweb/.env`：
+主机安装只支持固定根目录 `/opt/subweb`；`SUBWEB_ROOT` 的其他值会被拒绝。安装命令不会生成 `.env`，也不会删除现有 Compose volume。首次安装前，release checkout 中必须已有普通非符号链接的 `.env`；启用短链时需同时生成同一目录下的 `linkvirel.env`；升级会优先保留已安装的一对文件。缺少相应的短链配置时会在切换前停止：
 
 ```sh
 sudo SUBWEB_SOURCE=/srv/releases/subweb-vX.Y.Z \
@@ -43,10 +44,9 @@ sudo SUBWEB_SOURCE=/srv/releases/subweb-vX.Y.Z \
   /srv/releases/subweb-vX.Y.Z/scripts/vps/install.sh
 sudo /opt/subweb/scripts/vps/check-host.sh
 sudo systemctl start subweb.service
-sudo sh -c 'cd /opt/subweb && npm run verify:integration'
 ```
 
-若新版本启动失败，保留旧 checkout 和 `redis-data` 卷，停止服务并把 `/opt/subweb` 恢复到上一个已验证 release；不要删除 volume 或覆盖数据库文件。`subweb.sh upgrade` 的失败输出必须先被记录，再按 [维护与验证](maintenance.md) 的恢复边界处理。
+安装器切换脚本与 unit，并保留部署配置，不会替你选择新镜像。如果 Gateway 或外部镜像锁发生变化，应在停机维护窗口内，装好目标 release 后先按 [Compose 升级流程](deployment-docker.md#6-升级备份与恢复) 切换镜像，再交还 systemd 管理。若新版本启动失败，保留旧 checkout 和 `redis-data` 卷，按 [维护与发布](maintenance.md#备份与升级顺序) 回退；不要删除卷或覆盖数据库文件。
 
 ## 备份和恢复验证
 

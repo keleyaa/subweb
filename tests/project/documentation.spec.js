@@ -308,7 +308,7 @@ describe("documentation contract", () => {
     for (const command of [
       "subweb.sh install",
       "configure.sh",
-      "subweb.sh verify",
+      "subweb.sh upgrade --version vX.Y.Z",
       "subweb.sh up",
       "compose.yaml",
       "compose.disabled-short-links.yaml",
@@ -451,7 +451,7 @@ describe("documentation contract", () => {
     const operations = read("docs/operations.md");
     for (const contract of [
       "`.env` 是权限 `0600` 的普通文件",
-      "down` 只停止服务，不使用 `--volumes`",
+      "down` 停止服务并移除容器，不使用 `--volumes`",
       "Redis RDB 一致性快照",
     ]) {
       expect(`${production}\n${operations}`).toContain(contract);

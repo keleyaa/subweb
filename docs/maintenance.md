@@ -26,13 +26,11 @@ GitHub package publish job 需要 `packages: write` 权限。发布工作流必�
 
 ## 备份与升级顺序
 
-1. 运行 `npm run verify:integration` 完成四服务的短链往返、两服务 profile 的转换 smoke、短链持久化与过期验证。
-2. 记录 `git status --short`、当前镜像 digest 和 `./scripts/subweb.sh status`。
-3. 使用 `./scripts/subweb.sh backup --output /absolute/path/backup.rdb` 保存短链数据。
-4. 通过 `./scripts/subweb.sh upgrade` 按当前 `.env` 的 release 镜像引用拉取 Gateway，并按所选模式的版本锁拉取外部服务镜像，然后等待健康检查。升级入口会先校验 Compose/版本锁合同，并在启动后比对镜像自带与运行卷中的 `pref.example.toml`；Docker 只在命名卷为空时才从镜像播种 `/base`，若发现模板漂移，按 [SubConverter 运行时说明](../deploy/subconverter/README.md#镜像升级) 处理。删除卷不是常规升级步骤，先核对挂载和需要保留的配置。
-   任何一次 SubConverter 镜像变更后都可以单独执行 `npm run verify:subconverter-runtime` 复核运行卷与镜像是否一致。
-5. 运行 `npm run verify:integration`，确认业务 smoke 和重启路径。
-6. 失败时停止继续发布，保留当前 RDB 和日志，并按版本锁生成的 rollback manifest 回滚完整 runtime image 集合。
+1. 在发布前运行 `npm run verify:integration`，用隔离栈验证两种模式。
+2. 记录当前 checkout、Gateway digest、外部版本锁和 `./scripts/subweb.sh status`。启用短链时先执行 `./scripts/subweb.sh backup --output /absolute/path/backup.rdb`，并核对 Redis 版本兼容性。
+3. 在相同部署目录准备目标 release 对应的脚本与版本锁，然后运行 `./scripts/subweb.sh upgrade --version vX.Y.Z`（或传入经核验的 `--image` digest）。该命令校验、拉取、启动后检查 SubConverter 的 `/base`，成功才写入 `.env`。新版 SubConverter 使用带镜像摘要的卷，旧卷不会自动删除。
+4. 通过实际 HTTPS 入口验证合成订阅；启用短链时另测创建和跳转。
+5. 若启动或验证失败，脚本尝试用原环境重新应用 Compose。它不倒退已发生的数据写入，也不替换当前 checkout；如需完整回退，恢复旧 release 的 Compose 文件和版本锁，并按 rollback manifest 核对完整镜像集合。不要删除 Redis 卷。
 
 启用短链时同时核对 Linkvirel 和 Redis；关闭短链时仅运行 Gateway 与 SubConverter。常规升级保留 `redis-data` 卷。回滚到 SQLite 版本前须按[跨版本迁移](rollback-v1.md)处理数据。
 
