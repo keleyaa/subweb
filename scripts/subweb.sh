@@ -14,10 +14,21 @@ SUBWEB_VERSION_LOCK_DIRECTORY=
 SUBWEB_VERSION_LOCK_TOKEN=
 validated_env_file=
 upgrade_env_file=
+upgrade_env_identity=
+upgrade_started=0
 cleanup_complete=0
 cleanup() {
   [ "$cleanup_complete" -eq 0 ] || return 0
   cleanup_complete=1
+  if [ "$upgrade_started" -eq 1 ] &&
+    [ "$(environment_file_identity "$SUBWEB_ENV_LOCK_TARGET" 2>/dev/null || true)" != "$upgrade_env_identity" ]; then
+    ENV_FILE=$validated_env_file
+    if compose up -d --no-build --pull never --remove-orphans --wait; then
+      printf '%s\n' 'Previous Compose configuration reapplied; no volumes were deleted.' >&2
+    else
+      printf '%s\n' 'Automatic Compose rollback failed. The previous environment was not replaced; inspect the stack before retrying.' >&2
+    fi
+  fi
   [ -z "$validated_env_file" ] || rm -f "$validated_env_file"
   [ -z "$upgrade_env_file" ] || rm -f "$upgrade_env_file"
   release_path_lock "$SUBWEB_VERSION_LOCK_DIRECTORY" || true
@@ -221,47 +232,71 @@ case "$command_name" in
     run_operation "$SCRIPT_DIRECTORY/operations/restore-links.sh" --backup "$2" --confirm-stop-writes
     ;;
   upgrade)
-     [ "$#" -eq 0 ] || fail 'upgrade does not accept extra arguments.'
-      version_lock_file=${VERSION_LOCK_FILE:-$PROJECT_DIRECTORY/deploy/versions.lock.json}
-      acquire_path_lock "$version_lock_file" \
-        || fail 'could not lock deploy/versions.lock.json for upgrade.'
-     SUBWEB_VERSION_LOCK_DIRECTORY=$PATH_LOCK_DIRECTORY
-     SUBWEB_VERSION_LOCK_TOKEN=$PATH_LOCK_TOKEN
-     upgrade_env_file=$(mktemp "${TMPDIR:-/tmp}/subweb-upgrade-env.XXXXXX") \
-       || fail 'unable to create an upgrade environment snapshot.'
-     chmod 0600 "$upgrade_env_file" \
-       || fail 'unable to protect the upgrade environment snapshot.'
-     runtime_image_env=$(node "$SCRIPT_DIRECTORY/runtime-image-contract.mjs" env \
-        --lock "$version_lock_file") \
-       || fail 'unable to derive locked runtime images for upgrade.'
-     awk '
-       /^[[:space:]]*(export[[:space:]]+)?(LINKVIREL_IMAGE|REDIS_IMAGE|SUBCONVERTER_IMAGE|MYURLS_IMAGE)[[:space:]]*=/ { next }
-       { print }
-     ' "$ENV_FILE" > "$upgrade_env_file" \
-       || fail 'unable to prepare the upgrade environment snapshot.'
-      printf '%s\n' "$runtime_image_env" >> "$upgrade_env_file" \
-       || fail 'unable to write locked runtime images to the upgrade environment.'
-     ENV_FILE=$upgrade_env_file
-     export SUBWEB_ENV_FILE="$ENV_FILE"
-      validate_compose
-    set -- $(compose config --services) \
-      || fail 'unable to enumerate Compose services for upgrade.'
-    [ "$#" -gt 0 ] || fail 'Compose configuration declared no services.'
-    compose pull "$@"
-    compose up -d --no-build --pull never --remove-orphans --wait
-    # Docker seeds a named volume from the image only while that volume is
-    # empty, so an upgraded SubConverter keeps the previous image's /base tree
-    # unless the operator removes the volume. Fail the upgrade instead of
-    # leaving a running container that silently uses stale preferences.
-    if ! run_operation "$SCRIPT_DIRECTORY/verify-subconverter-runtime.sh"; then
-      printf '\n%s\n' \
-        'SubConverter upgrade is incomplete: the running container still serves the previous image /base content.' \
-        'Stop the stack, remove the stale runtime volume, then start it again:' \
-        "  docker compose -f $compose_file down" \
-        '  docker volume rm subweb_subconverter-runtime   # <compose project>_subconverter-runtime' \
-        '  ./scripts/subweb.sh up' >&2
-      exit 1
-    fi
+    . "$SCRIPT_DIRECTORY/lib/config.sh"
+    upgrade_image=
+    case "$#:${1-}" in
+      0:) ;;
+      2:--version)
+        . "$SCRIPT_DIRECTORY/lib/release-image.sh"
+        upgrade_image=$(resolve_release_image "$2" </dev/null) || exit 1
+        ;;
+      2:--image)
+        case "$2" in *@sha256:*) ;; *) fail 'upgrade --image requires an immutable sha256 reference.' ;; esac
+        validate_container_image "$2" || fail 'upgrade --image requires an immutable sha256 reference.'
+        upgrade_image=$2
+        ;;
+      *) fail 'usage: subweb.sh upgrade [--version vX.Y.Z | --image repository@sha256:digest]' ;;
+    esac
+
+    version_lock_file=${VERSION_LOCK_FILE:-$PROJECT_DIRECTORY/deploy/versions.lock.json}
+    acquire_path_lock "$version_lock_file" \
+      || fail 'could not lock deploy/versions.lock.json for upgrade.'
+    SUBWEB_VERSION_LOCK_DIRECTORY=$PATH_LOCK_DIRECTORY
+    SUBWEB_VERSION_LOCK_TOKEN=$PATH_LOCK_TOKEN
+    runtime_image_env=$(node "$SCRIPT_DIRECTORY/runtime-image-contract.mjs" env --lock "$version_lock_file") \
+      || fail 'unable to derive locked runtime images for upgrade.'
+    volume_setting=$(subconverter_runtime_volume_setting "$runtime_image_env") \
+      || fail 'unable to derive the SubConverter runtime volume from the locked image.'
+
+    # Stage on the same filesystem as .env so publishing after verification
+    # is atomic. Preserve its ownership and permissions on the VPS.
+    upgrade_env_file=$(mktemp "$SUBWEB_ENV_LOCK_TARGET.upgrade.XXXXXX") \
+      || fail 'unable to stage the deployment environment for upgrade.'
+    cp -p "$SUBWEB_ENV_LOCK_TARGET" "$upgrade_env_file" \
+      || fail 'unable to preserve deployment environment permissions.'
+    awk -v replace_gateway="$upgrade_image" '
+      /^[[:space:]]*(export[[:space:]]+)?(LINKVIREL_IMAGE|REDIS_IMAGE|SUBCONVERTER_IMAGE|SUBCONVERTER_RUNTIME_SUFFIX|MYURLS_IMAGE)[[:space:]]*=/ { next }
+      /^[[:space:]]*(export[[:space:]]+)?SUBWEB_IMAGE[[:space:]]*=/ && replace_gateway != "" { next }
+      { print }
+    ' "$validated_env_file" > "$upgrade_env_file" \
+      || fail 'unable to prepare the upgrade environment.'
+    [ -z "$upgrade_image" ] || printf 'SUBWEB_IMAGE=%s\n' "$upgrade_image" >> "$upgrade_env_file"
+    printf '%s\n' "$runtime_image_env" "$volume_setting" >> "$upgrade_env_file" \
+      || fail 'unable to write locked runtime images to the upgrade environment.'
+    upgrade_env_identity=$(environment_file_identity "$upgrade_env_file") \
+      || fail 'unable to identify the staged deployment environment.'
+
+    ENV_FILE=$upgrade_env_file
+    validate_compose
+    # The old lock need not match the target release, but the old Compose model
+    # must still be renderable before we try to replace running services.
+    (ENV_FILE=$validated_env_file; compose config --quiet) \
+      || fail 'current Compose configuration is invalid; cannot safely upgrade.'
+    compose pull || fail 'unable to pull the selected release images.'
+    upgrade_started=1
+    compose up -d --no-build --pull never --remove-orphans --wait \
+      || fail 'the upgraded stack did not become healthy.'
+    run_operation "$SCRIPT_DIRECTORY/verify-subconverter-runtime.sh" \
+      || fail 'SubConverter upgrade is incomplete; the new runtime volume failed validation.'
+
+    [ -f "$SUBWEB_ENV_LOCK_TARGET" ] && [ ! -L "$SUBWEB_ENV_LOCK_TARGET" ] &&
+      [ "$(environment_file_identity "$SUBWEB_ENV_LOCK_TARGET")" = "$production_env_identity" ] &&
+      cmp -s "$validated_env_file" "$SUBWEB_ENV_LOCK_TARGET" \
+      || fail 'deployment environment changed during upgrade; refusing to overwrite it.'
+    mv -f "$upgrade_env_file" "$SUBWEB_ENV_LOCK_TARGET" \
+      || fail 'unable to publish the verified deployment environment.'
+    upgrade_started=0
+    printf '%s\n' 'Compose upgrade verified and saved.'
     ;;
   *)
     fail "unknown command: $command_name"

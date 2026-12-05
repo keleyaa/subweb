@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,25 +9,29 @@ const temporaryDirectories = [];
 const imageDigest = 'sha256:e2dc3ec6de26e5a1b239157639cc0f7f208fc3db38789c46e417d04201dda698';
 const image = `ghcr.io/aethersailor/subconverter-extended:v1.11.12@${imageDigest}`;
 const imageTemplateDigest = 'a'.repeat(64);
+const previousGateway = `ghcr.io/example/gateway@sha256:${'a'.repeat(64)}`;
+const nextGateway = `ghcr.io/example/gateway@sha256:${'b'.repeat(64)}`;
+const initialEnvironment = `SHORT_LINKS_ENABLED=true\nSUBWEB_IMAGE=${previousGateway}\nLOG_LEVEL=warn\n`;
 const driftingVolumeDigest = 'c'.repeat(64);
 
 const normalizeComposeSnapshot = (log) => log.replace(
-  /--env-file \S*subweb-(?:env|upgrade-env)\.[^ ]+/gu,
+  /--env-file \S*(?:subweb-env|\.env\.upgrade)\.[^ ]+/gu,
   '--env-file <private-snapshot>',
 );
 
-const makeFixture = async ({ volumeDigest }) => {
+const makeFixture = async ({ volumeDigest, failStartup = false }) => {
   const root = await mkdtemp(join(tmpdir(), 'subweb-subconverter-upgrade-'));
   temporaryDirectories.push(root);
   await mkdir(join(root, 'scripts/lib'), { recursive: true });
   await mkdir(join(root, 'deploy'), { recursive: true });
-  await writeFile(join(root, '.env'), 'SHORT_LINKS_ENABLED=true\n', { mode: 0o600 });
+  await writeFile(join(root, '.env'), initialEnvironment, { mode: 0o600 });
   await writeFile(
     join(root, 'deploy/versions.lock.json'),
     await readFile(new URL('deploy/versions.lock.json', repositoryRoot), 'utf8'),
   );
   await writeFile(join(root, 'scripts/subweb.sh'), await readFile(new URL('scripts/subweb.sh', repositoryRoot), 'utf8'));
   await writeFile(join(root, 'scripts/lib/path-lock.sh'), await readFile(new URL('scripts/lib/path-lock.sh', repositoryRoot), 'utf8'));
+  await writeFile(join(root, 'scripts/lib/config.sh'), await readFile(new URL('scripts/lib/config.sh', repositoryRoot), 'utf8'));
   await writeFile(
     join(root, 'scripts/lib/docker-environment.sh'),
     await readFile(new URL('scripts/lib/docker-environment.sh', repositoryRoot), 'utf8'),
@@ -61,13 +65,6 @@ printf '%s\\n' "$*" >> "$DOCKER_CONFIG/docker.log"
   if [ "$1" = compose ]; then
     [ -z "\${COMPOSE_PROJECT_NAME-}" ] && [ -z "\${APP_DOMAIN-}" ] && [ -z "\${API_URL-}" ] || exit 65
   fi
-  if [ "$1" = compose ] && printf '%s' "$*" | grep -q ' config --services'; then
-    case "$*" in
-      *compose.disabled-short-links.yaml*) printf 'gateway\nsubconverter\n' ;;
-      *) printf 'gateway\nlinkvirel\nredis\nsubconverter\n' ;;
-    esac
-    exit 0
-  fi
   if [ "$1" = run ]; then
   printf '%s\\n' '${imageTemplateDigest}'
   exit 0
@@ -75,6 +72,7 @@ fi
 [ "$1" = compose ] || exit 64
 shift
 [ "$1" = --env-file ] || exit 64
+env_file=$2
 shift 2
 compose_file=common
 if [ "$1" = -f ]; then
@@ -82,8 +80,12 @@ if [ "$1" = -f ]; then
   shift 2
 fi
 case "$compose_file:$*" in
-  'compose.yaml:pull gateway linkvirel redis subconverter') exit 0 ;;
-  'compose.yaml:up -d --no-build --pull never --remove-orphans --wait') exit 0 ;;
+  'compose.yaml:config --quiet'|'compose.yaml:pull') exit 0 ;;
+  'compose.yaml:up -d --no-build --pull never --remove-orphans --wait')
+    selected_image=$(sed -n 's/^SUBWEB_IMAGE=//p' "$env_file")
+    printf 'gateway=%s\\n' "$selected_image" >> "$DOCKER_CONFIG/applied.log"
+    if [ '${failStartup}' = true ] && [ "$selected_image" = '${nextGateway}' ]; then exit 1; fi
+    exit 0 ;;
   'common:config --format json') [ "\${COMPOSE_FILE-}" = compose.yaml ] && printf '{"services":{"subconverter":{"image":"${image}"}}}\\n' ;;
   'common:ps -q subconverter') [ "\${COMPOSE_FILE-}" = compose.yaml ] && printf 'container-id\\n' ;;
   'common:exec -T subconverter sh -eu -c'*) [ "\${COMPOSE_FILE-}" = compose.yaml ] && printf '%s\\n' '${volumeDigest}' ;;
@@ -94,7 +96,7 @@ esac
   return root;
 };
 
-const runUpgrade = (root, environment = {}) => {
+const runUpgrade = (root, environment = {}, args = []) => {
   const env = {
     ...process.env,
     PATH: `${join(root, 'bin')}:${process.env.PATH}`,
@@ -103,7 +105,7 @@ const runUpgrade = (root, environment = {}) => {
     ...environment,
   };
   delete env.SUBWEB_IMAGE;
-  return spawnSync('sh', [join(root, 'scripts/subweb.sh'), 'upgrade'], { cwd: root, encoding: 'utf8', env });
+  return spawnSync('sh', [join(root, 'scripts/subweb.sh'), 'upgrade', ...args], { cwd: root, encoding: 'utf8', env });
 };
 
 afterEach(async () => {
@@ -118,7 +120,7 @@ describe('SubConverter upgrade runtime volume gate', () => {
 
     expect(result.status, result.stderr).toBe(0);
     const log = normalizeComposeSnapshot(await readFile(join(root, 'docker.log'), 'utf8'));
-    expect(log).toContain('compose --env-file <private-snapshot> -f compose.yaml pull gateway linkvirel redis subconverter\n');
+    expect(log).toContain('compose --env-file <private-snapshot> -f compose.yaml pull\n');
     expect(log).toContain('compose --env-file <private-snapshot> -f compose.yaml up -d --no-build --pull never --remove-orphans --wait\n');
     expect(log).toContain('compose --env-file <private-snapshot> config --format json\n');
     expect(log).toContain('compose --env-file <private-snapshot> ps -q subconverter\n');
@@ -140,26 +142,34 @@ describe('SubConverter upgrade runtime volume gate', () => {
   it('writes newline-terminated locked runtime image assignments to the upgrade environment', async () => {
     const root = await makeFixture({ volumeDigest: imageTemplateDigest });
 
-    const result = runUpgrade(root);
+    const result = runUpgrade(root, {}, ['--image', nextGateway]);
 
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     const upgradeEnvironment = await readFile(join(root, 'upgrade.env'), 'utf8');
-    expect(upgradeEnvironment).toMatch(/SUBCONVERTER_IMAGE=[^\n]+\n$/u);
+    expect(upgradeEnvironment).toContain(`SUBCONVERTER_IMAGE=${image}\n`);
+    expect(upgradeEnvironment).toContain(`SUBCONVERTER_RUNTIME_SUFFIX=-${imageDigest.slice(7)}\n`);
+    expect(upgradeEnvironment).toContain(`SUBWEB_IMAGE=${nextGateway}\n`);
+    expect(upgradeEnvironment).toContain('LOG_LEVEL=warn\n');
+    expect(upgradeEnvironment).not.toContain(previousGateway);
+    expect((await stat(join(root, '.env'))).mode & 0o777).toBe(0o600);
     expect(upgradeEnvironment).not.toContain('\\n');
+    expect(await readFile(join(root, '.env'), 'utf8')).toBe(upgradeEnvironment);
   });
 
-  it('fails the upgrade with remediation when the volume keeps the previous image content', async () => {
-    const root = await makeFixture({ volumeDigest: driftingVolumeDigest });
+  it.each([
+    ['startup failure', imageTemplateDigest, true],
+    ['runtime volume drift', driftingVolumeDigest, false],
+  ])('reapplies the original Compose environment after %s without deleting volumes', async (_reason, volumeDigest, failStartup) => {
+    const root = await makeFixture({ volumeDigest, failStartup });
 
-    const result = runUpgrade(root);
+    const result = runUpgrade(root, {}, ['--image', nextGateway]);
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain('SubConverter upgrade is incomplete');
-    expect(result.stderr).toContain('docker volume rm subweb_subconverter-runtime');
-    expect(result.stderr).toContain('./scripts/subweb.sh up');
-    // The check must not modify the volume or stop the stack on its own.
+    expect(result.stderr).toContain('Previous Compose configuration reapplied');
+    expect(await readFile(join(root, '.env'), 'utf8')).toBe(initialEnvironment);
+    expect(await readFile(join(root, 'applied.log'), 'utf8')).toBe(`gateway=${nextGateway}\ngateway=${previousGateway}\n`);
     const log = await readFile(join(root, 'docker.log'), 'utf8');
-    expect(log).not.toContain('compose -f compose.yaml down');
     expect(log).not.toContain('volume rm');
+    expect(log).not.toMatch(/ down(?: |$)/mu);
   });
 });

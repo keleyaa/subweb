@@ -175,6 +175,10 @@ require_runtime_image_contract() {
   if ! runtime_image_settings=$(node "$SCRIPT_DIRECTORY/runtime-image-contract.mjs" env --lock "$CONFIG_VERSION_LOCK_SNAPSHOT"); then
     fail 'could not derive external runtime images from deploy/versions.lock.json'
   fi
+  volume_setting=$(subconverter_runtime_volume_setting "$runtime_image_settings") \
+    || fail 'could not derive the SubConverter runtime volume from the locked image.'
+  runtime_image_settings="$runtime_image_settings
+$volume_setting"
 }
 
 app_domain=
@@ -545,7 +549,7 @@ fi
 # operator keeps in .env (log levels, conversion tunables, advanced egress
 # overrides) must survive a re-run verbatim: rebuilding the file from this
 # template used to drop them silently and revert them to the Compose defaults.
-managed_env_keys='APP_DOMAIN API_DOMAIN API_URL SUBWEB_PORT SHORT_LINKS_ENABLED CUSTOM_BACKEND_ENABLED SHORT_DOMAIN TRUSTED_PROXY_CIDR LINKVIREL_IMAGE REDIS_IMAGE SUBCONVERTER_IMAGE SUBWEB_IMAGE TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY IP_HASH_SECRET LINKVIREL_API_TOKEN SHORTLINK_REDIS_PASSWORD SHORT_LINK_TTL_SECONDS'
+managed_env_keys='APP_DOMAIN API_DOMAIN API_URL SUBWEB_PORT SHORT_LINKS_ENABLED CUSTOM_BACKEND_ENABLED SHORT_DOMAIN TRUSTED_PROXY_CIDR LINKVIREL_IMAGE REDIS_IMAGE SUBCONVERTER_IMAGE SUBCONVERTER_RUNTIME_SUFFIX SUBWEB_IMAGE TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY IP_HASH_SECRET LINKVIREL_API_TOKEN SHORTLINK_REDIS_PASSWORD SHORT_LINK_TTL_SECONDS'
 
 preserved_env_settings() {
   preserved_source=$1

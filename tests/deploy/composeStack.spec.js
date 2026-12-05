@@ -17,7 +17,7 @@ const composeVariableNames = [
   'CONVERSION_REQUEST_TIMEOUT_MS', 'CUSTOM_BACKEND_ENABLED', 'IP_HASH_SECRET', 'LOG_LEVEL', 'SHORT_DOMAIN',
   'SHORT_LINKS_ENABLED', 'SHORT_LINK_TTL_SECONDS', 'LINKVIREL_API_TOKEN',
   'LINKVIREL_IMAGE', 'REDIS_IMAGE', 'SHORTLINK_REDIS_PASSWORD', 'LINKVIREL_ENV_FILE',
-  'SUBCONVERTER_IMAGE', 'SUBWEB_IMAGE', 'SUBWEB_PORT', 'TRUSTED_PROXY_CIDR',
+  'SUBCONVERTER_IMAGE', 'SUBCONVERTER_RUNTIME_SUFFIX', 'SUBWEB_IMAGE', 'SUBWEB_PORT', 'TRUSTED_PROXY_CIDR',
   'TURNSTILE_ENABLED', 'TURNSTILE_SECRET_KEY', 'TURNSTILE_SITE_KEY',
 ];
 let fixtureDirectory;
@@ -133,6 +133,14 @@ describe('integrated Compose stack', () => {
     }
     expect(config.services.gateway.ports).toHaveLength(1);
     expect(config.services.gateway.ports[0].target).toBe(8080);
+  });
+
+  it('separates a new SubConverter version from the legacy volume without moving Redis', async () => {
+    const legacy = await renderCompose();
+    const digest = legacy.services.subconverter.image.split('@sha256:')[1];
+    const versioned = await renderCompose([`SUBCONVERTER_RUNTIME_SUFFIX=-${digest}`]);
+    expect(versioned.volumes['subconverter-runtime'].name).toBe(`${legacy.volumes['subconverter-runtime'].name}-${digest}`);
+    expect(versioned.volumes['redis-data'].name).toBe(legacy.volumes['redis-data'].name);
   });
 
   it('uses the locked external images, durable Redis volume, and security defaults', async () => {

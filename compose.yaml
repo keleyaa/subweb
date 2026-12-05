@@ -130,6 +130,7 @@ services:
 volumes:
   redis-data:
   subconverter-runtime:
+    name: "${COMPOSE_PROJECT_NAME}_subconverter-runtime${SUBCONVERTER_RUNTIME_SUFFIX:-}"
 
 networks:
   subconverter-egress:

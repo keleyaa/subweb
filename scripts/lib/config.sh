@@ -156,6 +156,16 @@ generate_hex_secret() {
   printf '%s\n' "$generated_secret"
 }
 
+# The image populates /base only on first mount. Scope its volume to the image
+# digest so a release change never needs to delete or overwrite an older volume.
+subconverter_runtime_volume_setting() (
+  volume_image=$(printf '%s\n' "$1" | sed -n 's/^SUBCONVERTER_IMAGE=//p')
+  case "$volume_image" in *@sha256:*) ;; *) exit 1 ;; esac
+  volume_digest=${volume_image##*@sha256:}
+  printf '%s\n' "$volume_digest" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$' || exit 1
+  printf 'SUBCONVERTER_RUNTIME_SUFFIX=-%s\n' "$volume_digest"
+)
+
 write_env_atomically() {
   target_file=${1-}
   [ ! -d "$target_file" ] || return 1

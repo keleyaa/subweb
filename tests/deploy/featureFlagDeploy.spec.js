@@ -20,6 +20,7 @@ const makeFixture = async (shortLinksEnabled) => {
   await writeFile(join(root, '.env'), `SHORT_LINKS_ENABLED=${shortLinksEnabled}\n`, { mode: 0o600 });
   await writeFile(join(root, 'scripts/subweb.sh'), await readFile(new URL('scripts/subweb.sh', repositoryRoot), 'utf8'));
   await writeFile(join(root, 'scripts/lib/path-lock.sh'), await readFile(new URL('scripts/lib/path-lock.sh', repositoryRoot), 'utf8'));
+  await writeFile(join(root, 'scripts/lib/config.sh'), await readFile(new URL('scripts/lib/config.sh', repositoryRoot), 'utf8'));
   await writeFile(join(root, 'scripts/lib/docker-environment.sh'), await readFile(new URL('scripts/lib/docker-environment.sh', repositoryRoot), 'utf8'));
   await writeFile(join(root, 'scripts/runtime-image-contract.mjs'), await readFile(new URL('scripts/runtime-image-contract.mjs', repositoryRoot), 'utf8'));
   await writeFile(join(root, 'scripts/verify-version-locks.mjs'), await readFile(new URL('scripts/verify-version-locks.mjs', repositoryRoot), 'utf8'));

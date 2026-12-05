@@ -57,7 +57,7 @@ runtime_file_digest=$(compose exec -T subconverter sh -eu -c \
 [ -n "$runtime_file_digest" ] || fail 'runtime volume does not contain pref.example.toml.'
 
 if [ "$image_file_digest" != "$runtime_file_digest" ]; then
-  fail 'image and runtime volume pref.example.toml differ: the runtime volume keeps the previous image /base content. Stop the stack, remove the subconverter-runtime volume, and start it again so the new image repopulates /base.'
+  fail 'image and subconverter-runtime volume pref.example.toml differ; inspect the selected image and its runtime volume. No volume was changed.'
 fi
 
 printf 'SubConverter runtime volume matches the resolved image: %s\n' "$image"

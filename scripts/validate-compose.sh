@@ -170,15 +170,19 @@ if [ -n "$source_env_file" ]; then
     -v "redis_image=$redis_image" '
       BEGIN {
         expected["SUBCONVERTER_IMAGE"] = "SUBCONVERTER_IMAGE=" subconverter_image
+        digest = subconverter_image
+        sub(/^.*@sha256:/, "", digest)
+        expected["SUBCONVERTER_RUNTIME_SUFFIX"] = "SUBCONVERTER_RUNTIME_SUFFIX=-" digest
         expected["LINKVIREL_IMAGE"] = "LINKVIREL_IMAGE=" linkvirel_image
         expected["REDIS_IMAGE"] = "REDIS_IMAGE=" redis_image
       }
-      /^[[:space:]]*(export[[:space:]]+)?(SUBCONVERTER_IMAGE|LINKVIREL_IMAGE|REDIS_IMAGE)[[:space:]]*=/ {
+      /^[[:space:]]*(export[[:space:]]+)?(SUBCONVERTER_IMAGE|SUBCONVERTER_RUNTIME_SUFFIX|LINKVIREL_IMAGE|REDIS_IMAGE)[[:space:]]*=/ {
         name = $0
         sub(/^[[:space:]]*(export[[:space:]]+)?/, "", name)
         sub(/[[:space:]]*=.*/, "", name)
         gsub(/[[:space:]]/, "", name)
         if ($0 != expected[name] || ++seen[name] > 1) exit 1
+        if (name == "SUBCONVERTER_RUNTIME_SUFFIX") print
         next
       }
       { print }

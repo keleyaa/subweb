@@ -22,13 +22,13 @@ describe('SubConverter runtime drift detection', () => {
     expect(script).not.toContain('docker compose down');
   });
 
-  it('runs after an upgrade and fails the upgrade with remediation steps', async () => {
+  it('runs after an upgrade and fails the upgrade without deleting volumes', async () => {
     const entrypoint = await readFile(rootFile('scripts/subweb.sh'), 'utf8');
     const manifest = JSON.parse(await readFile(rootFile('package.json'), 'utf8'));
 
     expect(entrypoint).toContain('verify-subconverter-runtime.sh');
     expect(entrypoint).toContain('COMPOSE_FILE=$compose_file');
-    expect(entrypoint).toContain('docker volume rm subweb_subconverter-runtime');
+    expect(entrypoint).not.toContain('docker volume rm');
     expect(manifest.scripts['verify:subconverter-runtime']).toBe('./scripts/verify-subconverter-runtime.sh');
   });
 });
