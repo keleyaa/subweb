@@ -190,13 +190,13 @@ case "$*" in
     ;;
   'compose -f compose.yaml --env-file '*" config --quiet") exit 0 ;;
   'compose -f compose.yaml --env-file '*" config --format json") render_compose "$root/compose-enabled.json" ;;
-  'compose -f compose.yaml pull gateway subconverter')
+  'compose -f compose.yaml pull')
     [ -f "$root/pull-status" ] && exit "$(cat "$root/pull-status")"
     exit 0
     ;;
   'compose -f compose.disabled-short-links.yaml --env-file '*" config --quiet") exit 0 ;;
   'compose -f compose.disabled-short-links.yaml --env-file '*" config --format json") render_compose "$root/compose-disabled.json" ;;
-  'compose -f compose.disabled-short-links.yaml pull gateway subconverter')
+  'compose -f compose.disabled-short-links.yaml pull')
     [ -f "$root/pull-status" ] && exit "$(cat "$root/pull-status")"
     exit 0
     ;;
@@ -350,7 +350,7 @@ describe('Docker image quick deployment', () => {
       'compose version',
       expect.stringMatching(/^compose -f compose\.yaml --env-file .+ config --quiet$/u),
       expect.stringMatching(/^compose -f compose\.yaml --env-file .+ config --format json$/u),
-      'compose -f compose.yaml pull gateway subconverter',
+      'compose -f compose.yaml pull',
       'compose -f compose.yaml up -d --no-build --pull never --remove-orphans --wait',
       'compose -f compose.yaml ps',
     ]);
@@ -646,7 +646,7 @@ EOF
     expect(env).toContain('SHORT_LINKS_ENABLED=false\n');
     expect(env).not.toMatch(/(?:SHORT_DOMAIN|TURNSTILE_|IP_HASH_SECRET|REDIS_PASSWORD)=/);
     const log = await readFile(join(root, 'docker.log'), 'utf8');
-    expect(log).toContain('compose -f compose.disabled-short-links.yaml pull gateway subconverter');
+    expect(log).toContain('compose -f compose.disabled-short-links.yaml pull');
     expect(log).toContain('compose -f compose.disabled-short-links.yaml up -d --no-build --pull never --remove-orphans --wait');
     expect(log).not.toContain('compose -f compose.yaml pull');
   }, 30_000);
@@ -665,7 +665,7 @@ EOF
       'SHORT_LINKS_ENABLED=true\n',
     );
     const log = await readDockerLog(root);
-    expect(log).toContain('compose -f compose.yaml pull gateway subconverter');
+    expect(log).toContain('compose -f compose.yaml pull');
     expect(log).toContain('compose -f compose.yaml up -d --no-build --pull never --remove-orphans --wait');
     expect(log).not.toContain('compose -f compose.disabled-short-links.yaml pull');
   });
@@ -678,7 +678,7 @@ EOF
 
     expect(result.status).not.toBe(0);
     const log = await readFile(join(root, 'docker.log'), 'utf8');
-    expect(log).toContain('compose -f compose.yaml pull gateway subconverter');
+    expect(log).toContain('compose -f compose.yaml pull');
     expect(log).not.toContain('compose up');
   });
 });

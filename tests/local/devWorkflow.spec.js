@@ -26,9 +26,9 @@ describe('Compose-first local development workflow', () => {
     expect(common).toContain('export LOCAL_VITE_PORT="$local_vite_port"');
     expect(common).toContain('temporary_env=$local_env_file.tmp.$$');
     expect(common).toContain('API_URL=http://127.0.0.1:$local_subweb_port');
-    expect(dependencies).toMatch(
-      /docker compose --env-file "\$local_env_file" up -d --build --remove-orphans --wait gateway subconverter/u,
-    );
+    const dependencyCommands = dependencies.split('\n');
+    expect(dependencyCommands).toContain('    docker compose --env-file "$local_env_file" up -d --build --remove-orphans --wait');
+    expect(dependencyCommands).toContain('    docker compose --env-file "$local_env_file" ps');
     expect(override).toContain('TURNSTILE_ENABLED: "false"');
     expect(dependencies).toContain('Local dependencies are ready.');
     expect(vite).toContain('Number.isInteger(localGatewayPortNumber)');
@@ -137,7 +137,7 @@ printf '%s\\n' \\
     const dependencies = await read('scripts/local/deps.sh');
 
     const stopBranch = dependencies.slice(dependencies.indexOf('  down)'));
-    expect(stopBranch).toContain('docker compose --env-file "$local_env_file" stop gateway subconverter');
+    expect(stopBranch.split('\n')).toContain('    docker compose --env-file "$local_env_file" stop');
     expect(stopBranch).not.toContain('down --volumes');
     expect(stopBranch).not.toContain('volume rm');
   });
