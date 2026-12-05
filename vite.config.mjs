@@ -50,9 +50,6 @@ export default defineConfig({
       '@': fromRoot('./src'),
     },
   },
-  define: {
-    'process.env.BASE_URL': JSON.stringify('/'),
-  },
   build: {
     outDir: 'dist',
     target: 'es2015',

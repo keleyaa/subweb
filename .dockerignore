@@ -4,8 +4,10 @@
 .mcp.json
 .multiagents
 .pi
+.pi-lens-probe-home
 .runtime
 .local
+**/runtime-config
 .superpowers
 .vitest
 .worktrees
@@ -61,4 +63,16 @@ pnpm-debug.log*
 **/subweb-links-*.db.sha256
 **/subweb-links-*.db.age
 **/subweb-links-*.db.age.sha256
+**/prerestore-*
+**/subweb-link-import.*
+**/subweb-links-drill.*
+**/subweb-rollback.*
+**/links.db
+**/links.db-journal
+**/links.db-shm
+**/links.db-wal
+**/links.tsv
+**/links.tsv.sha256
+**/links.tsv.tmp.*
+**/links.resp
 services/gateway/gateway
