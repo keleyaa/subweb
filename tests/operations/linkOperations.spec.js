@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -24,8 +25,43 @@ describe('short-link data operations safety contracts', () => {
     expect(restore).toContain('verify-links-backup.sh" --backup "$backup"');
     expect(restore).toContain('freeze_writes');
     expect(restore).toContain('prerestore');
+    expect(restore).not.toContain('docker volume ls');
+    expect(restore.indexOf('compose ps --all --quiet redis')).toBeLessThan(restore.indexOf('freeze_writes'));
+    expect(restore).toContain('eq .Destination "/data"');
+    expect(restore).toContain('eq .Type "volume"');
     expect(restore).toContain('/data/dump.rdb');
     expect(restore).not.toMatch(/compose down[^\n]*(?:--volumes|-v)/u);
+  });
+
+  it('rolls back to the selected project volume when the AOF loader cannot start', () => {
+    const scratch = fs.mkdtempSync(path.join(tmpdir(), 'subweb-restore-test-'));
+    try {
+      const write = (name, contents, mode = 0o600) => fs.writeFileSync(path.join(scratch, name), contents, { mode });
+      write('snapshot.rdb', 'REDIS synthetic fixture');
+      write('stack.env', 'SHORT_LINKS_ENABLED=true\nREDIS_IMAGE=redis:fixture\nSHORTLINK_REDIS_PASSWORD=fixture\n');
+      write('docker', `#!/bin/sh
+printf '%s\\n' "$*" >> "$(dirname "$0")/calls"
+case "$*" in
+  'compose --env-file '*" ps --all --quiet redis") printf '%s\\n' abcdef123456 ;;
+  'inspect --type container '*abcdef123456) printf '%s\\n' custom-target-volume ;;
+  'run -d --network none '*) exit 1 ;;
+  'volume ls '*) exit 91 ;;
+esac
+`, 0o700);
+      const result = spawnSync('sh', [operation('restore-links.sh'), '--backup', path.join(scratch, 'snapshot.rdb'), '--confirm-stop-writes'], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${scratch}:${process.env.PATH}`, SUBWEB_ENV_FILE: path.join(scratch, 'stack.env'), SUBWEB_OPERATIONS_LOCK: path.join(scratch, 'lock') },
+      });
+      const calls = fs.readFileSync(path.join(scratch, 'calls'), 'utf8');
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('original data restored');
+      expect(calls).toContain('custom-target-volume:/data:ro');
+      expect(calls).toMatch(/custom-target-volume:\/data .*cp -a \/backup\/\. \/data\//u);
+      expect(calls).toContain('up -d --wait');
+      expect(calls).not.toContain('volume ls');
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
   });
 
   it('writes a verified snapshot without tearing down the stack', () => {

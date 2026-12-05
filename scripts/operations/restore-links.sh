@@ -28,15 +28,23 @@ password=$(operations_env_value SHORTLINK_REDIS_PASSWORD)
 "$operations_project_root/scripts/operations/verify-links-backup.sh" --backup "$backup" >/dev/null
 acquire_operations_lock
 
+cd "$operations_project_root"
+redis_container=$(compose ps --all --quiet redis) || operations_fail 'unable to inspect the selected Redis service.'
+case "$redis_container" in
+  ''|*[!0-9a-f]*) operations_fail 'expected one Redis container in the selected Compose project.' ;;
+esac
+volume_name=$(run_docker_environment docker inspect --type container --format \
+  '{{range .Mounts}}{{if and (eq .Destination "/data") (eq .Type "volume")}}{{println .Name}}{{end}}{{end}}' "$redis_container") \
+  || operations_fail 'unable to inspect the selected Redis container mounts.'
+case "$volume_name" in
+  ''|*[!a-zA-Z0-9_.-]*) operations_fail 'expected one named Redis volume mounted at /data.' ;;
+esac
+
 backup_directory=$(dirname -- "$backup")
 backup_name=$(basename -- "$backup")
 timestamp=$(date -u +%Y%m%dT%H%M%SZ)
 prerestore=$backup_directory/prerestore-$timestamp
 mkdir -m 700 "$prerestore" || operations_fail 'unable to create a prerestore snapshot directory.'
-
-cd "$operations_project_root"
-volume_name=$(docker volume ls --format '{{.Name}}' | grep -E '_redis-data$' | head -1 || true)
-[ -n "$volume_name" ] || operations_fail 'unable to identify the redis-data volume.'
 
 freeze_writes
 compose stop redis >/dev/null || operations_fail 'unable to stop Redis.'
@@ -55,57 +63,69 @@ run_docker_environment docker run --rm \
   --entrypoint /bin/sh "$redis_image" -c 'cp -a /data/. /backup/' \
   || operations_fail 'unable to snapshot the current redis-data volume.'
 
+rollback_restore() {
+  reason=$1
+  freeze_writes
+  compose stop redis >/dev/null || operations_fail "$reason; unable to stop Redis for rollback. Snapshot: $prerestore."
+  restore_prerestore || operations_fail "$reason; unable to restore the snapshot at $prerestore."
+  compose up -d --wait >/dev/null || operations_fail "$reason; original data restored but stack did not restart. Snapshot: $prerestore."
+  operations_fail "$reason; original data restored. Snapshot kept at $prerestore."
+}
+
 run_docker_environment docker run --rm \
   -v "$volume_name":/data \
   -v "$backup_directory":/backup:ro \
-  --entrypoint /bin/sh "$redis_image" -c "rm -rf /data/* /data/appendonlydir /data/.??* 2>/dev/null; cp /backup/$backup_name /data/dump.rdb" \
-  || { restore_prerestore || operations_fail "restore install failed and the prerestore copy at $prerestore could not be applied."; operations_fail "restore install failed; prerestore copy kept at $prerestore."; }
+  --entrypoint /bin/sh "$redis_image" -c 'rm -rf /data/* /data/appendonlydir /data/.??* 2>/dev/null; cp -- "/backup/$1" /data/dump.rdb' sh "$backup_name" \
+  || rollback_restore 'Restore install failed'
 
 rebuild_aof() {
-  container="subweb-restore-aof-$$"
-  docker rm -f "$container" >/dev/null 2>&1 || true
-  # The snapshot was verified with redis-check-rdb before install. redis-cli
-  # RDB streams can carry a trailer that the server rejects on reload, so the
-  # loader disables only the trailer check while rebuilding the AOF.
-  run_docker_environment docker run -d --name "$container" \
-    -v "$volume_name":/data \
-    --entrypoint redis-server "$redis_image" \
-    --appendonly no --rdbchecksum no --requirepass "$password" >/dev/null \
-    || operations_fail 'unable to start Redis to rebuild the AOF.'
   attempt=0
-  until docker exec "$container" redis-cli --no-auth-warning -a "$password" ping 2>/dev/null | grep -q PONG; do
+  until run_docker_environment docker exec "$container" redis-cli --no-auth-warning -a "$password" ping 2>/dev/null | grep -q PONG; do
     attempt=$((attempt + 1))
-    [ "$attempt" -lt 30 ] || { docker rm -f "$container" >/dev/null 2>&1 || true; operations_fail 'Redis did not become ready for AOF rebuild.'; }
+    [ "$attempt" -lt 30 ] || return 1
     sleep 1
   done
-  docker exec "$container" redis-cli --no-auth-warning -a "$password" CONFIG SET appendonly yes >/dev/null \
-    || { docker rm -f "$container" >/dev/null 2>&1 || true; operations_fail 'unable to enable AOF for the restored data.'; }
+  run_docker_environment docker exec "$container" redis-cli --no-auth-warning -a "$password" CONFIG SET appendonly yes >/dev/null \
+    || return 1
   attempt=0
-  until docker exec "$container" redis-cli --no-auth-warning -a "$password" INFO persistence 2>/dev/null | grep -q 'aof_rewrite_in_progress:0'; do
+  while [ "$attempt" -lt 60 ]; do
+    persistence=$(run_docker_environment docker exec "$container" redis-cli --no-auth-warning -a "$password" INFO persistence | tr -d '\r')
+    if printf '%s\n' "$persistence" | grep -qx 'aof_rewrite_in_progress:0' &&
+       printf '%s\n' "$persistence" | grep -qx 'aof_rewrite_scheduled:0' &&
+       printf '%s\n' "$persistence" | grep -qx 'aof_last_bgrewrite_status:ok'; then
+      run_docker_environment docker exec "$container" redis-cli --no-auth-warning -a "$password" SHUTDOWN NOSAVE >/dev/null 2>&1
+      return $?
+    fi
     attempt=$((attempt + 1))
-    [ "$attempt" -lt 60 ] || { docker rm -f "$container" >/dev/null 2>&1 || true; operations_fail 'AOF rebuild did not complete.'; }
     sleep 1
   done
-  docker exec "$container" redis-cli --no-auth-warning -a "$password" SHUTDOWN NOSAVE >/dev/null 2>&1 || true
-  docker rm -f "$container" >/dev/null 2>&1 || true
+  return 1
 }
 
-rebuild_aof
-
-if ! compose up -d --wait >/dev/null; then
-  compose stop redis >/dev/null 2>&1 || true
-  restore_prerestore || operations_fail "restart failed and the prerestore copy at $prerestore could not be applied."
-  compose up -d --wait >/dev/null || operations_fail 'stack did not restart after rolling back the failed restore.'
-  operations_fail "restore failed; prerestore copy kept at $prerestore."
+# The snapshot was verified with redis-check-rdb. Disabling the RDB trailer
+# check applies only to this isolated loader, never the production service.
+container=$(run_docker_environment docker run -d --network none \
+  -v "$volume_name":/data \
+  --entrypoint redis-server "$redis_image" \
+  --appendonly no --rdbchecksum no --requirepass "$password") \
+  || rollback_restore 'Unable to start Redis to rebuild the AOF'
+if rebuild_aof; then
+  rebuilt=1
+else
+  rebuilt=0
 fi
+run_docker_environment docker rm -f "$container" >/dev/null 2>&1 \
+  || operations_fail "unable to remove the AOF loader safely; do not restart Redis until it has stopped. Snapshot: $prerestore."
+[ "$rebuilt" -eq 1 ] || rollback_restore 'AOF rebuild failed'
+
+compose up -d --wait >/dev/null || rollback_restore 'Stack restart failed after restoring the RDB'
 
 expected_keys=$( [ -f "$backup.keys" ] && cat "$backup.keys" || true )
-actual_keys=$(compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning DBSIZE | tr -d '\r')
+actual_keys=$(compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning DBSIZE) \
+  || rollback_restore 'Unable to read the restored key count'
+actual_keys=$(printf '%s' "$actual_keys" | tr -d '\r')
 if [ -n "$expected_keys" ] && [ "$actual_keys" != "$expected_keys" ]; then
-  compose stop redis >/dev/null 2>&1 || true
-  restore_prerestore || operations_fail "key count mismatch and the prerestore copy at $prerestore could not be applied."
-  compose up -d --wait >/dev/null || operations_fail 'stack did not restart after rolling back the key-count mismatch.'
-  operations_fail "restored key count $actual_keys does not match snapshot $expected_keys; prerestore copy kept at $prerestore."
+  rollback_restore "Restored key count $actual_keys does not match snapshot $expected_keys"
 fi
 
 release_operations_lock

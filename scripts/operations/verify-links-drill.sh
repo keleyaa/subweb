@@ -12,6 +12,13 @@ if docker compose ls --format '{{.Name}}' 2>/dev/null | grep -qx subweb; then
   operations_fail 'refusing to drill while a production "subweb" Compose project exists.'
 fi
 
+gateway_image=${SUBWEB_DRILL_GATEWAY_IMAGE:-subweb:drill}
+gateway_image_id=$(run_docker_environment docker image inspect --format '{{.Id}}' "$gateway_image" 2>/dev/null) \
+  || operations_fail 'build a local Gateway image first (docker build -t subweb:drill .) or set SUBWEB_DRILL_GATEWAY_IMAGE.'
+redis_image=$(node "$operations_project_root/scripts/runtime-image-contract.mjs" env \
+  | sed -n 's/^REDIS_IMAGE=//p')
+[ -n "$redis_image" ] || operations_fail 'unable to read the locked Redis image.'
+
 project_name="subweb-drill-$$"
 drill_root=$(mktemp -d "${TMPDIR:-/tmp}/subweb-links-drill.XXXXXX")
 export COMPOSE_PROJECT_NAME=$project_name
@@ -31,7 +38,7 @@ cat > "$COMPOSE_FILE" <<EOF
 name: $project_name
 services:
   redis:
-    image: redis:8-alpine
+    image: "$redis_image"
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "$redis_password"]
     volumes: [redis-data:/data]
     healthcheck:
@@ -40,21 +47,22 @@ services:
       timeout: 2s
       retries: 20
   gateway:
-    image: redis:8-alpine
+    image: "$redis_image"
     entrypoint: ["/bin/sh", "-c", "sleep infinity"]
   linkvirel:
-    image: redis:8-alpine
+    image: "$redis_image"
     entrypoint: ["/bin/sh", "-c", "sleep infinity"]
 volumes:
-  redis-data: {}
+  redis-data:
+    name: "$project_name-target"
 EOF
 chmod 600 "$COMPOSE_FILE"
 
 cat > "$SUBWEB_ENV_FILE" <<EOF
 SHORT_LINKS_ENABLED=true
 SHORTLINK_REDIS_PASSWORD=$redis_password
-REDIS_IMAGE=docker.io/library/redis:8-alpine
-SUBWEB_IMAGE=subweb:drill
+REDIS_IMAGE=$redis_image
+SUBWEB_IMAGE=$gateway_image_id
 EOF
 chmod 600 "$SUBWEB_ENV_FILE"
 
@@ -69,24 +77,24 @@ redis_cli SET drillexpire https://example.com/soon EX 3600 >/dev/null
 
 mkdir -m 700 "$drill_root/backups"
 "$operations_project_root/scripts/operations/backup-links.sh" \
-  --output "$drill_root/backups/one.rdb" >/dev/null
-[ -s "$drill_root/backups/one.rdb" ] || operations_fail 'drill backup is empty.'
-[ -s "$drill_root/backups/one.rdb.sha256" ] || operations_fail 'drill backup checksum is missing.'
-[ -f "$drill_root/backups/one.rdb.keys" ] || operations_fail 'drill backup key count is missing.'
+  --output "$drill_root/backups/one snapshot.rdb" >/dev/null
+[ -s "$drill_root/backups/one snapshot.rdb" ] || operations_fail 'drill backup is empty.'
+[ -s "$drill_root/backups/one snapshot.rdb.sha256" ] || operations_fail 'drill backup checksum is missing.'
+[ -f "$drill_root/backups/one snapshot.rdb.keys" ] || operations_fail 'drill backup key count is missing.'
 if "$operations_project_root/scripts/operations/backup-links.sh" \
-  --output "$drill_root/backups/one.rdb" >/dev/null 2>&1; then
+  --output "$drill_root/backups/one snapshot.rdb" >/dev/null 2>&1; then
   operations_fail 'drill backup overwrote an existing snapshot.'
 fi
 
 redis_cli DEL drillfuture >/dev/null
 "$operations_project_root/scripts/operations/restore-links.sh" \
-  --backup "$drill_root/backups/one.rdb" --confirm-stop-writes >/dev/null
+  --backup "$drill_root/backups/one snapshot.rdb" --confirm-stop-writes >/dev/null
 [ "$(redis_cli GET drillfuture | tr -d '\r')" = 'https://example.com/future' ] \
   || operations_fail 'restore did not recover the deleted link.'
 find "$drill_root/backups" -maxdepth 1 -name 'prerestore-*' -type d | grep -q . \
   || operations_fail 'restore did not keep a prerestore snapshot.'
 
-python3 - "$drill_root/import.db" <<'PY'
+python3 -I - "$drill_root/import.db" <<'PY'
 import sqlite3
 import sys
 import time
