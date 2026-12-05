@@ -170,7 +170,8 @@ exit 23
 
   it('writes the fixed three-domain configuration with private generated secrets', async () => {
     const cwd = await makeDirectory();
-    const result = runConfigure(cwd, baseArgs);
+    const result = runConfigure(cwd, baseArgs, 'test-secret-key\n', { TMPDIR: cwd });
+    expect((await readdir(cwd)).filter((name) => /^(?:subweb-version-lock\.|(?:\.env|versions\.lock\.json)\.lock(?:$|\.candidate\.))/u.test(name))).toEqual([]);
     const envPath = join(cwd, '.env');
     const env = parseEnv(await readFile(envPath, 'utf8'));
     expect(result.status).toBe(0);

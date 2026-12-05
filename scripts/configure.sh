@@ -596,10 +596,11 @@ if [ "$short_links_enabled" = true ]; then
   [ "${#final_short_link_ttl}" -le 9 ] && [ "$final_short_link_ttl" -gt 0 ] && [ "$final_short_link_ttl" -le 315360000 ] \
     || fail 'Final SHORT_LINK_TTL_SECONDS must be between 1 and 315360000.'
   linkvirel_env_file=$(dirname -- "$env_file")/linkvirel.env
-  temporary_linkvirel_env=$linkvirel_env_file.tmp.$$
-  trap 'rm -f "$temporary_linkvirel_env"' 0
-  trap 'rm -f "$temporary_linkvirel_env"; exit 1' HUP INT TERM
-  cat > "$temporary_linkvirel_env" <<EOF
+  [ ! -L "$linkvirel_env_file" ] && [ ! -d "$linkvirel_env_file" ] \
+    || fail 'Linkvirel configuration must be a regular file.'
+  CONFIG_TEMP_FILE=$(mktemp "$linkvirel_env_file.tmp.XXXXXX") \
+    || fail 'Unable to stage Linkvirel configuration.'
+  cat > "$CONFIG_TEMP_FILE" <<EOF
 LINKVIREL_CORS_ENABLED=false
 LINKVIREL_PUBLIC_BASE_URLS='["https://${short_domain}"]'
 LINKVIREL_REDIS_HOST=redis
@@ -616,9 +617,9 @@ LINKVIREL_REDIS_MAX_INFLIGHT=256
 LINKVIREL_MAX_CONCURRENT_REQUESTS=512
 LINKVIREL_LOG_FILTER=warn,linkvirel=info
 EOF
-  chmod 0444 "$temporary_linkvirel_env" || fail 'Unable to protect Linkvirel configuration.'
-  mv "$temporary_linkvirel_env" "$linkvirel_env_file" || fail 'Unable to write Linkvirel configuration.'
-  trap - 0 HUP INT TERM
+  chmod 0444 "$CONFIG_TEMP_FILE" || fail 'Unable to protect Linkvirel configuration.'
+  mv -f "$CONFIG_TEMP_FILE" "$linkvirel_env_file" || fail 'Unable to write Linkvirel configuration.'
+  CONFIG_TEMP_FILE=
 fi
 
 printf 'Deployment configuration written to %s.\n' "$env_file"
