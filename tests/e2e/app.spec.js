@@ -95,6 +95,50 @@ test('converts, copies, and creates a short link through the same-origin adapter
   expect(browserErrors).toEqual([]);
 });
 
+test('copies first and checks the actual conversion URL only when asked', async ({ page }) => {
+  let requests = 0;
+  await page.route('**/conf/config.js', (route) => route.fulfill({
+    contentType: 'application/javascript',
+    body: 'window.config = { apiUrl: "https://api.example.test/" };',
+  }));
+  await page.route('**/sub?*', async (route) => {
+    requests += 1;
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('target')).toBe('surge');
+    expect(params.get('ver')).toBe('6');
+    await route.fulfill({
+      status: requests === 1 ? 400 : 200,
+      contentType: ['application/problem+json', 'text/html', 'text/plain'][requests - 1],
+      body: ['{}', '<p>Sign in</p>', '#!MANAGED-CONFIG example'][requests - 1],
+      headers: { 'access-control-allow-origin': EDITOR_ORIGIN },
+    });
+  });
+  await page.goto('/');
+  await openUrlEditor(page, 'https://subscription.example.test/token');
+  await selectTarget(page, 'Surge 6');
+  await page.getByRole('button', { name: '转换并复制' }).click();
+  await expect(page.getByText(/Surge 6：.*远程配置/)).toBeVisible();
+  await expect(page.getByText(/专用 DNS、ECH 或规则可能丢失/)).toBeVisible();
+  expect(requests).toBe(0);
+  await page.getByRole('button', { name: '检查订阅' }).click();
+  await expect(page.getByText('订阅检查失败（HTTP 400）。')).toBeVisible();
+  await page.getByRole('button', { name: '检查订阅' }).click();
+  await expect(page.getByText('后端未返回预期的配置。')).toBeVisible();
+  await page.getByRole('button', { name: '检查订阅' }).click();
+  await expect(page.getByText('后端已返回配置；请在客户端导入验证。')).toBeVisible();
+  expect(requests).toBe(3);
+  await selectTarget(page, 'Mihomo');
+  await expect(page.getByText('后端已返回配置；请在客户端导入验证。')).toHaveCount(0);
+  await page.locator('[data-edit="api"]').click();
+  await page.getByRole('radio', { name: '自定义后端 API 地址' }).check();
+  await page.locator('#manual-api-url').fill('https://converter.example.test');
+  await page.getByRole('button', { name: '完成' }).click();
+  await page.getByRole('button', { name: '转换并复制' }).click();
+  await expect(page.getByText('自定义后端不在这里检查，请在客户端导入验证。')).toBeVisible();
+  await expect(page.getByRole('button', { name: '检查订阅' })).toHaveCount(0);
+  expect(requests).toBe(3);
+});
+
 test('uses one fixed black editorial surface without a theme control', async ({ page }) => {
   const browserErrors = recordBrowserErrors(page);
   await page.goto('/');

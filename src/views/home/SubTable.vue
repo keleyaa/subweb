@@ -188,7 +188,7 @@
                 type="radio"
                 name="api"
                 :value="apiUrl"
-                :checked="!isShowManualApiUrl && api === apiUrl"
+                :checked="!isCustomApi"
                 @change="selectApi(apiUrl)"
               />
               <span>默认后端 · {{ apiHost }}</span>
@@ -272,6 +272,20 @@
           >
             {{ linkExpanded ? '收起' : '展开' }}
           </button>
+        </div>
+
+        <div v-if="hasCurrentSubscriptionResult" class="import-guide">
+          <p>{{ importHint }}</p>
+          <p>如果服务商已提供同客户端的原生订阅且无需改规则，优先直接导入原链接。用模板重新生成配置时，专用 DNS、ECH 或规则可能丢失。</p>
+          <button
+            v-if="!isCustomApi"
+            type="button"
+            class="textbtn"
+            :disabled="Boolean(checkController)"
+            @click="checkSubscription"
+          >{{ checkController ? '检查中…' : '检查订阅' }}</button>
+          <p v-else>自定义后端不在这里检查，请在客户端导入验证。</p>
+          <p v-if="!isCustomApi" role="status">{{ checkMessage }}</p>
         </div>
 
         <div v-if="requiresManualLink" class="manual">
@@ -364,10 +378,18 @@ import {
   hasCurrentConversionResult,
   hasCurrentShortUrlResult,
   matchesConversionInput,
+  normalizeApi,
   prepareConversion,
 } from './index.js';
 
 const runtimeConfig = resolveRuntimeConfig(window);
+const IMPORT_HINTS = {
+  clash: '在 Mihomo 客户端的配置管理中，从 URL 导入并启用；若结果引用原订阅作为节点源，该源也必须兼容 Mihomo。',
+  singbox: '在 sing-box 客户端中新建远程配置并粘贴链接；版本兼容性以客户端校验为准。',
+  'surge&ver=6': '在 Surge 中从 URL 下载远程配置，再检查并启用。',
+  shadowrocket: '在 Shadowrocket 添加订阅链接；这是节点订阅，不含完整的 DNS、分流规则配置。',
+};
+const CHECK_CONTENT_TYPES = /^(?:application\/(?:json|octet-stream|yaml)|text\/(?:plain|yaml|x-yaml))$/u;
 const ERROR_MESSAGES = {
   missingUrls: '请先输入订阅链接或节点。',
   invalidRuntimeApi: '后端服务配置无效，请检查运行时配置。',
@@ -424,6 +446,8 @@ export default {
       isShowManualApiUrl: false,
       isGeneratingShortUrl: false,
       shortLinkAbortController: null,
+      checkController: null,
+      checkMessage: '',
       shortChallenge: null,
       shortChallengeKey: 0,
       shortStatusMessage: '',
@@ -472,6 +496,12 @@ export default {
     targetAccent() {
       return this.targetOption?.accent || '#d4f25a';
     },
+    importHint() {
+      const step = this.moreConfig.list
+        ? '已选 Node List；不是完整配置，请按客户端的节点列表方式使用。'
+        : IMPORT_HINTS[this.target] ?? '在客户端的远程订阅或配置管理中粘贴链接。';
+      return `${this.targetLabel}：${step}`;
+    },
     remoteLabel() {
       if (!this.remoteConfig) return '后端默认';
       return this.remoteConfigOptions.find((option) => option.value === this.remoteConfig)?.text || hostOf(this.remoteConfig);
@@ -502,7 +532,7 @@ export default {
       return hostOf(this.apiUrl);
     },
     isCustomApi() {
-      return this.isShowManualApiUrl || this.api !== this.apiUrl;
+      return this.isShowManualApiUrl || normalizeApi(this.api) !== normalizeApi(this.apiUrl);
     },
     hasCurrentSubscriptionResult() {
       return hasCurrentConversionResult(this.result, this.conversionInput);
@@ -610,6 +640,9 @@ export default {
       deep: true,
       handler() {
         this.shortLinkAbortController?.abort();
+        this.checkController?.abort();
+        this.checkController = null;
+        this.checkMessage = '';
         if (this.shortChallenge) {
           this.shortChallenge = null;
           this.shortStatusMessage = '';
@@ -629,6 +662,8 @@ export default {
     window.removeEventListener('keydown', this.handleGlobalKeydown);
     if (this.instantTimer !== null) clearTimeout(this.instantTimer);
     this.shortLinkAbortController?.abort();
+    this.checkController?.abort();
+    this.checkController = null;
     this.clearShortRateLimit();
   },
   methods: {
@@ -741,6 +776,42 @@ export default {
         return;
       }
       await this.getSubUrl();
+    },
+    async checkSubscription() {
+      if (!this.hasCurrentSubscriptionResult || this.isCustomApi || this.checkController) return;
+      const controller = new AbortController();
+      this.checkController = controller;
+      this.checkMessage = '';
+      const timeout = setTimeout(() => controller.abort(), 15_000);
+      try {
+        const url = new URL(this.result.subUrl);
+        const localDevelopment = import.meta.env.DEV && url.protocol === 'http:' &&
+          (url.hostname === '127.0.0.1' || url.hostname === 'localhost');
+        const response = await fetch(localDevelopment ? url.pathname + url.search : url.toString(), {
+          cache: 'no-store',
+          credentials: 'omit',
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+          signal: controller.signal,
+        });
+        void response.body?.cancel().catch(() => {});
+        if (this.checkController !== controller) return;
+        const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() ?? '';
+        if (response.status !== 200) {
+          this.checkMessage = `订阅检查失败（HTTP ${response.status}）。`;
+        } else if (!CHECK_CONTENT_TYPES.test(type) || response.headers.get('content-length') === '0') {
+          this.checkMessage = '后端未返回预期的配置。';
+        } else {
+          this.checkMessage = '后端已返回配置；请在客户端导入验证。';
+        }
+      } catch {
+        if (this.checkController === controller) {
+          this.checkMessage = controller.signal.aborted ? '订阅检查超时。' : '无法检查订阅，请检查网络或后端设置。';
+        }
+      } finally {
+        clearTimeout(timeout);
+        if (this.checkController === controller) this.checkController = null;
+      }
     },
     async handleShortUrlAction() {
       if (

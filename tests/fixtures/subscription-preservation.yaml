@@ -1,0 +1,27 @@
+# 合成样例，使用保留地址和测试域名；不得把真实订阅写进此文件。
+dns:
+  enable: true
+  nameserver:
+    - https://resolver-fixture.example.test/dns-query
+  nameserver-policy:
+    '+.private-fixture.example.test': https://resolver-fixture.example.test/dns-query
+proxies:
+  - name: fixture-node
+    type: ss
+    server: 192.0.2.10
+    port: 8388
+    cipher: aes-128-gcm
+    password: synthetic
+  - name: fixture-ech
+    type: vless
+    server: 192.0.2.20
+    port: 443
+    uuid: 01234567-89ab-cdef-0123-456789abcdef
+    tls: true
+    servername: origin.example.test
+    ech-opts:
+      enable: true
+      query-server-name: ech-fixture.example.test
+rules:
+  - DOMAIN-SUFFIX,private-fixture.example.test,DIRECT
+  - MATCH,DIRECT

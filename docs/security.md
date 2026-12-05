@@ -22,6 +22,8 @@ Subweb 不管理公网 TLS。部署者的外层反向代理负责证书、TLS、
 - CONNECT 只允许 `:443`，授权证据一次性使用，连接直接拨打已验证 IP。订阅 egress 与受限 egress 是两个独立监听：短链 Turnstile 校验只能通过受限监听访问 `EGRESS_ALLOWED_HOSTS` 中列出的 hostname，SubConverter 才拥有订阅所需的通用 `:443` 通道。
 - SubConverter 只在内部 egress 网络中运行，不能直接访问公网。
 
+网页的「检查订阅」仅主动请求默认 API，不请求自定义后端，不发送浏览器凭据，不跟随重定向。`GET /sub` 只向配置的 HTTPS APP origin 授予跨域读取权限，不改变出站校验。若外层入口需要浏览器凭据，请用客户端或受信任的本地工具验证。
+
 策略错误必须 fail closed。依赖请求会移除 `Authorization`、`Proxy-Authorization`、`Cookie`、`Origin` 和客户端自带的 `X-Forwarded-*`/`X-Real-IP`，只使用 Gateway 重建的身份头。
 
 ## 短链

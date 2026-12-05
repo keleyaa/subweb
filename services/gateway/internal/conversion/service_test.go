@@ -175,6 +175,45 @@ func TestServiceMountsThroughAPIHostRoute(t *testing.T) {
 	}
 }
 
+func TestClientFormatsThroughGateway(t *testing.T) {
+	for _, tc := range []struct {
+		name, target, version, source string
+		status                        int
+	}{
+		{"Surge 6", "surge", "6", "ss://synthetic", http.StatusOK},
+		{"Surge 4", "surge", "4", "ss://synthetic", http.StatusOK},
+		{"unknown Surge version", "surge", "7", "ss://synthetic", http.StatusBadRequest},
+		{"version 6 is exclusive to Surge", "clash", "6", "ss://synthetic", http.StatusBadRequest},
+		{"Mihomo with a pasted Hysteria 2 node", "clash", "", "hysteria2://test@node.example:443", http.StatusOK},
+		{"unrecognized URI scheme", "clash", "", "unsupported://node.example", http.StatusForbidden},
+		{"Sing-box", "singbox", "", "ss://synthetic", http.StatusOK},
+		{"Shadowrocket", "shadowrocket", "", "ss://synthetic", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := url.Values{"target": {tc.target}, "url": {tc.source}}
+			if tc.version != "" {
+				values.Set("ver", tc.version)
+			}
+			called := false
+			service := newTestService(t, "http://converter.example.test", acceptingPolicy())
+			service.Transport = roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+				called = true
+				if request.URL.Query().Encode() != values.Encode() {
+					t.Fatalf("upstream query = %s, want %s", request.URL.RawQuery, values.Encode())
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/plain"}}, Body: io.NopCloser(strings.NewReader("converted"))}, nil
+			})
+			server := httpapi.NewServer(config.Config{AppDomain: "app.example.test", APIDomain: "api.example.test"}, httpapi.Dependencies{Converter: service})
+			request := httptest.NewRequest(http.MethodGet, "https://api.example.test/sub?"+values.Encode(), nil)
+			response := httptest.NewRecorder()
+			server.Handler.ServeHTTP(response, request)
+			if response.Code != tc.status || called != (tc.status == http.StatusOK) {
+				t.Fatalf("status = %d, upstream called = %t; want status %d", response.Code, called, tc.status)
+			}
+		})
+	}
+}
+
 func TestServiceRejectsPrivateURLBeforeUpstream(t *testing.T) {
 	var upstreamCalls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {

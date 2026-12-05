@@ -41,7 +41,9 @@ chmod 0600 "$default_config_path"
 # verbose request logging or point the default config at a third-party URL.
 # The level stays at info so ordinary conversions are recorded; the log filter
 # redacts addresses and drops the high-frequency health-check probes.
+# 让 Surge 拉取转换结果而不是直接读取可能不是 Surge 格式的源订阅。
 sed -E \
+  -e 's/^[[:space:]]*surge_policy_path[[:space:]]*=.*/surge_policy_path = false/' \
   -e 's/^[[:space:]]*log_level[[:space:]]*=.*/log_level = "info"/' \
   -e 's/^[[:space:]]*print_debug_info[[:space:]]*=.*/print_debug_info = false/' \
   -e "s|^[[:space:]]*default_external_config[[:space:]]*=.*|default_external_config = \"$default_config_path\"|" \
@@ -50,7 +52,7 @@ chmod 0600 "$temporary_pref"
 mv -f "$temporary_pref" "$pref_path"
 trap - EXIT HUP INT TERM
 
-export PREF_PATH=$pref_path
-export SUBWEB_LOG_RUNTIME_DIR=${SUBWEB_LOG_RUNTIME_DIR:-/run/subconverter}
-export SUBWEB_LOG_FILTER=${SUBWEB_LOG_FILTER:-/usr/local/bin/subweb-log-filter.awk}
+export PREF_PATH="$pref_path"
+export SUBWEB_LOG_RUNTIME_DIR="${SUBWEB_LOG_RUNTIME_DIR:-/run/subconverter}"
+export SUBWEB_LOG_FILTER="${SUBWEB_LOG_FILTER:-/usr/local/bin/subweb-log-filter.awk}"
 exec /usr/local/bin/subweb-log-supervisor /usr/local/bin/start-subconverter

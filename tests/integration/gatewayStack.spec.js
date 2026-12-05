@@ -79,6 +79,7 @@ describe('unified Docker Gateway stack entrypoint', () => {
     expect(entrypoint).toContain('default_config_path="$base_path/subweb_default.ini"');
     expect(entrypoint).toContain('clash_rule_base=base/forcerule.yml');
     expect(entrypoint).toContain('default_external_config = \\"$default_config_path\\"');
+    expect(entrypoint).toContain('surge_policy_path = false');
     expect(entrypoint).not.toContain('custom_proxy_group=!!import:');
     expect(entrypoint).not.toContain('default_external_config = ""');
     expect(entrypoint).not.toContain('testingcf.jsdelivr.net');

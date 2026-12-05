@@ -230,7 +230,15 @@ func (handler gatewayHandler) serveAPI(writer http.ResponseWriter, request *http
 		writeStatusProblem(writer, requestID, http.StatusNotFound, "not_found")
 		return
 	}
-	handler.serveDependency(handler.deps.Converter, writer, request, requestID, handler.cfg.APIDomain)
+	origins := request.Header.Values("Origin")
+	converter := http.HandlerFunc(func(response http.ResponseWriter, sanitized *http.Request) {
+		response.Header().Add("Vary", "Origin")
+		if len(origins) == 1 && origins[0] == "https://"+handler.cfg.AppDomain {
+			response.Header().Set("Access-Control-Allow-Origin", origins[0])
+		}
+		handler.deps.Converter.ServeHTTP(response, sanitized)
+	})
+	handler.serveDependency(converter, writer, request, requestID, handler.cfg.APIDomain)
 }
 
 func (handler gatewayHandler) serveApp(writer http.ResponseWriter, request *http.Request, requestID string) {

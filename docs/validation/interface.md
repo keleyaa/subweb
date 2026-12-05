@@ -7,10 +7,11 @@
 真实 Chromium 测试覆盖桌面 `1440 × 900` 与移动 `390 × 844`，并覆盖以下行为：
 
 - 固定黑色单句界面、句子内联、落款和主键帽，无横向溢出；
-- 最新客户端格式（Mihomo、Stash、Surge 6、Quantumult X、Loon、Sing-box、Surfboard、Shadowrocket、v2rayN、v2rayNG、通用分享链接）以及兼容格式；
+- 客户端格式选项（Mihomo、Stash、Surge 6、Quantumult X、Loon、Sing-box、Surfboard、Shadowrocket、v2rayN、v2rayNG、通用分享链接）以及兼容格式；
 - 切换客户端后 `target` 值、句子里的客户端词和键帽颜色同步变化；
 - 订阅输入、远程配置、订阅后端、生成与自动复制；
 - 剪贴板拒绝后的手动复制反馈；
+- 复制不触发转换请求；主动检查区分 HTTP 错误、非配置响应和配置响应，自定义转换后端不参与检查；
 - 同源 `/short-api/links` 短链 POST、Turnstile challenge/retry 与输入变化后的旧结果失效；
 - 编辑区一次只展开一个、`aria-expanded`、Esc 关闭和焦点归还；
 - 高级参数的草稿、保存、重置与状态摘要；
@@ -42,6 +43,25 @@ done
 - Loon：含 `[General]`；
 - Sing-box：JSON 可解析；
 - Shadowrocket / v2rayN / v2rayNG / mixed：Base64 可解码。
+
+## Gateway 与客户端验证
+
+`npm run verify:integration` 通过真实 Gateway 和锁定后端各请求 Mihomo、Surge 6、Sing-box、Shadowrocket 两次，检查输出、用返回的 Surge 受管 URL（含 `ver=6`）重新拉取，并验证直接粘贴 Hysteria 2 节点。重复请求验证 HTTP 拉取链路，不等同于客户端自动刷新。
+
+| 客户端 | 当前实测范围 |
+| --- | --- |
+| Mihomo | `v1.19.32` 原生 `-t` 校验通过，包括 Hysteria 2 样例。 |
+| Sing-box | 官方 `1.14.7` 与 `1.15.0-alpha.16` 的 `sing-box check` 通过；后者对模板的 TUN `stack` 字段有弃用警告。 |
+| Surge 6 | 通过 Gateway 得到含预期节点与受管刷新 URL 的配置；另用隔离远程样例确认不再直接使用源订阅的 `policy-path`。尚未在 Surge 6 应用实际导入与刷新。 |
+| Shadowrocket | 节点订阅解码后包含预期节点；不是完整配置，尚未在应用实际导入与刷新。 |
+
+### 原配置保留边界
+
+用[合成 Mihomo 配置](../../tests/fixtures/subscription-preservation.yaml)在无公网网络的容器内通过 loopback 提供订阅，运行锁定的 `SubConverter-Extended v1.11.12`。`clash&list=true` 提取节点时保留了样例 VLESS 节点的 ECH 查询名；Sing-box 和 Shadowrocket 的输出保留了该节点但未保留其 ECH 参数；Surge 6 的样例输出包含 Shadowsocks 节点、未包含该 VLESS 节点。四种输出均未保留样例的源 DNS 策略。此测试只检查配置字段，不测试 ECH 握手或私有 DNS 实际连通性。
+
+用 `v1.11.14` 对同一份样例做隔离对照，四种输出的 DNS 和 ECH 保留结果未变；此次不更新生产版本锁。
+
+默认 Mihomo 完整配置可能引用源 URL 作为节点来源，该 URL 仍须支持 Mihomo。需要原始 DNS、ECH 和规则且无需修改配置时，直接把服务商提供的同格式原订阅导入客户端，不重新生成。
 
 ## 人工检查
 

@@ -19,6 +19,10 @@ export default defineConfig({
   plugins: [vue()],
   server: {
     proxy: {
+      '^/sub(?:\\?|$)': {
+        target: `http://127.0.0.1:${localGatewayPort}`,
+        headers: { host: 'api.local.test' },
+      },
       '/short-api': {
         target: `http://127.0.0.1:${localGatewayPort}`,
         changeOrigin: false,

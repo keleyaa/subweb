@@ -187,5 +187,52 @@ assert_services_healthy gateway subconverter
 assert_status "$(request app.test GET /healthz)" 200 'disabled profile health check'
 assert_status "$(request app.test GET /short-api/links)" 404 'disabled profile short-link route'
 
+printf '%s\n' 'unified stack: conversion and repeat retrieval'
+node_fixture='ss://YWVzLTEyOC1nY206c3ludGhldGlj@192.0.2.10:8388#fixture-node'
+for attempt in initial refresh; do
+  for target in clash 'surge&ver=6' singbox shadowrocket; do
+    format=${target%%&*}
+    if [ "$format:$attempt" = surge:refresh ]; then
+      surge_refresh=$(node -e '
+const fs = require("node:fs");
+const [, address] = fs.readFileSync(process.argv[1], "utf8").split("\n", 1)[0].split(/\s+/u);
+const url = new URL(address);
+if (url.origin !== "https://api.app.test" || url.pathname !== "/sub") process.exit(1);
+process.stdout.write(url.pathname + url.search);
+' "$temporary_directory/surge-initial") || fail 'invalid Surge refresh URL.'
+      assert_status "$(request api.app.test GET "$surge_refresh")" 200 'Surge managed refresh'
+    else
+      assert_status "$(request api.app.test GET "/sub?target=$target" --get --data-urlencode "url=$node_fixture")" \
+        200 "$format $attempt"
+    fi
+    mv "$temporary_directory/body" "$temporary_directory/$format-$attempt"
+  done
+done
+assert_status "$(request api.app.test GET '/sub?target=clash' --get \
+  --data-urlencode 'url=hysteria2://synthetic@192.0.2.20:443?sni=hy2.example.test#fixture-hy2')" 200 'Hysteria 2 node'
+grep -E 'name: fixture-hy2.*type: hysteria2' "$temporary_directory/body" >/dev/null || fail 'Hysteria 2 node missing from Mihomo output.'
+# shellcheck disable=SC2016
+node -e '
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const dir = process.argv[1];
+for (const attempt of ["initial", "refresh"]) {
+  const read = (format) => fs.readFileSync(`${dir}/${format}-${attempt}`, "utf8");
+  assert.match(read("clash"), /^proxies:[\s\S]+name: fixture-node/m);
+  const surge = read("surge");
+  const header = surge.split("\n", 1)[0];
+  const [, url] = header.split(/\s+/u);
+  assert.match(header, /^#!MANAGED-CONFIG /u);
+  const refresh = new URL(url);
+  assert.equal(refresh.origin + refresh.pathname, "https://api.app.test/sub");
+  assert.equal(refresh.searchParams.get("target"), "surge");
+  assert.equal(refresh.searchParams.get("ver"), "6");
+  assert.equal(refresh.searchParams.get("url"), process.argv[2]);
+  assert.match(surge, /^fixture-node = ss, 192\.0\.2\.10, 8388,/m);
+  assert.ok(JSON.parse(read("singbox")).outbounds.some(({ type, tag }) => type === "shadowsocks" && tag === "fixture-node"));
+  assert.equal(Buffer.from(read("shadowrocket").trim(), "base64").toString("utf8").trim(), process.argv[2]);
+}
+' "$temporary_directory" "$node_fixture" || fail 'unexpected conversion output.'
+
 docker compose down --volumes --remove-orphans >/dev/null
 printf '%s\n' 'Unified production stack verification passed.'

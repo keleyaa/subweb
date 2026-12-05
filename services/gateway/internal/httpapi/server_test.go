@@ -575,6 +575,28 @@ func testConfig() config.Config {
 	}
 }
 
+func TestConversionBrowserOrigin(t *testing.T) {
+	server := NewServer(config.Config{AppDomain: "app.example.test", APIDomain: "api.example.test"}, Dependencies{
+		Converter: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Origin") != "" {
+				t.Fatal("converter received browser origin")
+			}
+			w.WriteHeader(http.StatusBadRequest)
+		}),
+	})
+	for _, origin := range []string{"https://app.example.test", "https://app.example.test.evil.test", "http://app.example.test", "null", ""} {
+		response := serveRequest(t, server, http.MethodGet, "api.example.test", "/sub", map[string]string{"Origin": origin})
+		want := ""
+		if origin == "https://app.example.test" {
+			want = origin
+		}
+		if response.Code != http.StatusBadRequest || response.Header().Get("Access-Control-Allow-Origin") != want ||
+			response.Header().Get("Access-Control-Allow-Credentials") != "" || response.Header().Get("Vary") != "Origin" {
+			t.Errorf("origin = %q: status = %d, headers = %v", origin, response.Code, response.Header())
+		}
+	}
+}
+
 func serveRequest(t *testing.T, server *http.Server, method, host, path string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	request := httptest.NewRequest(method, "http://gateway.test"+path, nil)

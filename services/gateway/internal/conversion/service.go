@@ -33,7 +33,7 @@ var (
 	}
 	allowedNodeSchemes = map[string]struct{}{
 		"ss": {}, "ssr": {}, "ssd": {}, "vmess": {}, "vless": {},
-		"trojan": {}, "socks": {}, "socks5": {},
+		"trojan": {}, "socks": {}, "socks5": {}, "hysteria2": {},
 	}
 	targetPattern = regexp.MustCompile(`^[A-Za-z0-9&=_-]+$`)
 )
@@ -181,7 +181,7 @@ func (service *Service) validateQuery(ctx context.Context, values url.Values) er
 	if target == "" || len(target) > maxTargetLength || !targetPattern.MatchString(target) {
 		return policy.PolicyError{Code: "invalid_target", Status: http.StatusBadRequest}
 	}
-	if version := values.Get("ver"); version != "" && version != "2" && version != "3" && version != "4" {
+	if version := values.Get("ver"); version != "" && version != "2" && version != "3" && version != "4" && !(target == "surge" && version == "6") {
 		return policy.PolicyError{Code: "invalid_request", Status: http.StatusBadRequest}
 	}
 	if err := service.validateSubscriptionURLs(ctx, values.Get("url")); err != nil {

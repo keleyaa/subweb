@@ -227,6 +227,7 @@ export {
   hasCurrentConversionResult,
   hasCurrentShortUrlResult,
   matchesConversionInput,
+  normalizeApi,
   prepareConversion,
   regexCheck,
 };

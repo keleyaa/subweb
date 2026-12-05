@@ -30,7 +30,7 @@ SubConverter 的 `MANAGED_CONFIG_PREFIX` 指向 Gateway 的 API URL。启动 ent
 
 兼容项为 `clashr`、`quan` 与 `surge&ver=4`。`ss`、`ssr`、`v2ray`、`vless`、`trojan`、`hysteria2` 属于协议专用 target：订阅中没有对应协议时后端返回 `400`，因此不作为普通客户端格式暴露。
 
-Surge 必须保留 `target=surge&ver=6` 的两个参数，不能把整个值编码成 `surge%26ver%3D6`。
+Surge 必须保留 `target=surge&ver=6` 的两个参数，不能把整个值编码成 `surge%26ver%3D6`。入口脚本禁用 `surge_policy_path`，远程源由后端解析，避免把非 Surge 格式的源 URL 直接交给 Surge。客户端仍通过受管配置 URL 拉取转换结果。
 
 ## 权限
 
