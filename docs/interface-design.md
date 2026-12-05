@@ -23,7 +23,7 @@
 
 ## 客户端与配色
 
-每个最新客户端有自己的颜色。颜色同时出现在客户端选项前的圆点、句子里的客户端词和主按钮键帽上，因此“换客户端”是一次可见的整体换色。
+每个常用输出格式有自己的颜色。颜色同时出现在客户端选项前的圆点、句子里的客户端词和主按钮键帽上，因此“换客户端”是一次可见的整体换色。
 
 | 客户端 | `target` | 颜色 |
 |---|---|---|
@@ -40,7 +40,7 @@
 | 通用分享链接 | `mixed` | `#cfcdc5` |
 
 - 常用 6 种直接显示：Mihomo、Stash、Surge 6、Quantumult X、Loon、Sing-box。
-- 其余最新格式和兼容格式在下方展开：Surfboard、Shadowrocket、v2rayN、v2rayNG、通用分享链接，以及 ClashR、Quantumult、Surge 4。
+- 其余格式和兼容格式在下方展开：Surfboard、Shadowrocket、v2rayN、v2rayNG、通用分享链接，以及 ClashR、Quantumult、Surge 4。
 - 不再提供 `ss`、`ssr`、`v2ray`、`vless`、`trojan`、`hysteria2` 这类协议专用 target：订阅里没有对应协议时后端会返回 `400`，与“转换出来必须能导入”冲突。
 - 所有 target 直接拼进 `target=`，Surge 保留 `target=surge&ver=6` 的两个参数，不能再整体编码成 `surge%26ver%3D6`。
 

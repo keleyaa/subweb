@@ -9,7 +9,7 @@
 ./scripts/subweb.sh down
 ```
 
-外部 TLS 反向代理不属于 Compose 运行时，只把保留 Host 的请求转发到 Gateway loopback 端口。`status` 通过 Compose 健康检查确认服务状态。短链启用与关闭都是受支持的 profile，两者都只运行 `gateway` 与 `subconverter`。只有 Gateway 应有宿主机端口。
+外部 TLS 反向代理不属于 Compose 运行时，只把保留 Host 的请求转发到 Gateway loopback 端口。`status` 通过 Compose 健康检查确认服务状态。短链启用与关闭都是受支持的 profile，启用时另运行 `linkvirel` 和 `redis`，关闭时仅运行 `gateway` 与 `subconverter`。只有 Gateway 应有宿主机端口。
 
 ## 日志
 
@@ -18,13 +18,13 @@
 | 服务 | 默认级别 | 说明 |
 | --- | --- | --- |
 | `gateway` | `info`（`LOG_LEVEL`） | 访问日志只记录路由类别，不记录 Query、订阅 URL、原始 IP 或完整短码 |
-| `subconverter` | `warning` | 保留首条可恢复出站错误，连续相同错误折叠为计数摘要 |
+| `subconverter` | `info`（入口脚本生成） | 保留首条可恢复出站错误，连续相同错误折叠为计数摘要 |
 
-需要更少输出时把 `LOG_LEVEL` 调到 `warn` 或 `error`，访问日志会一并关闭。访问日志运行在 `info` 且不受限流保护：限流只作用于 `/sub` 与短链创建，静态资源、`404` 和外站 Host 请求都能写日志，因此未认证洪水可以在 `10m × 3` 轮转窗口内挤掉较早的记录。
+需要更少输出时把 `LOG_LEVEL` 调到 `warn` 或 `error`，访问日志会一并关闭。访问日志运行在 `info` 且不受限流保护：业务限流覆盖 `/sub`、短链创建和短码解析，静态资源、`404` 和外站 Host 请求都能写日志，因此未认证洪水可以在 `10m × 3` 轮转窗口内挤掉较早的记录。
 
 ## 数据与备份
 
-短链映射与到期时间保存在 Linkvirel 的 Redis DB `0` 中，数据落在 `redis-data` 命名卷（AOF + 每小时 RDB）。只备份短链数据，不备份转换 URL 或转换结果。
+短链映射与到期时间保存在 Linkvirel 的 Redis DB `0` 中，数据落在 `redis-data` 命名卷（AOF；另可生成 RDB 快照）。只备份短链数据，不备份转换 URL 或转换结果。
 
 ```sh
 ./scripts/subweb.sh backup --output /absolute/path/links-$(date -u +%Y%m%dT%H%M%SZ).rdb
@@ -33,9 +33,9 @@
   --confirm-stop-writes
 ```
 
-- 备份通过 `redis-cli --rdb -` 在运行中的 Redis 上生成一致性快照，并用 `redis-check-rdb` 校验；输出文件不可覆盖，同时生成 `.sha256` 与 `.keys`。
-- 恢复要求短链启用、备份路径是绝对路径的普通 RDB 文件，并显式确认停止写入；恢复前会把当前卷复制到 `prerestore-<时间戳>`，失败时自动回卷。
-- 恢复会停止 Gateway、SubConverter 与 Redis，把 RDB 装回 `redis-data` 卷并清掉 AOF，再启动并等待健康检查通过。
+- 备份通过 `redis-cli --rdb -` 在运行中的 Redis 上生成一致性快照，并用 `redis-check-rdb` 校验；输出文件不可覆盖，同时生成 `.sha256` 与 `.keys`；输出目录须是权限受限的已存在目录。
+- 恢复要求短链启用、备份路径是绝对路径的普通 RDB 文件，并显式确认停止写入。执行前先核对目标 Compose 项目的 Redis 卷并保存独立备份。恢复只接受该项目现有 Redis 容器实际挂载的命名卷；如已执行 `down`、容器不存在，先确认目标与旧卷并重建项目容器，再恢复；恢复脚本会额外保留 `prerestore-<时间戳>` 快照，失败后先检查当前卷和容器状态。
+- 恢复会停止 Gateway、Linkvirel 与 Redis，加载 RDB、重建 AOF，再等待服务健康。
 - 普通 `./scripts/subweb.sh down` 只停止容器，不删除命名 volume。不要把删除 volume 作为首次故障排查步骤。
 
 ## 故障排查
@@ -49,4 +49,12 @@
 
 ## 验证
 
-`./scripts/verify-unified-stack.sh` 使用真实锁定镜像覆盖：两服务拓扑、三 Host 路由、短链创建/解析/过期、Gateway 重启后的持久化、日志密钥泄漏检查，以及 disabled profile。MyUrls 已从运行时移除。从 v1.2.0 升级用 `import-sqlite-links.sh --db <links.db> --confirm-stop-writes`；从更早的 Redis 栈升级用 `migrate-to-linkvirel.sh --rdb <旧 RDB> --confirm-stop-writes`。回滚与再前滚见 [回滚到 v1.2.0](rollback-v1.md)。
+灾备演练只在没有业务实例的本机 Docker 环境运行，使用锁定 Redis 和预先构建的本地 Gateway 镜像：
+
+```sh
+docker build -t subweb:drill .
+SUBWEB_DRILL_ISOLATED=1 ./scripts/operations/verify-links-drill.sh
+```
+
+
+`./scripts/verify-unified-stack.sh` 使用真实锁定镜像覆盖：四服务短链拓扑、三 Host 路由、短链创建/解析/过期、Gateway 重启后的持久化、日志密钥泄漏检查，以及两服务关闭短链模式下的转换和刷新。MyUrls 已从运行时移除。从 v1.2.0 升级用 `import-sqlite-links.sh --db <links.db> --confirm-stop-writes`；从更早的 Redis 栈升级用 `migrate-to-linkvirel.sh --rdb <旧 RDB> --confirm-stop-writes`。回滚与再前滚见 [回滚到 v1.2.0](rollback-v1.md)。

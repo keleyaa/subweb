@@ -29,7 +29,7 @@
 
 在首次安装向导中，只有选择启用短链才会询问 SHORT 域名和 `--turnstile-site-key` 对应的 Site Key；确认部署后，既有交互式流程会隐藏提示输入 Secret Key，并将两者写入根目录 `.env`（权限 `0600`）。CI 或非交互环境使用 `--turnstile-secret-key-stdin` 通过标准输入传入 Secret Key。Site Key 会出现在前端运行时配置中，Secret Key 只能保留在服务端，不能提交到 Git、写入镜像或放入日志。
 
-短链由 Gateway 内嵌实现：创建返回的地址固定为 `https://${SHORT_DOMAIN}/<code>`，Turnstile 校验固定使用 `APP_DOMAIN` 作为 hostname。映射与到期时间由 Linkvirel 存储于 Redis DB `0`，Gateway 仍按 Host 隔离路由，不给 SHORT Host 暴露创建或管理 API。
+Gateway 负责短链路由与校验，Linkvirel 负责存储：创建返回的地址固定为 `https://${SHORT_DOMAIN}/<code>`，Turnstile 校验固定使用 `APP_DOMAIN` 作为 hostname。映射与到期时间由 Linkvirel 存储于 Redis DB `0`，Gateway 仍按 Host 隔离路由，不给 SHORT Host 暴露创建或管理 API。
 
 ## Gateway 策略
 
@@ -71,7 +71,7 @@ Gateway 运行两个内部 CONNECT 监听，二者都不发布宿主机端口：
 
 ## 代理与镜像
 
-`TRUSTED_PROXY_CIDR` 只应配置外层反向代理的确切来源 CIDR。没有可信代理时不要填写；`configure.sh` 入口当前只接受 IPv4 CIDR。Gateway 仅在 socket peer 命中该 CIDR 时信任 `X-Forwarded-For`/`X-Real-IP`；可信链从右向左取首个非可信地址作为限流和上游身份，其他连接始终使用 socket peer。因此外层代理后未配置该项时，所有请求共享同一个 socket peer 身份，`CONVERSION_MAX_CONCURRENCY_PER_IP` 会取代 `CONVERSION_MAX_CONCURRENCY` 成为实际并发上限（默认 `2`）。`scripts/runtime-image-contract.mjs` 先校验 [版本锁](../deploy/versions.lock.json)，再生成 `LINKVIREL_IMAGE`、`REDIS_IMAGE` 与 `SUBCONVERTER_IMAGE`；Compose 只接受这些受管值，不接受手工覆盖。`SUBWEB_IMAGE` 是单独的 Gateway release 输入：自动化可通过 `--version vX.Y.Z` 仅通过 GHCR 解析其不可变 manifest digest。`--image` 是直接传入的、与 registry 无关的不可变 digest 镜像输入；Docker Hub 与 GHCR 的 release digest 是等价的直接来源，例如 `--image ghcr.io/keleyaa/subweb@sha256:<digest>`。`--version` 与 `--image` 互斥，运行时不保存发布版本 tag，`--image` 不接收 `latest` 或发布版本 tag。回滚 Gateway 时保持 `redis-data` 卷不变；跨大版本回滚需用 `migrate-to-linkvirel.sh` 重新装回 RDB。
+`TRUSTED_PROXY_CIDR` 只应配置外层反向代理的确切来源 CIDR。没有可信代理时不要填写；`configure.sh` 入口当前只接受 IPv4 CIDR。Gateway 仅在 socket peer 命中该 CIDR 时信任 `X-Forwarded-For`/`X-Real-IP`；可信链从右向左取首个非可信地址作为限流和上游身份，其他连接始终使用 socket peer。因此外层代理后未配置该项时，所有请求共享同一个 socket peer 身份，`CONVERSION_MAX_CONCURRENCY_PER_IP` 会取代 `CONVERSION_MAX_CONCURRENCY` 成为实际并发上限（默认 `2`）。`scripts/runtime-image-contract.mjs` 先校验 [版本锁](../deploy/versions.lock.json)，再生成 `LINKVIREL_IMAGE`、`REDIS_IMAGE` 与 `SUBCONVERTER_IMAGE`；Compose 只接受这些受管值，不接受手工覆盖。`SUBWEB_IMAGE` 是单独的 Gateway release 输入：自动化可通过 `--version vX.Y.Z` 仅通过 GHCR 解析其不可变 manifest digest。`--image` 是直接传入的、与 registry 无关的不可变 digest 镜像输入；Docker Hub 与 GHCR 的 release digest 是等价的直接来源，例如 `--image ghcr.io/keleyaa/subweb@sha256:<digest>`。`--version` 与 `--image` 互斥，运行时不保存发布版本 tag，`--image` 不接收 `latest` 或发布版本 tag。回滚 Gateway 时保持 `redis-data` 卷不变；从 v3 回滚到 v1.2.0 属于跨存储迁移，参见[回滚与再前滚](rollback-v1.md)。
 
 ## 运行时前端配置
 

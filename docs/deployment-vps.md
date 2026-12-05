@@ -2,6 +2,8 @@
 
 本页定义主机层部署合同。应用仍由仓库的 `scripts/subweb.sh` 和锁定的 Compose/release 合同负责；systemd 不实现第二套部署逻辑。支持 Debian 12 和 Ubuntu 24.04 LTS，使用 systemd、Docker Engine 27+、Docker Compose v2 和外部 Nginx。TLS、DNS、SSH、主机防火墙和证书续期属于管理员职责。
 
+> **已知限制：**当前 systemd unit 禁止写安装根目录，但应用与备份入口需要在 `.env` 同级创建锁；启用短链的 release 切换也需要核对部署生成的 `linkvirel.env`。这条主机安装路径尚未通过当前版本的 Linux 实机验收。优先使用 [Docker 部署](deployment-docker.md)，不要为绕过锁错误而放宽整个安装目录权限。
+
 ## 主机布局和权限
 
 - `/opt/subweb`：经过审查的 release checkout，由 `root:subweb` 持有，目录 `0750`。
@@ -22,7 +24,7 @@ sudo /opt/subweb/scripts/vps/check-host.sh
 
 ## systemd 生命周期
 
-`subweb.service` 是唯一的应用 owner：它作为 root-owned systemd 编排边界调用 `/opt/subweb/scripts/subweb.sh up` 和 `down`，启动失败最多按 systemd 的 `StartLimitBurst=3` 保护，不会执行 `down --volumes`。普通停止、重启和升级均保留 `links-data` 命名卷。systemd 管理命令：
+`subweb.service` 是唯一的应用 owner：它作为 root-owned systemd 编排边界调用 `/opt/subweb/scripts/subweb.sh up` 和 `down`，启动失败最多按 systemd 的 `StartLimitBurst=3` 保护，不会执行 `down --volumes`。普通停止、重启和升级均保留 `redis-data` 命名卷。systemd 管理命令：
 
 ```sh
 sudo systemctl enable --now subweb.service
@@ -43,11 +45,11 @@ sudo systemctl start subweb.service
 sudo sh -c 'cd /opt/subweb && npm run verify:integration'
 ```
 
-若新版本启动失败，保留旧 checkout 和 `links-data` 卷，停止服务并把 `/opt/subweb` 恢复到上一个已验证 release；不要删除 volume 或覆盖数据库文件。`subweb.sh upgrade` 的失败输出必须先被记录，再按 [维护与验证](maintenance.md) 的恢复边界处理。
+若新版本启动失败，保留旧 checkout 和 `redis-data` 卷，停止服务并把 `/opt/subweb` 恢复到上一个已验证 release；不要删除 volume 或覆盖数据库文件。`subweb.sh upgrade` 的失败输出必须先被记录，再按 [维护与验证](maintenance.md) 的恢复边界处理。
 
 ## 备份和恢复验证
 
-备份使用 `subweb.sh backup` 生成 SQLite 一致性快照，然后必须满足以下至少一个条件后才允许 retention 删除旧备份：
+备份使用 `subweb.sh backup` 生成 Redis RDB 一致性快照（定时备份沿用 `.db` 或 `.db.age` 文件名，不代表 SQLite），然后必须满足以下至少一个条件后才允许 retention 删除旧备份：
 
 1. 配置 `AGE_RECIPIENT`，在保留前把备份加密；或
 2. 配置已挂载的 `BACKUP_REMOTE_MOUNT`，并且 `BACKUP_DIRECTORY` 位于该挂载点下；两个路径都必须位于 systemd 允许写入的 `/var/lib/subweb-backups` 或 `/mnt/subweb-backups` 目录树内。
@@ -60,7 +62,7 @@ sudoedit /etc/subweb/backup.env
 sudo install -d -o subweb -g subweb -m 0700 /var/lib/subweb-backups
 ```
 
-`subweb-backup.timer` 每日 03:15 运行，带 15 分钟随机延迟；`subweb-backup-verify.timer` 每月第一个星期日 04:15 在隔离 Docker 容器中校验最新数据库快照（`gateway --verify-links` 完整性检查），若备份加密则先使用 `AGE_IDENTITY_FILE` 解密到临时文件。两者均设置 `Persistent=true`，主机离线后会在恢复时补跑。
+`subweb-backup.timer` 每日 03:15 运行，带 15 分钟随机延迟；`subweb-backup-verify.timer` 每月第一个星期日 04:15 在隔离 Docker 容器中校验最新数据库快照（`redis-check-rdb` 完整性检查），若备份加密则先使用 `AGE_IDENTITY_FILE` 解密到临时文件。两者均设置 `Persistent=true`，主机离线后会在恢复时补跑。
 
 ```sh
 sudo systemctl enable --now subweb-backup.timer subweb-backup-verify.timer
@@ -69,7 +71,7 @@ sudo systemctl start subweb-backup-verify.service
 sudo journalctl -u subweb-backup.service -u subweb-backup-verify.service --since today --no-pager
 ```
 
-恢复演练是非破坏性的数据库完整性验证；真正恢复生产数据仍需显式停止写入并运行：
+定时验证只检查快照，不写生产卷。真正恢复前，确认目标 Compose 项目与 `redis-data` 卷、校验快照并保留当前备份；`.db.age` 须先在受限目录中解密。生产写入停止需要单独确认：
 
 ```sh
 sudo /opt/subweb/scripts/subweb.sh restore \
@@ -77,7 +79,7 @@ sudo /opt/subweb/scripts/subweb.sh restore \
   --confirm-stop-writes
 ```
 
-恢复前保留当前数据库快照，恢复失败时使用脚本保留的恢复前快照回滚。任何删除 volume 的操作都是独立的、人工确认的灾备动作，不属于 systemd、定时备份或升级流程。
+恢复脚本保留恢复前卷快照。若恢复报错，先确认当前数据与容器状态，不要假定已经自动回滚。任何删除 volume 的操作都是独立的、人工确认的灾备动作，不属于 systemd、定时备份或升级流程。
 
 ## 日志、磁盘和外部 TLS
 

@@ -6,7 +6,7 @@
 
 发布、回滚和升级必须使用 [`deploy/versions.lock.json`](../deploy/versions.lock.json) 中记录的外部依赖源 commit、OCI tag、manifest digest 和平台 digest。`scripts/runtime-image-contract.mjs` 是锁定外部镜像值和完整 release rollback runtime image 列表的唯一生成入口，Compose、部署和 release workflow 共同调用它。Gateway 发布工作流在推送 `vX.Y.Z` Git tag 时自动触发，也支持手动输入已有 tag 补跑，并同时推送 Docker Hub 与 GHCR；`docker.io/keleyaa/subweb` 和 `ghcr.io/keleyaa/subweb` 是等价来源，生产部署使用该发布证据中的不可变多平台 manifest digest。Git tag 是产品版本的唯一来源；`package.json` 仅描述 Node 工具链，不参与决定发布版本。不要使用 `latest`、产品版本标签或其他可变 tag 作为部署依据，也不要手工拼接外部镜像 digest。
 
-发布工作流中的镜像扫描固定 trivy `v0.76.0`，与本地 `npm run verify:release` 使用的版本一致；不要依赖 `aquasecurity/trivy-action` 的默认版本。固定版本的目的不是改变扫描结论：锁定 digest 在该版本前后报告同样的结果，固定只是让结论可复现、与本地验证使用同一漏洞库和检测逻辑，避免一次无关的扫描器升级决定发布范围。
+发布工作流中的镜像扫描固定 trivy `v0.76.0`，与本地 `npm run verify:release` 使用的版本一致；不要依赖 `aquasecurity/trivy-action` 的默认版本。固定版本的目的不是改变扫描结论：锁定 digest 在该版本前后报告同样的结果，固定只是让结论可复现、与本地验证使用相同扫描器版本；漏洞库会更新，结果仍需以当次扫描为准，避免一次无关的扫描器升级决定发布范围。
 
 ## 发布前门禁
 
@@ -26,30 +26,23 @@ GitHub package publish job 需要 `packages: write` 权限。发布工作流必�
 
 ## 备份与升级顺序
 
-1. 运行 `npm run verify:integration` 完成两服务往返 smoke、短链持久化与过期验证。
+1. 运行 `npm run verify:integration` 完成四服务的短链往返、两服务 profile 的转换 smoke、短链持久化与过期验证。
 2. 记录 `git status --short`、当前镜像 digest 和 `./scripts/subweb.sh status`。
-3. 使用 `./scripts/subweb.sh backup --output /absolute/path/backup.db` 保存短链数据。
-4. 通过 `./scripts/subweb.sh upgrade` 按当前 `.env` 的 release 镜像引用拉取 Gateway，并按版本锁拉取 SubConverter 镜像，然后等待健康检查。升级入口会先校验 Compose/版本锁合同，并在启动后比对镜像自带与运行卷中的 `pref.example.toml`；Docker 只在命名卷为空时才从镜像播种 `/base`，因此 SubConverter 版本变化后必须删除 `subconverter-runtime` 卷再启动，否则容器会继续使用旧版本的偏好模板，脚本会以非零退出并打印该步骤。
-
-```sh
-docker compose -f compose.yaml down
-docker volume rm subweb_subconverter-runtime
-./scripts/subweb.sh up
-```
-
-任何一次 SubConverter 镜像变更后都可以单独执行 `npm run verify:subconverter-runtime` 复核运行卷与镜像是否一致。
+3. 使用 `./scripts/subweb.sh backup --output /absolute/path/backup.rdb` 保存短链数据。
+4. 通过 `./scripts/subweb.sh upgrade` 按当前 `.env` 的 release 镜像引用拉取 Gateway，并按所选模式的版本锁拉取外部服务镜像，然后等待健康检查。升级入口会先校验 Compose/版本锁合同，并在启动后比对镜像自带与运行卷中的 `pref.example.toml`；Docker 只在命名卷为空时才从镜像播种 `/base`，若发现模板漂移，按 [SubConverter 运行时说明](../deploy/subconverter/README.md#镜像升级) 处理。删除卷不是常规升级步骤，先核对挂载和需要保留的配置。
+   任何一次 SubConverter 镜像变更后都可以单独执行 `npm run verify:subconverter-runtime` 复核运行卷与镜像是否一致。
 5. 运行 `npm run verify:integration`，确认业务 smoke 和重启路径。
 6. 失败时停止继续发布，保留当前 RDB 和日志，并按版本锁生成的 rollback manifest 回滚完整 runtime image 集合。
 
-短链启用与关闭都只升级 Gateway 与 SubConverter。短链数据在 `redis-data` 卷内，升级不会重建该卷；回滚 Gateway 镜像时使用兼容的数据库 schema（当前为 1），不要把数据库文件挂载给旧版本。
+启用短链时同时核对 Linkvirel 和 Redis；关闭短链时仅运行 Gateway 与 SubConverter。常规升级保留 `redis-data` 卷。回滚到 SQLite 版本前须按[跨版本迁移](rollback-v1.md)处理数据。
 
 ## 仓库卫生
 
-以下路径是本地或生成数据，不应提交：`.env`、`.runtime/`、`dist/`、`test-results/`、`playwright-report/`、临时 RDB 和 Docker build 输出。提交前检查 staged diff、文件权限和敏感字段；不要执行 `cat .env`。文档变化必须通过 `npm run verify:docs`、Compose/version-lock/readiness gates 与 `git diff --check`。
+以下路径是本地或生成数据，不应提交：`.env`、`linkvirel.env`、`.runtime/`、`.mcp.json`、`.multiagents/`、`dist/`、`test-results/`、`playwright-report/`、数据库快照和 Docker 构建输出。提交前检查 staged diff、文件权限和敏感字段；不要执行 `cat .env`。文档变化必须通过 `npm run verify:docs`、Compose/version-lock/readiness gates 与 `git diff --check`。
 
 ## 依赖来源
 
-第三方来源和锁定证据见 [第三方来源](third-party-sources.md)。SubConverter 的运行时权限、相对路径和本地 default config 要求见 [SubConverter 容器契约](../deploy/subconverter/README.md)。短链实现与数据库 schema 属于 Gateway 自身，升级 Gateway 时保持 `redis-data` 卷不变。
+第三方来源和锁定证据见 [第三方来源](third-party-sources.md)。SubConverter 的运行时权限、相对路径和本地 default config 要求见 [SubConverter 容器契约](../deploy/subconverter/README.md)。短链持久化由 Linkvirel 和 Redis 管理，Gateway 升级不需要替换 `redis-data` 卷。
 
 ## 镜像发布
 

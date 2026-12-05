@@ -24,7 +24,7 @@ trap 'rm -f "$temporary_pref"' EXIT HUP INT TERM
 }
 
 # Subweb ships its own default external config instead of the image examples:
-# SubConverter v1.9.x rejects the bundled example because of its
+# The locked SubConverter rejects the bundled example because of its
 # `!!import:snippets/...` line, and an empty value falls back to the program's
 # remote Custom_OpenClash_Rules URL. The generated file keeps only the local
 # rule base, so no conversion depends on a third-party remote config.

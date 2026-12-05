@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 export const requiredDocuments = [
   'README.md',
+  'docs/README.md',
+  'docs/architecture-prd.md',
   'docs/architecture.md',
   'docs/deployment-integration-baseline.md',
   'docs/configuration.md',
@@ -21,6 +23,8 @@ export const requiredDocuments = [
   'docs/validation/docker-integration.md',
   'docs/validation/local-dev.md',
   'docs/validation/interface.md',
+  'docs/rollback-v1.md',
+  'docs/validation/linkvirel-spike.md',
   'deploy/subconverter/README.md',
 ];
 
@@ -93,7 +97,7 @@ export function verifyDocs({ root }) {
     ['docs/configuration.md', '不接受手工覆盖'],
     ['docs/architecture-prd.md', 'npm run verify:production-readiness'],
     ['docs/maintenance.md', 'npm run verify:production-readiness'],
-    ['docs/validation/docker-integration.md', '仅替换 SubConverter'],
+    ['docs/validation/docker-integration.md', '不会验证现有生产部署'],
     ['docs/maintenance.md', 'Go race、Go vet、构建和 `git diff --check` 是需要另行执行'],
     ['docs/third-party-sources.md', '不提供已维护的镜像 digest 或 rollback manifest'],
     ['docs/deployment.md', 'Gateway 发布镜像由 release workflow 独立构建'],
@@ -113,9 +117,13 @@ export function verifyDocs({ root }) {
     }
   }
 
-  const staleRuntimePattern = /(?:Redis\s*v?\s*8(?:\.\d+)?|redis\s*:\s*8|8\.10\.1|两个 MyUrls 服务|two MyUrls services)/iu;
+  const staleRuntimePattern = /(?:redis\s*:\s*8|8\.10\.1|两个 MyUrls 服务|two MyUrls services|短链启用时[^\n。；]*两个服务|内嵌短链存储|Gateway 的 SQLite 数据库|`SHORT_LINK_DB_PATH`|`--restore-links`)/iu;
+  const historicalDocs = new Set(['docs/rollback-v1.md', 'docs/validation/linkvirel-spike.md']);
   for (const relativeFile of runtimeContractFiles) {
-    const source = fs.readFileSync(path.join(root, relativeFile), 'utf8');
+    if (historicalDocs.has(relativeFile)) continue;
+    const file = path.join(root, relativeFile);
+    if (!fs.existsSync(file)) continue;
+    const source = fs.readFileSync(file, 'utf8');
     if (staleRuntimePattern.test(source)) {
       errors.push(`stale runtime claim: ${relativeFile}`);
     }
@@ -155,8 +163,17 @@ export function verifyDocs({ root }) {
   const readmePath = path.join(root, 'README.md');
   if (fs.existsSync(readmePath)) {
     const readme = fs.readFileSync(readmePath, 'utf8');
+    const linkedDocuments = new Set();
+    for (const navigationFile of ['README.md', 'docs/README.md']) {
+      const file = path.join(root, navigationFile);
+      if (!fs.existsSync(file)) continue;
+      for (const match of fs.readFileSync(file, 'utf8').matchAll(markdownLinkPattern)) {
+        linkedDocuments.add(localTarget(file, match[1]));
+      }
+    }
+    if (!readme.includes('](docs/README.md)')) errors.push('README does not link to the documentation index');
     for (const document of requiredDocuments.slice(1)) {
-      if (!readme.includes(`](${document})`)) errors.push(`README does not link: ${document}`);
+      if (!linkedDocuments.has(path.join(root, document))) errors.push(`documentation navigation does not link: ${document}`);
     }
     for (const unsupported of ['Caddy 部署', 'Vercel 部署', 'Cloudflare Pages 部署', 'Netlify 部署', 'Fly.io 部署']) {
       if (readme.includes(unsupported)) errors.push(`unsupported deployment claim: ${unsupported}`);

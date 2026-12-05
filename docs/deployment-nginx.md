@@ -5,16 +5,19 @@
 下面的 Nginx 配置将 APP、API 和 SHORT 三个 HTTPS 主机转发到 Gateway 唯一的 loopback 端口。请将域名、证书路径和端口替换为实际值；证书续期、80/443 端口、防火墙和公网 DNS 由部署者负责。启用配置前，请将仓库的 `nginx/snippets/security-headers.conf` 安装到外部 Nginx 的 `/etc/nginx/snippets/security-headers.conf`，或相应修改 `include` 路径。
 
 ```nginx
-map $http_upgrade $connection_upgrade {
-    default upgrade;
-    '' close;
-}
-
 upstream subweb_gateway {
     server 127.0.0.1:18080;
 }
 
 server {
+    access_log off;
+    listen 80;
+    server_name app.example.com api.example.com short.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    access_log off;
     listen 443 ssl http2;
     server_name app.example.com api.example.com short.example.com;
 
@@ -29,19 +32,15 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Connection "";
+        proxy_read_timeout 60s;
     }
-}
-
-server {
-    listen 80;
-    server_name app.example.com api.example.com short.example.com;
-    return 301 https://$host$request_uri;
 }
 ```
 
 Gateway 只信任显式配置的外层代理 CIDR。不要把 `0.0.0.0/0`、`::/0` 或任意公网网段配置为可信代理；代理必须保留原始 Host，并将三个域名转发到同一个 Gateway 端口。启用短链时，`server_name` 必须与 `APP_DOMAIN`、`API_DOMAIN`、`SHORT_DOMAIN` 完全对应；关闭短链时不要配置 SHORT 域名或 SHORT 虚拟主机。
+
+示例未包含认证策略。对外开放前必须按 [安全边界](security.md) 配置访问控制，并检查代理、CDN 和错误日志不会保存原始客户端 IP、查询字符串或短码。示例关闭 Nginx access log，不能替代对其他日志出口的检查。
 
 完成外层代理配置后，从项目目录运行：
 

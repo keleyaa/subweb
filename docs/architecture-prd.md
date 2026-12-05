@@ -1,10 +1,10 @@
 # Subweb 架构与产品合同
 
-> 状态：已实现并通过发布预检。本文描述当前受支持的运行合同，不包含待执行步骤。
+> 设计约束与验收目标；当前运行合同以 [架构](architecture.md)、[配置](configuration.md) 与可执行验证器为准。
 
 ## 1. 产品范围
 
-Subweb 是面向自托管环境的订阅转换与短链服务。项目自有 Go Gateway 统一处理公网 Host 路由、静态资源、转换策略、匿名限流、内嵌短链存储和受控 HTTPS CONNECT egress。前端是 Vue 3 + Vite 静态 SPA；只有 SubConverter 使用独立容器，短链数据保存在 Gateway 独占的 SQLite 卷中。
+Subweb 是面向自托管环境的订阅转换与短链服务。项目自有 Go Gateway 统一处理公网 Host 路由、静态资源、转换策略、匿名限流、短链 API 适配和受控 HTTPS CONNECT egress。前端是 Vue 3 + Vite 静态 SPA；SubConverter 独立运行；启用短链时由 Linkvirel 写入 Redis DB `0`。
 
 TLS、证书和公网 DNS 由部署者已有的外部反向代理负责。Subweb 只接收外部代理转发到 loopback 的 HTTP 流量，并根据可信代理配置重建客户端身份。
 
@@ -12,12 +12,14 @@ TLS、证书和公网 DNS 由部署者已有的外部反向代理负责。Subweb
 
 ### 2.1 短链开启
 
-`compose.yaml` 是唯一的短链开启生产 Compose 文件，准确运行两个服务：
+`compose.yaml` 是唯一的短链开启生产 Compose 文件，准确运行四个服务：
 
 | 服务 | 职责 |
 | --- | --- |
-| `gateway` | 唯一公开 loopback 端口；Host 路由、静态资源、转换策略、限流、内嵌短链存储和 egress |
-| `subconverter` | 执行订阅转换；只能通过内部 CONNECT egress 访问外部订阅 |
+| `gateway` | 唯一公开 loopback 端口；Host 路由、静态资源、转换策略、限流、短链 API 适配和 egress |
+| `subconverter` | 执行订阅转换；通过内部 CONNECT egress 访问外部订阅 |
+| `linkvirel` | 创建、查询短链，仅通过私有网络连接 Gateway 与 Redis |
+| `redis` | 数据持久化，仅挂载 `redis-data` 卷 |
 
 只有 Gateway 发布宿主机端口，而且端口必须绑定 `127.0.0.1`。SubConverter 不发布宿主机端口。
 
@@ -37,7 +39,7 @@ TLS、证书和公网 DNS 由部署者已有的外部反向代理负责。Subweb
 - `default`：Gateway 的 loopback 发布端口与容器入口。
 - `subconverter-egress`：Gateway egress listener 与 SubConverter 之间的受控网络，标记为 internal。
 
-SubConverter 不加入默认网络；外部订阅连接只能经 Gateway 的 CONNECT listener 建立。短链数据不使用网络，而是 Gateway 独占的 `links-data` 命名卷。
+SubConverter 不加入默认网络；外部订阅连接只能经 Gateway 的 CONNECT listener 建立。短链启用时，Gateway 经 `shortlink` 访问 Linkvirel，后者经 `shortlink-redis` 访问 Redis。
 
 ## 3. 公网入口和路由
 
@@ -49,7 +51,7 @@ SubConverter 不加入默认网络；外部订阅连接只能经 Gateway 的 CON
 | `API_DOMAIN` | `/sub` 转换接口、健康检查和 API 资源 |
 | `SHORT_DOMAIN` | 短码解析和跳转 |
 
-短链开启时，APP 创建与 APP/SHORT 解析都由 Gateway 直接处理，映射写入内嵌 SQLite 数据库。Gateway 不向 SHORT 域公开 APP 管理接口。
+短链开启时，APP 创建与 APP/SHORT 解析都由 Gateway 直接处理，映射由 Linkvirel 写入 Redis。Gateway 不向 SHORT 域公开 APP 管理接口。
 
 Gateway 静态资源只服务文件和明确的 PWA/crawler 路径；缺少扩展名的页面请求才允许受限 SPA fallback。目录、路径遍历、未知资源和错误 Host 不会被 fallback 掩盖。
 
@@ -67,12 +69,12 @@ Gateway 依赖响应采用完整缓冲，不支持流式传输、协议升级或
 
 ## 5. 短链实现
 
-短链由 Gateway 内嵌实现，对外合同保持与既有 `/api/links` 兼容：
+短链由 Gateway 对外校验与路由，Linkvirel 处理短链数据：
 
 - APP `POST /short-api/links` 创建短链，返回 `{ code, shortUrl, expiresAt }`。
 - APP 和 SHORT 的短码路径返回 `302` 与 `Location`；未知或过期返回 `404`。
 - 短码为 4–32 位 `[A-Za-z0-9_-]`；自定义 alias 冲突返回 `409 alias_unavailable`。
-- 短链映射与到期时间写入 `links-data` 卷中的 SQLite 数据库（`/data/links.db`，WAL 模式）。
+- 短链映射与到期时间写入 Redis DB `0`，持久化到 `redis-data` 卷。
 - 错误信封只保留白名单错误码、`requestId`、`retryAfterSeconds` 和 `challenge` 元数据。
 - 创建需要 Turnstile 校验（`TURNSTILE_ENABLED=true` 时）与每 IP 限流；解析只有限流。
 
@@ -93,7 +95,7 @@ Turnstile siteverify 经 Gateway 的受限 `:25503` CONNECT 监听访问 `EGRESS
 | `SUBWEB_PORT` | Gateway loopback 端口，范围 `1-65535` |
 | `TRUSTED_PROXY_CIDR` | 外部 TLS 代理的准确来源 CIDR；不可信时留空 |
 | `SUBCONVERTER_IMAGE` | 由 `deploy/versions.lock.json` 锁定的 SubConverter 镜像 |
-| `SHORT_LINK_DB_PATH` | Gateway 内嵌短链数据库路径，默认 `/data/links.db` |
+| `LINKVIREL_IMAGE` / `REDIS_IMAGE` | 与 SubConverter 一样由版本锁生成，仅短链启用时使用 |
 | `SHORT_LINK_TTL_SECONDS` | 短链有效期，默认 90 天 |
 | `TURNSTILE_ENABLED` | 是否要求 Turnstile 校验；本地开发可关闭 |
 
@@ -131,13 +133,13 @@ npm run verify:local
 ./scripts/subweb.sh up
 ./scripts/subweb.sh status
 ./scripts/subweb.sh logs gateway
-./scripts/subweb.sh backup --output /absolute/path/backup.db
-./scripts/subweb.sh restore --backup /absolute/path/backup.db --confirm-stop-writes
+./scripts/subweb.sh backup --output /absolute/path/backup.rdb
+./scripts/subweb.sh restore --backup /absolute/path/backup.rdb --confirm-stop-writes
 ./scripts/subweb.sh upgrade
 ./scripts/subweb.sh down
 ```
 
-恢复只接受短链开启 profile、绝对路径普通 SQLite 备份文件和明确的停止写入确认。恢复流程通过 Gateway 的 `--restore-links` 子命令原子替换数据库并校验行数，然后重新启动并等待健康检查。
+恢复只接受短链开启模式、绝对路径的普通 RDB 文件和明确的停止写入确认，详见[运维](operations.md)。
 
 ## 9. 验证和发布
 
@@ -156,19 +158,19 @@ npm run verify:evidence
 npm run verify:release
 ```
 
-`verify:release` 会运行浏览器、真实两服务 smoke、两服务 profile、短链持久化与过期、锁定镜像扫描和 evidence 检查。Go race、Go vet、构建和 `git diff --check` 是需要另行执行或由 CI job 覆盖的独立检查；只有明确输出 `release verification=passed` 才能记录 release verifier 成功。
+`verify:release` 会运行浏览器、真实四服务短链 smoke、两服务关闭短链 profile、短链持久化与过期、锁定镜像扫描和 evidence 检查。Go race、Go vet、构建和 `git diff --check` 是需要另行执行或由 CI job 覆盖的独立检查；只有明确输出 `release verification=passed` 才能记录 release verifier 成功。
 
 ## 10. 发布、证据和回滚
 
 `deploy/versions.lock.json` 记录外部运行时依赖的来源、版本、平台 digest 和端口。Gateway release workflow 通过手动输入已有 Git tag 从该 tag 检出源码并构建，随后以该 tag 和 digest 发布；workflow 扫描 Gateway 与 SubConverter，并从版本锁生成外部 runtime rollback manifest。
 
-回滚使用上一 release manifest 中的完整镜像集合与对应配置，不逐项猜测版本。短链数据库 schema 变化必须由 Gateway 迁移并保持向后兼容；`links-data` 卷在升级失败时保留，并通过备份/恢复演练验证可用。
+回滚使用上一 release manifest 中的完整镜像集合与对应配置，不逐项猜测版本。常规升级保留 `redis-data` 卷；跨存储格式的版本切换先按[迁移说明](rollback-v1.md)备份和核验。
 
 ## 11. 验收结果
 
 当前实现已验证以下场景：
 
-- 两服务生产 profile 的 APP/API/SHORT Host 路由、静态/PWA MIME、转换和短链创建/解析。
+- 四服务生产模式的 APP/API/SHORT Host 路由、静态/PWA MIME、转换和短链创建/解析。
 - 私网目标、DNS 失败、超时、响应过大、限流、并发和依赖请求头清理。
 - Gateway 重启后的短链持久化恢复。
 - 两服务短链关闭 profile 的启动、转换、功能开关和资源缺失行为。

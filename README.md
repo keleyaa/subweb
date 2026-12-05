@@ -1,30 +1,18 @@
 # Subconverter Web
 
-> 自托管订阅转换与可选短链发行服务。统一 Go Gateway 是唯一公网边界；其余服务保持私有，并由 Compose 合同与锁定的运行时镜像约束。
+**自托管订阅转换与可选短链发行服务**
+
+把订阅链接或节点转成客户端可拉取的订阅。选择客户端，生成并复制链接，再到客户端导入。「检查订阅」按需验证后端响应，并给出超时、限流等处理建议。
+
+[快速部署](#快速部署) · [转换与兼容性](#转换与兼容性) · [文档导航](#文档导航)
 
 <p align="center">
-  <img src="./assets/readme/command-interface.png" alt="Subconverter Web 固定黑色单句界面：把订阅转成客户端、规则用远程配置、其余高级参数与转换并复制操作" width="100%">
+  <img src="./assets/readme/command-interface.png" alt="Subconverter Web 的固定黑色单句界面：粘贴订阅、选择 Mihomo 格式，再生成并复制链接" width="100%">
 </p>
 
-## 核心能力
+## 快速部署
 
-### 转换订阅
-
-粘贴订阅链接或节点，选择客户端与远程配置，生成可复制的转换地址。订阅后端和高级参数按需展开，不会同时挤占工作区。
-
-### 发行可选短链
-
-APP 同源 `/short-api/links` 用于创建短链；启用后，Linkvirel/Redis 同时支持 APP 创建与 SHORT 域名的短码解析。关闭短链时不创建短链数据库。
-
-### 保持网络边界可见
-
-Gateway 是唯一发布到宿主机 loopback 的服务，负责 Host 路由、请求策略、限流、短链存储和受控 CONNECT egress。SubConverter 保持在内部网络中；生产入口的 TLS、80/443 端口和 DNS 由部署者管理。
-
-## 快速开始
-
-### 生产 Docker 部署
-
-首次生产部署在交互式终端运行：
+准备 Docker Engine、Compose v2、Node.js 24+、两个不同域名和外层 HTTPS 代理。启用短链时，再准备独立的 SHORT 域名和 Cloudflare Turnstile 配置。
 
 ```sh
 git clone https://github.com/keleyaa/subweb.git
@@ -32,93 +20,34 @@ cd subweb
 ./scripts/subweb.sh install
 ```
 
-向导询问 APP、API 域名和是否启用短链；仅在启用时询问 SHORT 域名与 Turnstile Site Key。随后可选填 `TRUSTED_PROXY_CIDR`，并要求明确输入 Gateway 发布版本 `vX.Y.Z`。它将版本解析为不可变 GHCR manifest digest，显示不含密钥的确认摘要，并且只接受 `yes` 才会继续；Turnstile Secret Key 仍通过既有隐藏输入流程处理。不会选择 `latest`，也不会隐式选择版本。
-
-默认短链 profile 启动 `gateway` 和 `subconverter` 两个服务。所有 APP、API、SHORT 域名由外层 TLS 反向代理转发到 `127.0.0.1:<SUBWEB_PORT>`，并保留原始 Host。完整步骤见 [Docker 部署](docs/deployment-docker.md)；部署入口、代理和域名约束见 [部署总览](docs/deployment.md)。
-
-`SHORT_LINKS_ENABLED=true` 选择默认短链 profile；`SHORT_LINKS_ENABLED=false` 选择关闭短链 profile。
-
-| 运行模式 | 服务 | 域名要求 |
+| 模式 | 服务 | 域名 |
 | --- | --- | --- |
-| 默认短链 profile | Gateway（含短链存储）、SubConverter | APP、API、SHORT 三个不同域名 |
-| 关闭短链 profile | Gateway、SubConverter | APP、API 两个不同域名；不设置 SHORT 域名 |
+| 仅转换 | Gateway、SubConverter | APP、API |
+| 启用短链 | Gateway、SubConverter、Linkvirel、Redis | APP、API、SHORT |
 
-### 本机源码与 VPS
+只需要转换时，选择 `SHORT_LINKS_ENABLED=false`。安装向导要求显式选择 Gateway 版本；生产部署使用不可变镜像 digest，外部镜像沿用 [版本锁](deploy/versions.lock.json)。只有 Gateway 绑定宿主机回环端口；外层代理负责 TLS、访问控制与 Host 转发。
 
-本机源码开发使用 Docker Compose 与 Vite；生产部署使用 Docker Compose，不需要在容器中运行 Node.js。开发、验证和发布门禁要求 Node.js 24、npm 11、Docker Engine、Docker Compose v2、OpenSSL 与 curl。参见 [本地开发](docs/deployment-local.md)。
+继续阅读 [Docker 部署](docs/deployment-docker.md)、[本机源码开发](docs/deployment-local.md) 或 [Linux VPS 部署](docs/deployment-vps.md)。
 
-单台服务器部署、外部 TLS 代理和恢复操作分别见 [Linux VPS 部署](docs/deployment-vps.md)、[Nginx 代理示例](docs/deployment-nginx.md) 和 [运维](docs/operations.md)。
+## 转换与兼容性
 
-### 自动化安装与不可变镜像
+- **Mihomo、Sing-box、Surge 6、Shadowrocket**：已通过真实 Gateway 和锁定后端的合成样例拉取测试。Mihomo 与指定版本的 Sing-box 另经原生配置检查；Surge 6 和 Shadowrocket 的 App 导入与刷新仍待真机验收。
+- **原配置保留**：模板重新生成可能丢失私有 DNS、ECH 或分流规则。服务商已提供同客户端的原生订阅且不需改规则时，优先直接导入原链接。Shadowrocket 目标输出节点订阅，不是完整配置。
+- **订阅隐私**：复制不触发请求；后端在转换或主动检查时才处理输入。普通转换不写数据库；主动创建的短链按 TTL 存入 Redis，持有短码即可访问，高敏感订阅不宜创建短链。
 
-CI 或其他非交互环境显式提供安装参数。启用短链时，Turnstile Secret Key 必须通过 `--turnstile-secret-key-stdin` 管道传入：
+见 [客户端实测范围](docs/validation/interface.md) 和 [安全边界](docs/security.md)。
 
-```sh
-printf '%s\n' "$TURNSTILE_SECRET_KEY" | ./scripts/subweb.sh install \
-  --app-domain app.example.com \
-  --api-domain api.example.com \
-  --short-links-enabled true \
-  --short-domain short.example.com \
-  --turnstile-site-key "$TURNSTILE_SITE_KEY" \
-  --turnstile-secret-key-stdin \
-  --version vX.Y.Z
-```
+## 文档导航
 
-`--version vX.Y.Z` 仅通过 GHCR 在配置和部署前解析为不可变 manifest digest，不会将版本 tag 直接写入运行时配置。`--image` 是直接传入的、与 registry 无关的不可变 digest 镜像输入；Docker Hub 与 GHCR 的 release digest 是等价的直接来源，例如 `--image ghcr.io/keleyaa/subweb@sha256:<digest>`。`--version` 与 `--image` 互斥，`--image` 不接收 `latest` 或发布版本 tag。SubConverter 的镜像只从 [版本锁](deploy/versions.lock.json) 的 runtime-image contract 派生，不能手工覆盖。推送 `vX.Y.Z` 格式的 Git tag 会自动触发 Docker release workflow，也可以手动输入已有 tag 补跑。产品发布版本只由 Git tag 决定，`package.json` 仅是 Node 工具链元数据。
+| 我想了解 | 从这里开始 |
+| --- | --- |
+| 部署、域名和配置 | [部署总览](docs/deployment.md) · [配置](docs/configuration.md) |
+| 转换链路与网络隔离 | [架构](docs/architecture.md) · [安全边界](docs/security.md) |
+| 短链备份、恢复与升级 | [运维](docs/operations.md) · [维护与发布](docs/maintenance.md) |
+| 验证改动 | `npm run verify:ci` · [Docker 集成验证](docs/validation/docker-integration.md) |
 
-## 安全与数据边界
-
-- Gateway 只发布 loopback 端口；SubConverter 不发布宿主机端口。
-- `/sub` 强制执行 DNS、SSRF、响应大小、超时、并发、限流和 `:443` CONNECT 策略；SubConverter 不能绕过 Gateway 直接访问公网。
-- Gateway 清理凭据、Cookie、Origin 和伪造的转发头，验证 Host 并重建客户端身份；日志不记录原始 IP、订阅 URL、Query、Token、密钥或完整短码。
-- 转换 URL 与结果不写入数据库；用户主动创建的短链按 TTL 保存在 `redis-data` 卷中，短链属于持有即可访问的数据。限流状态只存在于进程内，并使用 HMAC 处理后的 IP。
-
-完整服务拓扑与网络隔离见 [架构](docs/architecture.md)，受控 egress、隐私与凭据边界见 [安全](docs/security.md) 和 [配置](docs/configuration.md)。
-
-## 验证与维护
-
-```sh
-npm ci
-npm run verify:ci
-npm run verify:release
-git diff --check
-```
-
-`npm run verify:ci` 是 GitHub quality job 与本地发布验证共用的 Docker 门禁。`npm run verify:integration` 执行真实 unified business smoke，短链数据库备份/恢复由 `subweb.sh backup|restore` 覆盖。真实部署仍必须通过 `scripts/configure.sh` 生成权限为 `0600` 的 `.env`。
-
-发布前、备份恢复、镜像锁定与推送边界见 [维护与发布](docs/maintenance.md)。
-
-## 文档
-
-**使用与配置**
-
-- [架构](docs/architecture.md)
-- [部署契约整合基线](docs/deployment-integration-baseline.md)
-- [配置](docs/configuration.md)
-- [远程配置来源](docs/remote-config-sources.md)
-- [界面设计](docs/interface-design.md)
-
-**部署与安全**
-
-- [部署总览](docs/deployment.md)
-- [本地开发](docs/deployment-local.md)
-- [Docker 部署](docs/deployment-docker.md)
-- [外部 TLS 反向代理示例](docs/deployment-nginx.md)
-- [单台 Linux VPS 部署](docs/deployment-vps.md)
-- [安全边界](docs/security.md)
-- [运维](docs/operations.md)
-
-**验证、来源与维护**
-
-- [单一 HTTP Docker 集成验证](docs/validation/docker-integration.md)
-- [Compose-first 本地验证](docs/validation/local-dev.md)
-- [单句界面验证](docs/validation/interface.md)
-- [SubConverter 容器契约](deploy/subconverter/README.md)
-- [第三方来源](docs/third-party-sources.md)
-- [维护与验证](docs/maintenance.md)
+[完整文档索引](docs/README.md)
 
 ## Fork 与来源说明
 
-本项目是对 [stilleshan/subweb](https://github.com/stilleshan/subweb) 的独立维护版本，保留订阅转换的前端基础，并以自托管 Go Gateway、受控请求策略、短链与部署验证作为当前运行边界。转换引擎来自 [Aethersailor/SubConverter-Extended](https://github.com/Aethersailor/SubConverter-Extended)。
-
-完整的镜像来源、版本与许可证说明见 [第三方来源](docs/third-party-sources.md)。
+本项目是 [stilleshan/subweb](https://github.com/stilleshan/subweb) 的独立维护版本，以 Go Gateway、受控请求策略和可复现部署为运行边界。订阅转换由 [Aethersailor/SubConverter-Extended](https://github.com/Aethersailor/SubConverter-Extended) 执行。详见 [第三方来源](docs/third-party-sources.md) 和 [许可证](LICENSE)。

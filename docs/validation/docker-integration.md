@@ -1,37 +1,16 @@
-# 单一 HTTP Docker 集成验证
-
-## 目的
-
-该验证确认统一生产栈作为用户可访问的 HTTP 服务工作，而不是只确认容器处于 running。入口是：
+# Docker 集成验证
 
 ```sh
 npm run verify:integration
 ```
 
-脚本 [`scripts/verify-integrated-stack.sh`](../../scripts/verify-integrated-stack.sh) 委托 [`scripts/verify-unified-stack.sh`](../../scripts/verify-unified-stack.sh)。短链数据库的备份与恢复由 `./scripts/subweb.sh backup|restore` 覆盖，不在这个脚本中重复实现。
+入口委托 [`scripts/verify-unified-stack.sh`](../../scripts/verify-unified-stack.sh)。它构建 Gateway，以锁定的外部镜像在随机命名的本地 Compose 项目中运行两种模式，结束后清理测试容器、测试卷和临时文件。**不会验证现有生产部署。**
 
-## 覆盖范围
+| 范围 | 自动验证内容 |
+| --- | --- |
+| 短链启用 | Gateway、SubConverter、Linkvirel、Redis；APP 首页、API 健康检查和未知路径；创建、SHORT 跳转、Gateway 重启后解析、TTL 过期；Gateway 日志不含样例密钥 |
+| 短链关闭 | 只运行 Gateway 和 SubConverter；短链路由禁用；合成节点经真实 Gateway 转为 Mihomo、Surge 6、Sing-box、Shadowrocket；使用 Surge 返回的受管 URL 再次拉取，并检查 Hysteria 2 节点 |
 
-启用短链的两服务 profile 使用锁定的 SubConverter production 镜像和内嵌短链存储，并检查：
+私网 URL 策略、响应大小、超时、并发、限流和请求头清理，由 Go 测试在可控依赖下验证，见 [转换测试](../../services/gateway/internal/conversion/service_test.go) 和 [HTTP API 测试](../../services/gateway/internal/httpapi/server_test.go)。Docker smoke 不使用真实 Cloudflare 凭据，不能替代部署后真实 Turnstile 挑战、TLS、DNS，以及 [客户端导入验收](interface.md)。短链灾备验证见 [运维](../operations.md)。
 
-- APP、API、SHORT 三个 Host 的路由隔离；
-- `config.js`、favicon、manifest、PWA 图标、robots 和 sitemap 的状态与 MIME；
-- `/sub` 的允许输入、inline conversion、私网 URL 拒绝、请求大小、响应大小、超时、并发和限流；
-- `/short-api/links` 创建、SHORT 短码解析、TTL 过期、达到生产阈值后无 token 返回 `challenge_required`、挑战不影响已有短链解析，以及错误 problem-details；
-- 短链 Turnstile 校验只能使用 Gateway 的受限 `:25503` egress；`EGRESS_ALLOWED_HOSTS` 之外的主机在 DNS 解析前被拒绝（`403`），SubConverter 仍使用 `:25502` 订阅 egress；
-- Gateway 重启后短链仍可解析（SQLite 持久化）；
-- Authorization、Cookie、Origin、Proxy-Authorization、客户端转发头、订阅 URL、Token 和 IP 的日志/依赖边界隐私；
-- `SHORT_LINKS_ENABLED=false` 的两服务 profile：不读取 SHORT 域名或 Turnstile 私钥，短链路由返回 `404`，同时普通转换仍可用。
-
-超时、过大响应和依赖 header 清理使用脚本内的 test-only fixture overlay；该 overlay 仅替换 SubConverter，以确定性的本地上游覆盖边界行为，同时保留生产 Gateway 与网络拓扑。它不属于生产 Compose。
-
-该 Docker smoke 不使用真实 Cloudflare 凭据，不证明成功 token 的在线兑换。上线前须在 APP 域名实际完成一次挑战，并确认有效 token 创建成功、错误 hostname/action token 被拒绝；不能用开发环境关闭挑战的结果代替。
-
-## 运行要求
-
-- Docker Engine、Docker Compose v2、curl、awk、Node.js 24 和 npm 11；
-- 可访问 Docker Hub/GHCR 的网络；
-- 足够的镜像和 volume 空间；
-- 运行结束后脚本必须清理其临时 Compose project、volume 和环境文件。
-
-失败时保留终端中最后一个明确失败阶段，并先检查脚本输出和 Docker 状态；不要用旧的 Nginx、Request Policy 或历史 Compose 验证器代替本验证。
+需要 Docker Engine、Compose v2、Node.js 24+、curl、OpenSSL 和可用的镜像来源。故障排查时保留终端显示的失败阶段，不要运行旧版部署流程替代此验证。

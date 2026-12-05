@@ -118,17 +118,17 @@ const hasEmbeddedReadmeImage = (source, asset) => {
 describe("documentation contract", () => {
   it("keeps the documentation graph complete and linkable", () => {
     expect(verifyDocs({ root })).toEqual([]);
-    expect(requiredDocuments).toHaveLength(19);
+    expect(requiredDocuments).toContain("docs/README.md");
   });
 
-  it("records the deployment-contract integration baseline before changing it", () => {
+  it("distinguishes the current deployment contract from historical SQLite", () => {
     const baseline = read("docs/deployment-integration-baseline.md");
 
     for (const contract of [
-      "两服务短链启用合同",
-      "两服务短链关闭合同",
+      "Gateway、SubConverter、Linkvirel、Redis",
+      "短链关闭 | Gateway、SubConverter",
       "deploy/versions.lock.json",
-      "Compose profile 不能作为隐藏必填变量的条件机制",
+      "变量插值先于 profile 选择",
     ]) {
       expect(baseline).toContain(contract);
     }
@@ -393,7 +393,7 @@ describe("documentation contract", () => {
     expect(docker).not.toContain("./scripts/docker-deploy.sh install");
     expect(docker).not.toContain("SHORT_LINKS_ENABLED=false ./scripts/configure.sh");
 
-    for (const document of [readme, docker, configuration]) {
+    for (const document of [docker, configuration]) {
       expect(document).toContain("--version vX.Y.Z");
       expect(document).toContain("GHCR");
       expect(document).toContain("不可变");
@@ -408,8 +408,7 @@ describe("documentation contract", () => {
         document.indexOf(directDigestToken),
       );
     }
-    expect(readme).toContain("不会将版本 tag 直接写入运行时配置");
-    expect(readme).toContain("`--image` 不接收 `latest` 或发布版本 tag");
+    expect(readme).toContain("生产部署使用不可变镜像 digest");
     expect(maintenance).toContain("packages: write");
     expect(maintenance).toContain("不可变多平台 manifest digest");
   });
@@ -453,7 +452,7 @@ describe("documentation contract", () => {
     for (const contract of [
       "`.env` 是权限 `0600` 的普通文件",
       "down` 只停止服务，不使用 `--volumes`",
-      "`--backup-links` 一致性快照",
+      "Redis RDB 一致性快照",
     ]) {
       expect(`${production}\n${operations}`).toContain(contract);
     }
@@ -461,7 +460,7 @@ describe("documentation contract", () => {
 
   it("rejects stale runtime versions and retired current-service claims", () => {
     const currentDocs = [
-      ...requiredDocuments,
+      ...requiredDocuments.filter((file) => !["docs/rollback-v1.md", "docs/validation/linkvirel-spike.md"].includes(file)),
       ".env.example",
       ".github/workflows/docker-build-release.yml",
     ].map(read).join("\n");
@@ -474,15 +473,13 @@ describe("documentation contract", () => {
 
     for (const text of [
       "自托管订阅转换与可选短链发行服务",
-      "唯一公网边界",
+      "只有 Gateway 绑定宿主机回环端口",
       "固定黑色单句界面",
       "assets/readme/command-interface.png",
-      "ghcr.io/keleyaa/subweb",
       "npm run verify:ci",
-      "`--image` 不接收 `latest` 或发布版本 tag",
       "docs/validation/docker-integration.md",
       "docs/validation/interface.md",
-      "deploy/subconverter/README.md",
+      "docs/README.md",
     ]) {
       expect(readme).toContain(text);
     }
@@ -597,14 +594,13 @@ describe("documentation contract", () => {
     expect(configuration).toContain("不接受手工覆盖");
     expect(configuration).toContain("redis-data");
     expect(maintenance).toContain("redis-data");
-    expect(maintenance).not.toContain("/Users/li/Desktop/GitHub/MyUrls");
+    expect(maintenance).not.toMatch(/\/(?:Users|home)\/[^/\s]+\//u);
     for (const document of [readme, architecture, maintenance]) {
       expect(document).not.toContain("MyUrls Rust v2.0.8 实例");
     }
   });
 
   it("keeps generated deployment commands and lock boundaries current", () => {
-    const readme = read("README.md");
     const workflow = read(".github/workflows/docker-build-release.yml");
     const localDeployment = read("docs/deployment-local.md");
     const dockerDeployment = read("docs/deployment-docker.md");
@@ -613,7 +609,7 @@ describe("documentation contract", () => {
     const maintenance = read("docs/maintenance.md");
     const architecturePrd = read("docs/architecture-prd.md");
 
-    for (const document of [readme, workflow, dockerDeployment]) {
+    for (const document of [workflow, dockerDeployment]) {
       expect(document).toContain("--turnstile-secret-key-stdin");
       expect(document).not.toMatch(/--turnstile-secret-key\s+[^-\s]/u);
     }
@@ -621,7 +617,7 @@ describe("documentation contract", () => {
     expect(localDeployment).toContain("--env-file .runtime/local/compose.env");
     expect(dockerDeployment).toContain("Turnstile Site Key 与 Secret Key 必须由部署者提供");
     expect(configuration).not.toContain("仅接受与锁定合同兼容的不可变覆盖");
-    expect(integration).toContain("仅替换 SubConverter");
+    expect(integration).toContain("不会验证现有生产部署");
     for (const document of [maintenance, architecturePrd]) {
       expect(document).toContain("Go race、Go vet、构建和 `git diff --check` 是需要另行执行");
       expect(document).not.toContain("发布 workflow 从同一版本锁构建 Gateway");
@@ -629,10 +625,10 @@ describe("documentation contract", () => {
   });
 
   it("makes short-link enablement explicit in automated Docker installation", () => {
-    const readme = read("README.md");
+    const docker = read("docs/deployment-docker.md");
     const continuation = String.fromCharCode(92);
 
-    expect(readme).toContain([
+    expect(docker).toContain([
       "  --api-domain api.example.com " + continuation,
       "  --short-links-enabled true " + continuation,
       "  --short-domain short.example.com " + continuation,
@@ -656,7 +652,7 @@ describe("documentation contract", () => {
       expect(source, file).not.toMatch(/docker\s+(?:pull|run)[^\n]*:latest/iu);
     }
     expect(read("README.md")).toContain("SHORT_LINKS_ENABLED");
-    expect(read("docs/architecture.md")).toContain("两个服务");
+    expect(read("docs/architecture.md")).toContain("四个服务");
     expect(read("docs/architecture.md")).toContain("两服务");
     expect(read("docs/operations.md")).toContain("外部 TLS");
   });

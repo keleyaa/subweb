@@ -1,6 +1,6 @@
 services:
   gateway:
     environment:
-      # Smoke tests exercise the embedded store directly; challenge handling is
+      # Smoke tests exercise the short-link API without Cloudflare; challenge handling is
       # covered by the Go unit tests with an injected verifier.
       TURNSTILE_ENABLED: "false"
