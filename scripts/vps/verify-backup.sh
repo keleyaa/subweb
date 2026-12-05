@@ -8,10 +8,13 @@ BACKUP_DIRECTORY=${BACKUP_DIRECTORY:-/var/lib/subweb-backups}
 BACKUP_REMOTE_MOUNT=${BACKUP_REMOTE_MOUNT:-}
 AGE_IDENTITY_FILE=${AGE_IDENTITY_FILE:-}
 backup=${1-}
+workspace_root=${RUNTIME_DIRECTORY:-/tmp}
 fail() {
   printf 'VPS backup verification failed: %s\n' "$1" >&2
   exit 1
 }
+
+[ "$#" -le 1 ] || fail 'expected at most one absolute backup path.'
 
 # shellcheck source=backup-path.sh
 . "$SCRIPT_DIRECTORY/backup-path.sh"
@@ -98,6 +101,15 @@ if [ -n "$BACKUP_REMOTE_MOUNT" ]; then
   validate_backup_destination
 fi
 
+if [ "$#" -eq 0 ]; then
+  for candidate in "$BACKUP_DIRECTORY"/subweb-links-*.db "$BACKUP_DIRECTORY"/subweb-links-*.db.age; do
+    [ -f "$candidate" ] && [ ! -L "$candidate" ] || continue
+    if [ -z "$backup" ] || [ "$candidate" -nt "$backup" ]; then
+      backup=$candidate
+    fi
+  done
+  [ -n "$backup" ] || fail 'no short-link backup available for verification.'
+fi
 case "$backup" in /*) ;; *) fail 'backup path must be absolute.' ;; esac
 backup=$(backup_canonical_child_path "$BACKUP_DIRECTORY" "$backup") \
   || fail 'backup must resolve inside BACKUP_DIRECTORY without symlink components.'
@@ -108,7 +120,10 @@ checksum_sidecar=$backup.sha256
 checksum_sidecar=$(backup_canonical_child_path "$BACKUP_DIRECTORY" "$BACKUP_DIRECTORY/${backup##*/}.sha256") \
   || fail 'backup checksum sidecar must resolve inside BACKUP_DIRECTORY without symlink components.'
 
-verification_directory=$(mktemp -d /tmp/subweb-backup-verify.XXXXXX) \
+# systemd PrivateTmp hides /tmp from Docker. RuntimeDirectory is visible to both.
+case "$workspace_root" in /*) ;; *) fail 'backup verification workspace must be absolute.' ;; esac
+[ -d "$workspace_root" ] || fail 'backup verification workspace is unavailable.'
+verification_directory=$(mktemp -d "$workspace_root/subweb-backup-verify.XXXXXX") \
   || fail 'unable to create a private backup verification workspace.'
 chmod 0700 "$verification_directory" \
   || fail 'unable to protect the backup verification workspace.'

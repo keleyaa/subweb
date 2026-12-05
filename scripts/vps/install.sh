@@ -259,6 +259,14 @@ normalize_installed_release_tree() {
     chmod 0444 "$installed_tree/linkvirel.env" || return 1
   fi
   find "$installed_tree/scripts" -type f -name '*.sh' -exec chmod 0750 {} + || return 1
+  # Compose binds only these public files; UID/GID 101 cannot use the host's subweb group.
+  chmod 0644 \
+    "$installed_tree/deploy/subconverter/gai.conf" \
+    "$installed_tree/deploy/subconverter/passwd" \
+    "$installed_tree/deploy/subconverter/group" \
+    "$installed_tree/scripts/subconverter-docker-entrypoint.sh" \
+    "$installed_tree/scripts/subconverter-log-filter.awk" || return 1
+  chmod 0755 "$installed_tree/scripts/subconverter-log-supervisor.sh" || return 1
 }
 normalize_installed_release_tree "$TARGET_DIRECTORY" \
   || fail 'unable to secure the installed release tree.'
@@ -266,12 +274,15 @@ normalize_installed_release_tree "$TARGET_DIRECTORY" \
 reconcile_install_host_assets || fail 'unable to install selected release host assets.'
 systemctl daemon-reload || fail 'unable to reload systemd after installing host assets.'
 systemctl enable subweb.service
-systemctl enable subweb-backup.timer
-systemctl enable subweb-backup-verify.timer
 reconcile_release_start_prior_service \
   || fail 'unable to start the prior active service from the selected release.'
-resume_paused_release_timers \
-  || fail 'unable to resume active backup or verification timers.'
+if grep -Fxq 'SHORT_LINKS_ENABLED=true' "$TARGET_DIRECTORY/.env"; then
+  systemctl enable subweb-backup.timer subweb-backup-verify.timer
+  resume_paused_release_timers \
+    || fail 'unable to resume active backup or verification timers.'
+else
+  systemctl disable subweb-backup.timer subweb-backup-verify.timer
+fi
 reconcile_release_commit || fail 'unable to commit the selected release.'
 INSTALLATION_COMMITTED=1
 NGINX_SITE_LINK_CREATED=0

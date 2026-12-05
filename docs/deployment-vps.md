@@ -7,6 +7,7 @@
 ## 主机布局和权限
 
 - `/opt/subweb`：经过审查的 release checkout，由 `root:subweb` 持有，目录 `0750`。
+- SubConverter 的公开绑定挂载文件对容器 UID/GID `101` 可读，仅日志监督脚本还需可执行；宿主机安装目录仍为 `0750`。
 - `/opt/subweb/.env`：普通非符号链接文件，所有者 `subweb:subweb`，权限 `0600`。
 - `/opt/subweb/linkvirel.env`：仅短链模式需要，与 `.env` 一起生成及保留。绑定挂载文件为 `0444`，供非 root 的 Linkvirel 读取；宿主机安装目录 `0750` 限制访问。
 - `/opt/subweb/.runtime`、`/opt/subweb/.local`：`subweb:subweb`、`0700`，用于验证器或本地运行时状态。
@@ -22,7 +23,7 @@ sudo SUBWEB_SOURCE=/srv/releases/subweb-vX.Y.Z \
 sudo /opt/subweb/scripts/vps/check-host.sh
 ```
 
-`install.sh` 创建受限的 `subweb` 系统用户来持有 `.env`、运行时状态和备份目录，但绝不授予该长期账户 Docker 访问。Docker Compose 编排仅通过 root-owned 的 hardened systemd units 进行；这些 units 使用 `User=root`，安装 systemd、logrotate 和 Nginx 配置，执行 `systemctl daemon-reload`，但不会自动启动服务。
+`install.sh` 创建受限的 `subweb` 系统用户来持有 `.env`、运行时状态和备份目录，但绝不授予该长期账户 Docker 访问。Docker Compose 编排仅通过 root-owned 的 hardened systemd units 进行；这些 units 使用 `User=root`，安装 systemd、logrotate 和 Nginx 配置，执行 `systemctl daemon-reload`，但不会启动此前未运行的应用。这不影响已经运行的服务按升级流程恢复。
 
 ## systemd 生命周期
 
@@ -50,6 +51,8 @@ sudo systemctl start subweb.service
 
 ## 备份和恢复验证
 
+仅启用短链时执行本节。安装器根据保留的 `.env` 启用或禁用两个 timer；首次安装请在备份策略配置完成后启动 timer。
+
 备份使用 `subweb.sh backup` 生成 Redis RDB 一致性快照（定时备份沿用 `.db` 或 `.db.age` 文件名，不代表 SQLite），然后必须满足以下至少一个条件后才允许 retention 删除旧备份：
 
 1. 配置 `AGE_RECIPIENT`，在保留前把备份加密；或
@@ -63,7 +66,7 @@ sudoedit /etc/subweb/backup.env
 sudo install -d -o subweb -g subweb -m 0700 /var/lib/subweb-backups
 ```
 
-`subweb-backup.timer` 每日 03:15 运行，带 15 分钟随机延迟；`subweb-backup-verify.timer` 每月第一个星期日 04:15 在隔离 Docker 容器中校验最新数据库快照（`redis-check-rdb` 完整性检查），若备份加密则先使用 `AGE_IDENTITY_FILE` 解密到临时文件。两者均设置 `Persistent=true`，主机离线后会在恢复时补跑。
+`subweb-backup.timer` 每日 03:15 运行，带 15 分钟随机延迟；`subweb-backup-verify.timer` 每月第一个星期日 04:15 在隔离 Docker 容器中校验最新数据库快照（`redis-check-rdb` 完整性检查），若备份加密则先使用 `AGE_IDENTITY_FILE` 解密到 root 专用的 `/run/subweb-backup-verify` 临时工作区。该路径对本机 Docker daemon 可见，验证后清理；备份源在验证单元中只读。如果配置了远端备份，验证前必须确认远端文件系统实际挂载；未挂载会报错，不会回退到同名本地目录。两者均设置 `Persistent=true`，主机离线后会在恢复时补跑。
 
 ```sh
 sudo systemctl enable --now subweb-backup.timer subweb-backup-verify.timer
@@ -86,10 +89,9 @@ sudo /opt/subweb/scripts/subweb.sh restore \
 
 Compose 已为所有服务固定 `json-file`：每个容器 `10m`、最多 `3` 个文件。主机层的 `/etc/logrotate.d/subweb` 仅轮转可选的 `/var/log/subweb/*.log`，不直接操作 Docker 数据目录。管理员必须监控 `/var/lib/docker` 和备份文件系统；`check-host.sh` 固定检查 `/opt/subweb` 所在文件系统。它要求该文件系统至少有 10 GiB 可用空间；`MIN_FREE_KIB` 只接受非负十进制整数，调整后不应低于发布容量需求。
 
-Nginx 模板位于 [`deploy/nginx/subweb.conf`](../deploy/nginx/subweb.conf)，只代理到 `127.0.0.1:18080`，保留 Host 和转发链，并把 HTTP 重定向到 HTTPS。启用前替换三个域名和证书路径，并按实际代理网段配置 `TRUSTED_PROXY_CIDR`；不要把容器端口绑定到公网。
+Nginx 模板位于 [`deploy/nginx/subweb.conf`](../deploy/nginx/subweb.conf)，由安装器链接到 `/etc/nginx/sites-enabled/subweb`，无需重复创建。模板只代理到 `127.0.0.1:18080`，保留 Host 和转发链，并把 HTTP 重定向到 HTTPS。启用前更新 HTTP 和 HTTPS 的 `server_name`、证书路径和端口；仅转换部署移除 SHORT 域名。按实际代理网段配置 `TRUSTED_PROXY_CIDR`；不要把容器端口绑定到公网。
 
 ```sh
-sudo ln -s /etc/nginx/sites-available/subweb /etc/nginx/sites-enabled/subweb
 sudo nginx -t
 sudo systemctl reload nginx
 ```
@@ -97,11 +99,11 @@ sudo systemctl reload nginx
 ## 首次部署检查表
 
 1. DNS 已指向 VPS，SSH 仅允许密钥认证，防火墙只开放 SSH、80、443。
-2. Docker Engine、Compose v2、Node.js 24+、Nginx、systemd、`age`（若加密）和 `rsync` 已安装。`configure.sh` 必须先用本机 Node 校验 `deploy/versions.lock.json` 并生成受管 runtime 镜像设置，缺少或版本过低时会在请求 Turnstile Secret Key 前停止。
+2. Docker Engine、Compose v2、Node.js 24+、Nginx、systemd 及 `age`（若加密）已安装。`configure.sh` 必须先用本机 Node 校验 `deploy/versions.lock.json` 并生成受管 runtime 镜像设置，缺少或版本过低时会在请求 Turnstile Secret Key 前停止。
 3. `SUBWEB_SOURCE` 来自已审查且不含符号链接或运行时状态目录的 release，Gateway 使用 release 对应的不可变 manifest digest。
 4. `.env` 已由 `configure.sh` 生成，作为普通非符号链接文件存在于 release 或现有安装中，并通过 `check-host.sh` 的 `0600` 检查。
-5. Nginx `nginx -t`、`scripts/subweb.sh verify`、systemd status 和三域名 HTTPS smoke 均通过。
-6. 备份 timer、验证 timer、磁盘监控和证书续期监控均已启用。
+5. Nginx `nginx -t`、`scripts/subweb.sh verify`、systemd status 和实际 HTTPS 入口检查均通过：APP、API 都要检查；启用短链时再检查 SHORT。
+6. 磁盘及证书续期监控均已启用。仅短链模式需要备份与验证 timer。
 
 ## 故障与灾备证据
 

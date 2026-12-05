@@ -191,7 +191,13 @@ describe('VPS runtime contract', () => {
     expect(backup).toContain('BACKUP_REMOTE_MOUNT');
     expect(backup).toContain('retention is refused');
     expect(backup).toContain('sha256');
-    expect(verifyService).toContain('ExecStart=/bin/sh -eu -c');
+    expect(verifyService).toContain('ExecStart=/opt/subweb/scripts/vps/verify-backup.sh\n');
+    expect(verifyService).toContain('RuntimeDirectory=subweb-backup-verify\n');
+    expect(verifyService).toContain('RuntimeDirectoryMode=0700\n');
+    expect(verifyService).toContain('RequiresMountsFor=/var/lib/subweb-backups\n');
+    expect(verifyService).toContain('PrivateTmp=true');
+    expect(verifyService).toContain('ProtectSystem=strict');
+    expect(verifyService).not.toContain('ReadWritePaths=');
     expect(verifyTimer).toContain('OnCalendar=Sun *-*-01..07 04:15:00');
     expect(verifyBackup).toContain('verify-links-backup.sh');
     expect(backup).toContain('flock -n 9');
@@ -207,17 +213,15 @@ describe('VPS runtime contract', () => {
     expect(verifyBackup).toContain('require_supported_backup_path BACKUP_DIRECTORY');
      expect(service).toContain('ProtectSystem=strict');
      expect(service).toContain('ReadWritePaths=/var/lib/subweb-locks /opt/subweb/.runtime /var/lib/subweb-backups -/mnt/subweb-backups\n');
-     expect(verifyService).toContain('ReadWritePaths=/opt/subweb/.runtime /var/lib/subweb-backups /mnt/subweb-backups');
      for (const unit of [service, verifyService]) {
-       expect(unit).toContain('RequiresMountsFor=/var/lib/subweb-backups /mnt/subweb-backups');
        expect(unit).toContain('After=docker.service remote-fs.target');
        expect(unit).toContain('Wants=remote-fs.target');
-       expect(unit).toContain('ExecCondition=/bin/sh -eu -c');
-       expect(unit).toContain('mount=${BACKUP_REMOTE_MOUNT:-}');
-       expect(unit).toContain('backup_path_is_supported "$mount"');
-       expect(unit).toContain('backup_mount_is_distinct "$mount"');
-       expect(unit).not.toContain('RequiresMountsFor=${BACKUP_REMOTE_MOUNT}');
      }
+     expect(service).toContain('RequiresMountsFor=/var/lib/subweb-backups /mnt/subweb-backups');
+     expect(service).toContain('ExecCondition=/bin/sh -eu -c');
+     expect(service).toContain('mount=${BACKUP_REMOTE_MOUNT:-}');
+     expect(service).toContain('backup_path_is_supported "$mount"');
+     expect(service).toContain('backup_mount_is_distinct "$mount"');
      expect(backupPath).toContain('backup_canonical_child_path');
      expect(backupPath).toContain('backup_path_has_navigation_component');
      expect(backupPath).toContain('backup_hold_mount');
@@ -344,7 +348,19 @@ describe('VPS runtime contract', () => {
      const source = join(fixture, 'release');
      const bin = join(fixture, 'bin');
      const chownLog = join(fixture, 'chown.log');
+     const converterMountModes = {
+       'deploy/subconverter/gai.conf': 0o644,
+       'deploy/subconverter/passwd': 0o644,
+       'deploy/subconverter/group': 0o644,
+       'scripts/subconverter-docker-entrypoint.sh': 0o644,
+       'scripts/subconverter-log-supervisor.sh': 0o755,
+       'scripts/subconverter-log-filter.awk': 0o644,
+     };
      await mkdir(join(source, 'scripts'), { recursive: true });
+     await mkdir(join(source, 'deploy', 'subconverter'), { recursive: true });
+     for (const path of Object.keys(converterMountModes)) {
+       await writeFile(join(source, path), 'public runtime asset\n');
+     }
      await mkdir(join(source, '.runtime'));
      await mkdir(join(source, '.local'));
      await mkdir(bin);
@@ -370,6 +386,9 @@ describe('VPS runtime contract', () => {
      expect((await stat(join(source, 'scripts', 'subweb.sh'))).mode & 0o777).toBe(0o750);
      expect((await stat(join(source, '.env'))).mode & 0o777).toBe(0o600);
      expect((await stat(join(source, 'linkvirel.env'))).mode & 0o777).toBe(0o444);
+     for (const [path, mode] of Object.entries(converterMountModes)) {
+       expect((await stat(join(source, path))).mode & 0o777, path).toBe(mode);
+     }
      expect(await readFile(chownLog, 'utf8')).toContain('root:subweb');
    });
 

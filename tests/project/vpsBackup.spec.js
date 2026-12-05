@@ -596,6 +596,36 @@ exec /usr/bin/mktemp "$@"
 describe('VPS backup checksum verification', () => {
   const zeroDigest = '0'.repeat(64);
 
+  it('verifies the newest regular scheduled backup using the service runtime directory', async () => {
+    const fixture = await makeBackupVerificationFixture((backup) => `${zeroDigest}  ${backup}\n`);
+    const older = join(fixture.backupDirectory, 'subweb-links-older.db');
+    const newer = join(fixture.backupDirectory, 'subweb-links-newer snapshot.db');
+    const workspace = join(fixture.fixture, 'service-runtime');
+    await mkdir(workspace, { mode: 0o700 });
+    await writeFile(older, 'old backup without checksum');
+    await writeFile(newer, 'new backup');
+    await writeFile(`${newer}.sha256`, `${zeroDigest}  ${newer}\n`);
+    await utimes(older, new Date(1000), new Date(1000));
+    await symlink(fixture.backupFile, join(fixture.backupDirectory, 'subweb-links-symlink.db'));
+
+    const result = spawnSync('sh', [fixture.script], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${fixture.fixture}:${process.env.PATH}`,
+        SUBWEB_ROOT: fixture.projectRoot,
+        BACKUP_DIRECTORY: fixture.backupDirectory,
+        BACKUP_REMOTE_MOUNT: '',
+        RUNTIME_DIRECTORY: workspace,
+      },
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(`passed: ${newer}`);
+    expect(await readFile(fixture.verifiedMarker, 'utf8')).toMatch(`${workspace}/`);
+    expect(await readdir(workspace)).toEqual([]);
+  });
+
   it('rejects a symlink checksum sidecar before binding the backup', async () => {
     const fixture = await makeBackupVerificationFixture((backup) => `${zeroDigest}  ${backup}\n`);
     const outsideSidecar = join(fixture.fixture, 'outside.sha256');
