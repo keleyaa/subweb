@@ -38,16 +38,10 @@ server {
 }
 ```
 
-Gateway 只信任显式配置的外层代理 CIDR。不要把 `0.0.0.0/0`、`::/0` 或任意公网网段配置为可信代理；代理必须保留原始 Host，并将三个域名转发到同一个 Gateway 端口。启用短链时，`server_name` 必须与 `APP_DOMAIN`、`API_DOMAIN`、`SHORT_DOMAIN` 完全对应；关闭短链时不要配置 SHORT 域名或 SHORT 虚拟主机。
+Gateway 只信任显式配置的外层代理 CIDR。不要把 `0.0.0.0/0`、`::/0` 或任意公网网段配置为可信代理；代理必须保留原始 Host，并将所有已启用域名转发到同一个 Gateway 端口。启用短链时，`server_name` 必须与 `APP_DOMAIN`、`API_DOMAIN`、`SHORT_DOMAIN` 完全对应；关闭短链时不要配置 SHORT 域名或 SHORT 虚拟主机。
 
 示例未包含认证策略。对外开放前必须按 [安全边界](security.md) 配置访问控制，并检查代理、CDN 和错误日志不会保存原始客户端 IP、查询字符串或短码。示例关闭 Nginx access log，不能替代对其他日志出口的检查。
 
-完成外层代理配置后，从项目目录运行：
+启用 Nginx 前先执行 `nginx -t`；加载配置后再通过**实际 HTTPS 域名**分别检查 APP 和 API 的 `/healthz`、APP 首页，以及一条合成订阅的转换与复拉。启用短链时额外检查 SHORT 的 `/healthz`，并使用非敏感目标验收短链创建和跳转。仅转换部署不验收 SHORT。
 
-```sh
-./scripts/validate-compose.sh
-./scripts/subweb.sh status
-npm run verify:integration
-```
-
-这里的示例不会替代 TLS 扫描、证书续期检查或部署前发布门禁。
+`./scripts/subweb.sh status` 只检查 Compose 服务；`npm run verify:integration` 应在隔离环境执行，不会验证现场 DNS、证书、Nginx 路由或已安装实例。

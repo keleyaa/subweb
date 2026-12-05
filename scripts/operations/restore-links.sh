@@ -85,7 +85,7 @@ rebuild_aof() {
     [ "$attempt" -lt 30 ] || return 1
     sleep 1
   done
-  run_docker_environment docker exec "$container" redis-cli --no-auth-warning -a "$password" CONFIG SET appendonly yes >/dev/null \
+  run_docker_environment docker exec "$container" redis-cli -e --no-auth-warning -a "$password" CONFIG SET appendonly yes >/dev/null \
     || return 1
   attempt=0
   while [ "$attempt" -lt 60 ]; do
@@ -93,7 +93,12 @@ rebuild_aof() {
     if printf '%s\n' "$persistence" | grep -qx 'aof_rewrite_in_progress:0' &&
        printf '%s\n' "$persistence" | grep -qx 'aof_rewrite_scheduled:0' &&
        printf '%s\n' "$persistence" | grep -qx 'aof_last_bgrewrite_status:ok'; then
-      run_docker_environment docker exec "$container" redis-cli --no-auth-warning -a "$password" SHUTDOWN NOSAVE >/dev/null 2>&1
+      # A successful SHUTDOWN can terminate docker exec before it returns.
+      # Wait for Redis (PID 1) and reject a forced kill or an unclean exit.
+      run_docker_environment docker stop --time 30 "$container" >/dev/null || return 1
+      exit_code=$(run_docker_environment docker inspect --format '{{.State.ExitCode}}' "$container") \
+        || return 1
+      [ "$exit_code" = 0 ]
       return $?
     fi
     attempt=$((attempt + 1))
@@ -107,7 +112,7 @@ rebuild_aof() {
 container=$(run_docker_environment docker run -d --network none \
   -v "$volume_name":/data \
   --entrypoint redis-server "$redis_image" \
-  --appendonly no --rdbchecksum no --requirepass "$password") \
+  --save '' --appendonly no --rdbchecksum no --requirepass "$password") \
   || rollback_restore 'Unable to start Redis to rebuild the AOF'
 if rebuild_aof; then
   rebuilt=1

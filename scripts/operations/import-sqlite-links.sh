@@ -78,25 +78,30 @@ PY
 freeze_writes
 
 conflicts=0
-while IFS="$(printf '\t')" read -r code _rest; do
-  if [ "$(compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning EXISTS "$code" | tr -d '\r')" = 1 ]; then
-    conflicts=$((conflicts + 1))
-  fi
-done < "$work_directory/links.tsv"
+# Compose exec can consume stdin even with -T. Keep records on a separate fd.
+while IFS="$(printf '\t')" read -r code _rest <&3; do
+  code_exists=$(compose exec -T redis env REDISCLI_AUTH="$password" redis-cli -e --no-auth-warning --raw EXISTS "$code") \
+    || { thaw_writes; operations_fail 'unable to check for existing short codes.'; }
+  case "$code_exists" in
+    1) conflicts=$((conflicts + 1)) ;;
+    0) ;;
+    *) thaw_writes; operations_fail 'unexpected response while checking for existing short codes.' ;;
+  esac
+done 3< "$work_directory/links.tsv" </dev/null
 [ "$conflicts" -eq 0 ] || { thaw_writes; operations_fail "$conflicts short-code conflicts already exist in Redis; nothing was written."; }
 
 cat "$work_directory/links.resp" | compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --pipe >/dev/null \
   || { thaw_writes; operations_fail 'Redis import pipe failed.'; }
 
 mismatches=0
-while IFS="$(printf '\t')" read -r code url expires; do
+while IFS="$(printf '\t')" read -r code url expires <&3; do
   actual_url=$(compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning GET "$code" | tr -d '\r') || mismatches=$((mismatches + 1))
   [ "$actual_url" = "$url" ] || mismatches=$((mismatches + 1))
   if [ "$expires" != 0 ]; then
     actual_expiry=$(compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning PEXPIRETIME "$code" | tr -d '\r') || mismatches=$((mismatches + 1))
     [ "$actual_expiry" = "$expires" ] || mismatches=$((mismatches + 1))
   fi
-done < "$work_directory/links.tsv"
+done 3< "$work_directory/links.tsv" </dev/null
 [ "$mismatches" -eq 0 ] || { thaw_writes; operations_fail "$mismatches imported records failed verification."; }
 
 thaw_writes

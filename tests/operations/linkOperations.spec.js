@@ -33,7 +33,11 @@ describe('short-link data operations safety contracts', () => {
     expect(restore).not.toMatch(/compose down[^\n]*(?:--volumes|-v)/u);
   });
 
-  it('rolls back to the selected project volume when the AOF loader cannot start', () => {
+  it.each([
+    ['cannot start', 1],
+    ['is force-killed', 1],
+    ['exits cleanly', 0],
+  ])('recovers the selected volume when the AOF loader %s (expected status %i)', (scenario, status) => {
     const scratch = fs.mkdtempSync(path.join(tmpdir(), 'subweb-restore-test-'));
     try {
       const write = (name, contents, mode = 0o600) => fs.writeFileSync(path.join(scratch, name), contents, { mode });
@@ -44,7 +48,11 @@ printf '%s\\n' "$*" >> "$(dirname "$0")/calls"
 case "$*" in
   'compose --env-file '*" ps --all --quiet redis") printf '%s\\n' abcdef123456 ;;
   'inspect --type container '*abcdef123456) printf '%s\\n' custom-target-volume ;;
-  'run -d --network none '*) exit 1 ;;
+  'run -d --network none '*) ${scenario === 'cannot start' ? 'exit 1' : "printf '%s\\n' loader"} ;;
+  'exec loader '*" PING"|'exec loader '*" ping") echo PONG ;;
+  'exec loader '*" INFO persistence") printf '%s\\n' aof_rewrite_in_progress:0 aof_rewrite_scheduled:0 aof_last_bgrewrite_status:ok ;;
+  'exec loader '*" SHUTDOWN NOSAVE") exit 137 ;;
+  'inspect --format {{.State.ExitCode}} loader') echo ${scenario === 'is force-killed' ? 137 : 0} ;;
   'volume ls '*) exit 91 ;;
 esac
 `, 0o700);
@@ -53,10 +61,16 @@ esac
         env: { ...process.env, PATH: `${scratch}:${process.env.PATH}`, SUBWEB_ENV_FILE: path.join(scratch, 'stack.env'), SUBWEB_OPERATIONS_LOCK: path.join(scratch, 'lock') },
       });
       const calls = fs.readFileSync(path.join(scratch, 'calls'), 'utf8');
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain('original data restored');
+      expect(result.status, result.stderr).toBe(status);
       expect(calls).toContain('custom-target-volume:/data:ro');
-      expect(calls).toMatch(/custom-target-volume:\/data .*cp -a \/backup\/\. \/data\//u);
+      const reappliesOldData = /custom-target-volume:\/data .*cp -a \/backup\/\. \/data\//u;
+      if (status === 0) {
+        expect(result.stdout).toContain('Short-link backup restored');
+        expect(calls).not.toMatch(reappliesOldData);
+      } else {
+        expect(result.stderr).toContain('original data restored');
+        expect(calls).toMatch(reappliesOldData);
+      }
       expect(calls).toContain('up -d --wait');
       expect(calls).not.toContain('volume ls');
     } finally {

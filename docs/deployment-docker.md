@@ -95,4 +95,4 @@ SubConverter 的锁定版本、平台 digest 与来源只从 [版本锁](../depl
 
 SubConverter 的 `/base` 运行卷按项目名与镜像 digest 选择；新镜像使用自己的配置卷，老卷保留。已有安装第一次使用这个流程会离开旧布局；有自行维护的 `/base` 文件时，先核对并另行备份、迁移所需配置。不要删除 `redis-data`。
 
-`./scripts/subweb.sh restore` 仅在短链启用时可用，需要校验备份并显式确认停止写入，详见 [短链运维](operations.md#备份与恢复)。备份目录须提前创建且不授予组或其他用户权限。启用短链时，`configure.sh` 还生成包含 Redis 密码与 API Token 的 `linkvirel.env`；文件会绑定挂载给非 root 容器，宿主机的上级目录必须限制其他账户访问。不要将 `.env`、`linkvirel.env`、备份文件、IP 哈希密钥、Turnstile 私钥或完整短码放入日志、Issue 或截图。
+`./scripts/subweb.sh restore` 仅在短链启用时可用，需要校验备份并显式确认停止写入，详见 [短链运维](operations.md#数据与备份)。备份目录须提前创建且不授予组或其他用户权限。启用短链时，`configure.sh` 还生成包含 Redis 密码与 API Token 的 `linkvirel.env`；文件会绑定挂载给非 root 容器，宿主机的上级目录必须限制其他账户访问。不要将 `.env`、`linkvirel.env`、备份文件、IP 哈希密钥、Turnstile 私钥或完整短码放入日志、Issue 或截图。

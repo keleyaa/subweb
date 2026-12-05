@@ -123,8 +123,11 @@ fi
 
 "$operations_project_root/scripts/operations/export-links-for-v1.sh" \
   --output "$drill_root/export.tsv" >/dev/null
-[ -s "$drill_root/export.tsv" ] || operations_fail 'v1 export is empty.'
-"$operations_project_root/scripts/operations/compare-link-sources.sh" \
-  --db "$drill_root/import.db" --export "$drill_root/export.tsv" >/dev/null
+[ "$(wc -l < "$drill_root/export.tsv" | tr -d ' ')" = 5 ] \
+  || operations_fail 'v1 export did not include all five active links.'
+comparison=$("$operations_project_root/scripts/operations/compare-link-sources.sh" \
+  --db "$drill_root/import.db" --export "$drill_root/export.tsv")
+[ "$comparison" = 'identical=2 redis_only=3 sqlite_only=0 url_mismatch=0 expiry_mismatch=0' ] \
+  || operations_fail 'exported links did not match the imported SQLite records.'
 
 printf '%s\n' 'Isolated short-link drill passed.'

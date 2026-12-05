@@ -22,7 +22,7 @@ require_docker
 
 password=$(operations_env_value SHORTLINK_REDIS_PASSWORD)
 temporary_output=$output.tmp.$$
-trap 'rm -f "$temporary_output"' 0 HUP INT TERM
+trap 'rm -f "$temporary_output" "$temporary_output.keys"' 0 HUP INT TERM
 
 cd "$operations_project_root"
 compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning --scan \
@@ -30,7 +30,8 @@ compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning 
   || operations_fail 'unable to enumerate short-link keys.'
 
 : > "$temporary_output"
-while IFS= read -r code; do
+# Compose exec can consume stdin even with -T. Keep the key list on a separate fd.
+while IFS= read -r code <&3; do
   [ -n "$code" ] || continue
   case "$code" in
     *[!A-Za-z0-9_-]*) operations_fail "invalid short code in Redis: $code" ;;
@@ -50,7 +51,7 @@ while IFS= read -r code; do
     *) expires=$((expiry / 1000)) ;;
   esac
   printf '%s\t%s\t%s\n' "$code" "$url" "$expires" >> "$temporary_output"
-done < "$temporary_output.keys"
+done 3< "$temporary_output.keys" </dev/null
 
 rm -f "$temporary_output.keys"
 [ -s "$temporary_output" ] || operations_fail 'no short links were exported.'
