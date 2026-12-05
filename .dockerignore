@@ -1,8 +1,11 @@
 .git
 .github
 .claude
+.mcp.json
+.multiagents
 .pi
 .runtime
+.local
 .superpowers
 .vitest
 .worktrees
@@ -13,6 +16,7 @@ node_modules
 build
 coverage
 docs
+assets/readme
 tests
 output
 prototypes
@@ -44,3 +48,17 @@ pnpm-debug.log*
 .env
 .env.*
 !.env.example
+
+# Credentials and data artifacts are not build inputs
+**/linkvirel.env
+**/linkvirel.env.tmp.*
+**/*.pem
+**/*.key
+**/*.rdb
+**/*.rdb.sha256
+**/*.rdb.keys
+**/subweb-links-*.db
+**/subweb-links-*.db.sha256
+**/subweb-links-*.db.age
+**/subweb-links-*.db.age.sha256
+services/gateway/gateway
