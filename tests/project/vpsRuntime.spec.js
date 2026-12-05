@@ -351,6 +351,7 @@ describe('VPS runtime contract', () => {
      await writeFile(join(source, 'compose.yaml'), 'services: {}\n', { mode: 0o644 });
      await writeFile(join(source, 'scripts', 'subweb.sh'), '#!/bin/sh\n', { mode: 0o755 });
      await writeFile(join(source, '.env'), 'SHORT_LINKS_ENABLED=false\n', { mode: 0o644 });
+     await writeFile(join(source, 'linkvirel.env'), 'LINKVIREL_API_TOKEN=synthetic\n', { mode: 0o600 });
      await writeExecutable(join(bin, 'chown'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "$CHOWN_LOG"\n`);
 
      const validation = await runInstallerFunction('release_tree_has_unsafe_modes', [source]);
@@ -368,6 +369,7 @@ describe('VPS runtime contract', () => {
      expect((await stat(join(source, 'scripts'))).mode & 0o777).toBe(0o750);
      expect((await stat(join(source, 'scripts', 'subweb.sh'))).mode & 0o777).toBe(0o750);
      expect((await stat(join(source, '.env'))).mode & 0o777).toBe(0o600);
+     expect((await stat(join(source, 'linkvirel.env'))).mode & 0o777).toBe(0o444);
      expect(await readFile(chownLog, 'utf8')).toContain('root:subweb');
    });
 

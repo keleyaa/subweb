@@ -426,7 +426,9 @@ exec /bin/cp "$@"
     await writeFile(join(source, '.env'), 'APP_DOMAIN=source.example\n');
     await writeFile(join(target, 'compose.yaml'), 'old release\n');
     await writeFile(join(target, 'stale.txt'), 'remove me\n');
-    await writeFile(join(target, '.env'), 'APP_DOMAIN=kept.example\n');
+    await writeFile(join(target, '.env'), 'SHORT_LINKS_ENABLED=true\nAPP_DOMAIN=kept.example\n');
+    await writeFile(join(target, 'linkvirel.env'), 'LINKVIREL_API_TOKEN=installed-fixture\n');
+    await writeFile(join(source, 'linkvirel.env'), 'LINKVIREL_API_TOKEN=release-fixture\n');
     await writeFile(join(target, '.runtime', 'state'), 'runtime state\n');
     await writeFile(join(target, '.local', 'state'), 'local state\n');
     await writeMountInspector(bin);
@@ -446,11 +448,28 @@ exec /bin/cp "$@"
     expect(await readFile(join(target, 'compose.yaml'), 'utf8')).toBe('new release\n');
     expect(await readFile(join(target, 'scripts', 'current.sh'), 'utf8')).toBe('current\n');
     await expect(readFile(join(target, 'stale.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
-    expect(await readFile(join(target, '.env'), 'utf8')).toBe('APP_DOMAIN=kept.example\n');
+    expect(await readFile(join(target, '.env'), 'utf8')).toBe('SHORT_LINKS_ENABLED=true\nAPP_DOMAIN=kept.example\n');
+    expect(await readFile(join(target, 'linkvirel.env'), 'utf8')).toBe('LINKVIREL_API_TOKEN=installed-fixture\n');
     expect(await readFile(join(target, '.runtime', 'state'), 'utf8')).toBe('runtime state\n');
     expect(await readFile(join(target, '.local', 'state'), 'utf8')).toBe('local state\n');
     expect(await readFile(calls, 'utf8')).toBe('is-active --quiet subweb.service\n');
     expect(await workTrees(fixture, 'target')).toEqual([]);
+  });
+
+  it('refuses to mix the installed environment with a release-provided short-link file', async () => {
+    const fixture = await createTemporaryDirectory('subweb-vps-short-state-');
+    const source = join(fixture, 'source');
+    const target = join(fixture, 'target');
+    const stage = join(fixture, 'stage');
+    await Promise.all([source, target, stage].map((directory) => mkdir(directory)));
+    await writeFile(join(target, '.env'), 'SHORT_LINKS_ENABLED=true\n');
+    await writeFile(join(source, 'linkvirel.env'), 'LINKVIREL_API_TOKEN=unpaired-fixture\n');
+
+    const result = runShell('set -eu; . "$1"; reconcile_copy_runtime_state "$2" "$3" "$4"', [reconcilerPath, source, target, stage]);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('linkvirel.env from the same deployment');
+    await expect(readFile(join(stage, 'linkvirel.env'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('atomically restores the old tree and active service when the new release cannot start', async () => {

@@ -253,6 +253,11 @@ normalize_installed_release_tree() {
     -type f -exec chown root:subweb {} + -exec chmod 0640 {} + || return 1
   chown subweb:subweb "$installed_tree/.env" || return 1
   chmod 0600 "$installed_tree/.env" || return 1
+  # Linkvirel runs as UID 65532 and reads this bind-mounted file. The
+  # root-owned 0750 installation directory protects it from other host users.
+  if [ -f "$installed_tree/linkvirel.env" ]; then
+    chmod 0444 "$installed_tree/linkvirel.env" || return 1
+  fi
   find "$installed_tree/scripts" -type f -name '*.sh' -exec chmod 0750 {} + || return 1
 }
 normalize_installed_release_tree "$TARGET_DIRECTORY" \

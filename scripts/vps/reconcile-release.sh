@@ -210,7 +210,7 @@ reconcile_copy_selected_release() {
     [ -e "$reconcile_entry" ] || [ -L "$reconcile_entry" ] || continue
     reconcile_name=${reconcile_entry##*/}
     case "$reconcile_name" in
-      .env|.runtime|.local) continue ;;
+      .env|linkvirel.env|.runtime|.local) continue ;;
     esac
     cp -pR "$reconcile_entry" "$reconcile_stage/$reconcile_name" || return 1
   done
@@ -221,12 +221,21 @@ reconcile_copy_runtime_state() {
   reconcile_target=$2
   reconcile_stage=$3
 
+  reconcile_env_source=$reconcile_source
   if [ -e "$reconcile_target/.env" ] || [ -L "$reconcile_target/.env" ]; then
-    [ -f "$reconcile_target/.env" ] && [ ! -L "$reconcile_target/.env" ] || return 1
-    cp -p "$reconcile_target/.env" "$reconcile_stage/.env" || return 1
-  elif [ -e "$reconcile_source/.env" ] || [ -L "$reconcile_source/.env" ]; then
-    [ -f "$reconcile_source/.env" ] && [ ! -L "$reconcile_source/.env" ] || return 1
-    cp -p "$reconcile_source/.env" "$reconcile_stage/.env" || return 1
+    reconcile_env_source=$reconcile_target
+  fi
+  if [ -e "$reconcile_env_source/.env" ] || [ -L "$reconcile_env_source/.env" ]; then
+    [ -f "$reconcile_env_source/.env" ] && [ ! -L "$reconcile_env_source/.env" ] || return 1
+    cp -p "$reconcile_env_source/.env" "$reconcile_stage/.env" || return 1
+    if grep -Fxq 'SHORT_LINKS_ENABLED=true' "$reconcile_stage/.env"; then
+      reconcile_linkvirel_env=$reconcile_env_source/linkvirel.env
+      if [ ! -f "$reconcile_linkvirel_env" ] || [ -L "$reconcile_linkvirel_env" ]; then
+        printf '%s\n' 'VPS release requires linkvirel.env from the same deployment as .env when short links are enabled.' >&2
+        return 1
+      fi
+      cp -p "$reconcile_linkvirel_env" "$reconcile_stage/linkvirel.env" || return 1
+    fi
   fi
 
   for reconcile_state_name in .runtime .local; do
