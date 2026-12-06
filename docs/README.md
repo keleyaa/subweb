@@ -17,9 +17,12 @@
 ## 在办交付
 
 - [订阅体验升级 PRD 与逐项验收](subscription-delivery.md)
-- [原样导入与客户端直拉 PRD 与逐项验收](client-direct-delivery.md)
+- [客户端直拉配置：PRD 与逐项验收](client-direct-delivery.md)
+- [私有 DNS 与 ECH 保真：本地交付 PRD](dns-ech-delivery.md)
 
 ## 验证与历史迁移
+
+- [本地质量审查与复核记录](quality-review.md)
 
 - [Docker 集成](validation/docker-integration.md) · [本地开发契约](validation/local-dev.md) · [浏览器与客户端验收](validation/interface.md)
 - [跨版本回滚到 v1.2.0 与再前滚](rollback-v1.md) · [Linkvirel 历史评估](validation/linkvirel-spike.md)

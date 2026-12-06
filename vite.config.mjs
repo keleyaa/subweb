@@ -14,6 +14,27 @@ if (
   throw new Error('LOCAL_SUBWEB_PORT must be an integer from 1024 to 65535');
 }
 
+const appProxy = () => ({
+  target: `http://127.0.0.1:${localGatewayPort}`,
+  changeOrigin: false,
+  headers: {
+    host: 'app.local.test',
+    origin: 'https://app.local.test',
+  },
+  configure(proxy) {
+    proxy.on('proxyReq', (request) => {
+      request.removeHeader('authorization');
+      request.removeHeader('proxy-authorization');
+      request.removeHeader('cookie');
+      request.removeHeader('forwarded');
+      request.removeHeader('x-forwarded-for');
+      request.removeHeader('x-forwarded-host');
+      request.removeHeader('x-forwarded-proto');
+      request.removeHeader('x-real-ip');
+    });
+  },
+});
+
 export default defineConfig({
   base: '/',
   plugins: [vue()],
@@ -23,46 +44,8 @@ export default defineConfig({
         target: `http://127.0.0.1:${localGatewayPort}`,
         headers: { host: 'api.local.test' },
       },
-      '/short-api': {
-        target: `http://127.0.0.1:${localGatewayPort}`,
-        changeOrigin: false,
-        headers: {
-          host: 'app.local.test',
-          origin: 'https://app.local.test',
-        },
-        configure(proxy) {
-          proxy.on('proxyReq', (request) => {
-            request.removeHeader('authorization');
-            request.removeHeader('proxy-authorization');
-            request.removeHeader('cookie');
-            request.removeHeader('forwarded');
-            request.removeHeader('x-forwarded-for');
-            request.removeHeader('x-forwarded-host');
-            request.removeHeader('x-forwarded-proto');
-            request.removeHeader('x-real-ip');
-          });
-        },
-      },
-      '/managed-api': {
-        target: `http://127.0.0.1:${localGatewayPort}`,
-        changeOrigin: false,
-        headers: {
-          host: 'app.local.test',
-          origin: 'https://app.local.test',
-        },
-        configure(proxy) {
-          proxy.on('proxyReq', (request) => {
-            request.removeHeader('authorization');
-            request.removeHeader('proxy-authorization');
-            request.removeHeader('cookie');
-            request.removeHeader('forwarded');
-            request.removeHeader('x-forwarded-for');
-            request.removeHeader('x-forwarded-host');
-            request.removeHeader('x-forwarded-proto');
-            request.removeHeader('x-real-ip');
-          });
-        },
-      },
+      '/short-api': appProxy(),
+      '/managed-api': appProxy(),
     },
   },
   resolve: {

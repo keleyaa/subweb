@@ -33,8 +33,12 @@ const subwebImagePlaceholder = 'docker.io/keleyaa/subweb@sha256:<64-hex-digest>'
 const subwebImageExamplePattern = /^#?\s*SUBWEB_IMAGE=(?<value>.*)$/gmu;
 const immutableSubwebImageReferencePattern = /^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]+)?\/)?(?:[a-z0-9]+(?:[._-][a-z0-9]+)*\/)*[a-z0-9]+(?:[._-][a-z0-9]+)*@sha256:[0-9a-f]{64}$/u;
 
-const isImmutableSubwebImageExample = (value) =>
-  value === subwebImagePlaceholder || immutableSubwebImageReferencePattern.test(value);
+export function usesMutableImageExample(source) {
+  return [...source.matchAll(subwebImageExamplePattern)].some(({ groups }) => {
+    const value = groups.value.trim();
+    return value !== subwebImagePlaceholder && !immutableSubwebImageReferencePattern.test(value);
+  });
+}
 
 function stripLinkTitle(target) {
   const trimmed = target.trim();
@@ -140,11 +144,7 @@ export function verifyDocs({ root }) {
   const envExamplePath = path.join(root, '.env.example');
   if (fs.existsSync(envExamplePath)) {
     const envExample = fs.readFileSync(envExamplePath, 'utf8');
-    for (const imageExample of envExample.matchAll(subwebImageExamplePattern)) {
-      if (!isImmutableSubwebImageExample(imageExample.groups.value.trim())) {
-        errors.push('env example uses a mutable Gateway image tag');
-      }
-    }
+    if (usesMutableImageExample(envExample)) errors.push('env example uses a mutable Gateway image tag');
     for (const variable of ['SUBCONVERTER_IMAGE']) {
       if (new RegExp(`^#?\\s*${variable}=`, 'mu').test(envExample)) {
         errors.push(`env example exposes managed runtime override: ${variable}`);

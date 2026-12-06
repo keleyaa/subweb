@@ -18,9 +18,10 @@
 - `44 px` 交互目标、键盘焦点、减少动效与增强对比度；
 - 禁用渐变、透明滤镜和 `transition: all`。
 
-运行：
+首次准备安装 Playwright 锁定的 Chromium，再运行：
 
 ```sh
+npx playwright install chromium
 npm run test:e2e
 ```
 

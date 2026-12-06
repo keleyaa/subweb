@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   requiredDocuments,
   runtimeContractFiles,
+  usesMutableImageExample,
   verifyDocs,
 } from "../../scripts/verify-docs.mjs";
 
@@ -193,24 +194,7 @@ describe("documentation contract", () => {
       false,
     ],
   ])("validates the %s SUBWEB_IMAGE example", (_label, image, rejectsImage) => {
-    const envExamplePath = path.join(root, ".env.example");
-    const originalEnvExample = fs.readFileSync(envExamplePath, "utf8");
-
-    try {
-      fs.writeFileSync(
-        envExamplePath,
-        originalEnvExample.replace(
-          "# SUBWEB_IMAGE=docker.io/keleyaa/subweb@sha256:<64-hex-digest>",
-          `# SUBWEB_IMAGE=${image}`,
-        ),
-      );
-
-      expect(verifyDocs({ root }).includes("env example uses a mutable Gateway image tag")).toBe(
-        rejectsImage,
-      );
-    } finally {
-      fs.writeFileSync(envExamplePath, originalEnvExample);
-    }
+    expect(usesMutableImageExample(`# SUBWEB_IMAGE=${image}`)).toBe(rejectsImage);
   });
 
   it("documents exactly the approved deployment families and source lineage", () => {
