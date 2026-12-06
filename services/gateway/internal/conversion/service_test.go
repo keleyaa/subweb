@@ -575,6 +575,25 @@ func TestServiceLimitsConcurrencyPerClient(t *testing.T) {
 	}
 }
 
+func TestBusyClientSkipsPreflight(t *testing.T) {
+	called := false
+	s := newTestService(t, "http://unused.invalid", urlPolicyFunc(func(context.Context, string) (policy.DialTarget, error) {
+		called = true
+		return publicTarget(), nil
+	}))
+	s.IPGate, _ = policy.NewInFlightGate(1)
+	key, _ := s.IPHasher.Hash("198.51.100.9")
+	release, ok := s.IPGate.TryAcquire(key)
+	if !ok {
+		t.Fatal("expected available test slot")
+	}
+	defer release()
+	assertProblem(t, serveConversionRequestFrom(s, "https://public.example/feed", "198.51.100.9:1234"), http.StatusTooManyRequests, "concurrency_limited")
+	if called {
+		t.Error("a busy client still runs URL preflight")
+	}
+}
+
 func serveConversionRequestFrom(service *Service, subscriptionURL, remoteAddr string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(http.MethodGet,
 		"/sub?target=clash&url="+url.QueryEscape(subscriptionURL), nil)

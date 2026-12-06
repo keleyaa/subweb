@@ -108,17 +108,6 @@ func (service *Service) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 	defer release()
 
-	query := request.URL.Query()
-	if query.Get("inspect") != "1" && query.Get("native") != "1" {
-		if err := service.validateQuery(requestContext, request.URL.Query()); err != nil {
-			if request.Context().Err() != nil {
-				return
-			}
-			service.writeError(response, requestID, err)
-			return
-		}
-	}
-
 	clientIP, err := requestClientIP(request.RemoteAddr)
 	if err != nil {
 		service.writeError(response, requestID, policy.PolicyError{Code: "client_ip_invalid", Status: http.StatusForbidden})
@@ -138,6 +127,17 @@ func (service *Service) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 	defer releaseIP()
 
+	query := request.URL.Query()
+	if query.Get("inspect") != "1" && query.Get("native") != "1" {
+		if err := service.validateQuery(requestContext, query); err != nil {
+			if request.Context().Err() != nil {
+				return
+			}
+			service.writeError(response, requestID, err)
+			return
+		}
+	}
+
 	rateLimit, err := service.RateLimiter.Allow(requestContext, conversionRateKey(ipHash))
 	if err != nil {
 		if request.Context().Err() != nil {
@@ -152,11 +152,11 @@ func (service *Service) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 
-	if request.URL.Query().Get("inspect") == "1" {
+	if query.Get("inspect") == "1" {
 		service.inspect(response, request.WithContext(requestContext))
 		return
 	}
-	if request.URL.Query().Get("native") == "1" {
+	if query.Get("native") == "1" {
 		service.serveOverlay(response, request.WithContext(requestContext))
 		return
 	}

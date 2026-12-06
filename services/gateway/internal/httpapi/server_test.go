@@ -143,17 +143,15 @@ func TestHealthzDoesNotRequireDependencies(t *testing.T) {
 }
 
 func TestResponsesCarryGatewaySecurityHeaders(t *testing.T) {
-	server := newTestServer(t, Dependencies{
-		Static: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusOK)
-		}),
-	})
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	server := newTestServer(t, Dependencies{Static: okHandler, Converter: okHandler, ManagedLinks: okHandler})
 
 	for name, testCase := range map[string]struct {
 		method, host, path string
 	}{
 		"app page":       {http.MethodGet, "app.example.test", "/"},
 		"api conversion": {http.MethodGet, "api.example.test", "/sub?target=clash&url=https%3A%2F%2Fexample.test"},
+		"managed link":   {http.MethodGet, "api.example.test", "/managed/fixture"},
 		"health check":   {http.MethodGet, "app.example.test", "/healthz"},
 		"unknown host":   {http.MethodGet, "unknown.example.test", "/"},
 	} {

@@ -86,14 +86,7 @@ func (handler gatewayHandler) serveHTTP(response http.ResponseWriter, request *h
 		ResponseWriter: response,
 		requestID:      requestID,
 	}
-	writer.enforceRequestID()
-	// The Gateway sets these itself so deployments that do not install the
-	// documented reverse-proxy snippet still receive them. CSP and HSTS remain
-	// the external TLS entry point's responsibility because it owns the origin.
-	writer.Header().Set("X-Content-Type-Options", "nosniff")
-	writer.Header().Set("Referrer-Policy", "no-referrer")
-	writer.Header().Set("X-Frame-Options", "DENY")
-	writer.Header().Set("Permissions-Policy", "camera=(), geolocation=(), microphone=()")
+	writer.enforceGatewayHeaders()
 
 	defer func() {
 		if recover() != nil {
@@ -107,7 +100,7 @@ func (handler gatewayHandler) serveHTTP(response http.ResponseWriter, request *h
 				Code:   "internal_error",
 			})
 		}
-		writer.enforceRequestID()
+		writer.enforceGatewayHeaders()
 		handler.logAccess(request, writer, requestID, startedAt)
 	}()
 
@@ -542,7 +535,7 @@ type requestIDResponseWriter struct {
 }
 
 func (writer *requestIDResponseWriter) WriteHeader(status int) {
-	writer.enforceRequestID()
+	writer.enforceGatewayHeaders()
 	if writer.status == 0 {
 		writer.status = status
 	}
@@ -550,7 +543,7 @@ func (writer *requestIDResponseWriter) WriteHeader(status int) {
 }
 
 func (writer *requestIDResponseWriter) Write(body []byte) (int, error) {
-	writer.enforceRequestID()
+	writer.enforceGatewayHeaders()
 	if writer.status == 0 {
 		writer.status = http.StatusOK
 	}
@@ -570,7 +563,7 @@ func (writer *requestIDResponseWriter) Unwrap() http.ResponseWriter {
 	return writer.ResponseWriter
 }
 
-func (writer *requestIDResponseWriter) enforceRequestID() {
+func (writer *requestIDResponseWriter) enforceGatewayHeaders() {
 	header := writer.Header()
 	for name := range header {
 		if strings.EqualFold(name, "X-Request-ID") {
@@ -578,6 +571,13 @@ func (writer *requestIDResponseWriter) enforceRequestID() {
 		}
 	}
 	header.Set("X-Request-ID", writer.requestID)
+	// The Gateway sets these itself so deployments that do not install the
+	// documented reverse-proxy snippet still receive them. CSP and HSTS remain
+	// the external TLS entry point's responsibility because it owns the origin.
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Referrer-Policy", "no-referrer")
+	header.Set("X-Frame-Options", "DENY")
+	header.Set("Permissions-Policy", "camera=(), geolocation=(), microphone=()")
 }
 
 type bufferedResponseWriter struct {
