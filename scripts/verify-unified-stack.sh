@@ -173,6 +173,7 @@ project_name=subweb-unified-disabled-$(openssl rand -hex 6)
     'APP_DOMAIN=app.test' \
     'API_DOMAIN=api.app.test' \
     'API_URL=https://api.app.test' \
+    'CONVERSION_RATE_LIMIT=20' \
     "SUBWEB_PORT=$host_port"
   printf '%s\n' "$locked_images"
 } > "$env_file"
@@ -190,19 +191,21 @@ assert_status "$(request app.test GET /short-api/links)" 404 'disabled profile s
 printf '%s\n' 'unified stack: conversion and repeat retrieval'
 docker compose exec -T --user 101:101 subconverter grep -Fxq 'proxy_subscription = "SYSTEM"' /base/pref.subweb.toml \
   || fail 'SubConverter must use the Gateway proxy for remote subscriptions.'
+docker compose exec -T --user 101:101 subconverter grep -Fxq 'surfboard_policy_path = false' /base/pref.subweb.toml \
+  || fail 'Surfboard must not use the original subscription as its policy-path.'
 node_fixture='ss://YWVzLTEyOC1nY206c3ludGhldGlj@192.0.2.10:8388#fixture-node'
 for attempt in initial refresh; do
-  for target in clash 'surge&ver=6' singbox shadowrocket; do
+  for target in clash 'surge&ver=6' singbox shadowrocket surfboard; do
     format=${target%%&*}
-    if [ "$format:$attempt" = surge:refresh ]; then
-      surge_refresh=$(node -e '
+    if [ "$attempt" = refresh ] && { [ "$format" = surge ] || [ "$format" = surfboard ]; }; then
+      managed_refresh=$(node -e '
 const fs = require("node:fs");
 const [, address] = fs.readFileSync(process.argv[1], "utf8").split("\n", 1)[0].split(/\s+/u);
 const url = new URL(address);
 if (url.origin !== "https://api.app.test" || url.pathname !== "/sub") process.exit(1);
 process.stdout.write(url.pathname + url.search);
-' "$temporary_directory/surge-initial") || fail 'invalid Surge refresh URL.'
-      assert_status "$(request api.app.test GET "$surge_refresh")" 200 'Surge managed refresh'
+' "$temporary_directory/$format-initial") || fail "invalid $format refresh URL."
+      assert_status "$(request api.app.test GET "$managed_refresh")" 200 "$format managed refresh"
     else
       assert_status "$(request api.app.test GET "/sub?target=$target" --get --data-urlencode "url=$node_fixture")" \
         200 "$format $attempt"
@@ -221,16 +224,18 @@ const dir = process.argv[1];
 for (const attempt of ["initial", "refresh"]) {
   const read = (format) => fs.readFileSync(`${dir}/${format}-${attempt}`, "utf8");
   assert.match(read("clash"), /^proxies:[\s\S]+name: fixture-node/m);
-  const surge = read("surge");
-  const header = surge.split("\n", 1)[0];
-  const [, url] = header.split(/\s+/u);
-  assert.match(header, /^#!MANAGED-CONFIG /u);
-  const refresh = new URL(url);
-  assert.equal(refresh.origin + refresh.pathname, "https://api.app.test/sub");
-  assert.equal(refresh.searchParams.get("target"), "surge");
-  assert.equal(refresh.searchParams.get("ver"), "6");
-  assert.equal(refresh.searchParams.get("url"), process.argv[2]);
-  assert.match(surge, /^fixture-node = ss, 192\.0\.2\.10, 8388,/m);
+  for (const format of ["surge", "surfboard"]) {
+    const config = read(format);
+    const header = config.split("\n", 1)[0];
+    assert.match(header, /^#!MANAGED-CONFIG /u);
+    const [, url] = header.split(/\s+/u);
+    const refresh = new URL(url);
+    assert.equal(refresh.origin + refresh.pathname, "https://api.app.test/sub");
+    assert.equal(refresh.searchParams.get("target"), format);
+    assert.equal(refresh.searchParams.get("ver"), format === "surge" ? "6" : null);
+    assert.equal(refresh.searchParams.get("url"), process.argv[2]);
+    assert.match(config, /^fixture-node = ss, 192\.0\.2\.10, 8388,/m);
+  }
   assert.ok(JSON.parse(read("singbox")).outbounds.some(({ type, tag }) => type === "shadowsocks" && tag === "fixture-node"));
   assert.equal(Buffer.from(read("shadowrocket").trim(), "base64").toString("utf8").trim(), process.argv[2]);
 }

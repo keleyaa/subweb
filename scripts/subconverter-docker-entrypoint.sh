@@ -42,10 +42,11 @@ chmod 0600 "$default_config_path"
 # The level stays at info so ordinary conversions are recorded; the log filter
 # redacts addresses and drops the high-frequency health-check probes.
 # 模板默认的 NONE 会忽略 HTTPS_PROXY；隔离容器必须通过 Gateway 拉取订阅。
-# 让 Surge 拉取转换结果而不是直接读取可能不是 Surge 格式的源订阅。
+# Surge 和 Surfboard 由服务端解析源订阅，避免 policy-path 指向客户端不支持的格式。
 sed -E \
   -e 's/^[[:space:]]*proxy_subscription[[:space:]]*=.*/proxy_subscription = "SYSTEM"/' \
   -e 's/^[[:space:]]*surge_policy_path[[:space:]]*=.*/surge_policy_path = false/' \
+  -e 's/^[[:space:]]*surfboard_policy_path[[:space:]]*=.*/surfboard_policy_path = false/' \
   -e 's/^[[:space:]]*log_level[[:space:]]*=.*/log_level = "info"/' \
   -e 's/^[[:space:]]*print_debug_info[[:space:]]*=.*/print_debug_info = false/' \
   -e "s|^[[:space:]]*default_external_config[[:space:]]*=.*|default_external_config = \"$default_config_path\"|" \

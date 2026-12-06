@@ -46,7 +46,7 @@ done
 
 ## Gateway 与客户端验证
 
-`npm run verify:integration` 通过真实 Gateway 和锁定后端各请求 Mihomo、Surge 6、Sing-box、Shadowrocket 两次，检查输出、用返回的 Surge 受管 URL（含 `ver=6`）重新拉取，并验证直接粘贴 Hysteria 2 节点。重复请求验证 HTTP 拉取链路，不等同于客户端自动刷新。
+`npm run verify:integration` 通过真实 Gateway 和锁定后端各请求 Mihomo、Surge 6、Sing-box、Shadowrocket、Surfboard 两次，检查输出节点、跟随返回的 Surge 6（保留 `ver=6`）和 Surfboard 受管 URL，并验证直接粘贴 Hysteria 2 节点。重复请求验证 HTTP 拉取链路，不等同于客户端自动刷新。
 
 | 客户端 | 当前实测范围 |
 | --- | --- |
