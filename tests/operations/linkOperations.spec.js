@@ -37,11 +37,15 @@ describe('short-link data operations safety contracts', () => {
     ['cannot start', 1],
     ['is force-killed', 1],
     ['exits cleanly', 0],
+    ['writers receive a new link on startup', 0],
+    ['snapshot count differs', 1],
+    ['writers fail to start', 1],
   ])('recovers the selected volume when the AOF loader %s (expected status %i)', (scenario, status) => {
     const scratch = fs.mkdtempSync(path.join(tmpdir(), 'subweb-restore-test-'));
     try {
       const write = (name, contents, mode = 0o600) => fs.writeFileSync(path.join(scratch, name), contents, { mode });
       write('snapshot.rdb', 'REDIS synthetic fixture');
+      write('snapshot.rdb.keys', '3');
       write('stack.env', 'SHORT_LINKS_ENABLED=true\nREDIS_IMAGE=redis:fixture\nSHORTLINK_REDIS_PASSWORD=fixture\n');
       write('docker', `#!/bin/sh
 printf '%s\\n' "$*" >> "$(dirname "$0")/calls"
@@ -53,6 +57,8 @@ case "$*" in
   'exec loader '*" INFO persistence") printf '%s\\n' aof_rewrite_in_progress:0 aof_rewrite_scheduled:0 aof_last_bgrewrite_status:ok ;;
   'exec loader '*" SHUTDOWN NOSAVE") exit 137 ;;
   'inspect --format {{.State.ExitCode}} loader') echo ${scenario === 'is force-killed' ? 137 : 0} ;;
+  'compose --env-file '*" up -d --wait") touch "$(dirname "$0")/writers"; ${scenario === 'writers fail to start' ? 'exit 1' : ':'} ;;
+  'compose --env-file '*" DBSIZE") if ${scenario === 'snapshot count differs' ? 'true' : 'false'} || { ${scenario === 'writers receive a new link on startup' ? 'true' : 'false'} && test -f "$(dirname "$0")/writers"; }; then echo 4; else echo 3; fi ;;
   'volume ls '*) exit 91 ;;
 esac
 `, 0o700);
@@ -67,6 +73,9 @@ esac
       if (status === 0) {
         expect(result.stdout).toContain('Short-link backup restored');
         expect(calls).not.toMatch(reappliesOldData);
+      } else if (scenario === 'writers fail to start') {
+        expect(result.stderr).toContain('restored data kept');
+        expect(calls).not.toMatch(reappliesOldData);
       } else {
         expect(result.stderr).toContain('original data restored');
         expect(calls).toMatch(reappliesOldData);
@@ -76,6 +85,23 @@ esac
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
+  });
+
+  it.each(['gateway', 'linkvirel'])('restores the prior Gateway running state on a failed writer stop (%s)', (running) => {
+    const result = spawnSync('sh', ['-c', `
+      . "$(dirname "$0")/lib.sh"
+      was_running=$1
+      compose() {
+        case "$*" in
+          'ps --status running --services') echo "$was_running" ;;
+          'stop linkvirel') return 1 ;;
+          'start gateway') echo 'restarted gateway' >&2 ;;
+        esac
+      }
+      freeze_writes
+    `, operation('restore-links.sh'), running], { encoding: 'utf8' });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr.includes('restarted gateway')).toBe(running === 'gateway');
   });
 
   it('writes a verified snapshot without tearing down the stack', () => {

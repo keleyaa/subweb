@@ -17,7 +17,9 @@ done
 case "$output" in /*) ;; *) operations_fail 'output must be an absolute path.' ;; esac
 output_directory=$(dirname -- "$output")
 require_private_directory "$output_directory"
-[ ! -e "$output" ] || operations_fail "output already exists: $output"
+for file in "$output" "$output.sha256" "$output.keys"; do
+  [ ! -e "$file" ] && [ ! -L "$file" ] || operations_fail "output already exists: $file"
+done
 acquire_operations_lock
 require_docker
 
@@ -32,18 +34,12 @@ compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning 
 [ "$(head -c 5 "$temporary_output" 2>/dev/null || true)" = 'REDIS' ] \
   || operations_fail 'Redis snapshot is not an RDB file.'
 
-./scripts/operations/verify-links-backup.sh --backup "$temporary_output" >/dev/null \
-  || operations_fail 'Redis snapshot failed its integrity check.'
-
+key_count=$(./scripts/operations/verify-links-backup.sh --backup "$temporary_output" --db0-count) \
+  || operations_fail 'Redis snapshot failed its integrity or key count check.'
+case "$key_count" in ''|*[!0-9]*) operations_fail 'invalid snapshot key count.' ;; esac
+sha256_file "$temporary_output" > "$output.sha256" || operations_fail 'unable to write the snapshot checksum.'
+printf '%s\n' "$key_count" > "$output.keys" || operations_fail 'unable to write the snapshot key count.'
 mv "$temporary_output" "$output" || operations_fail 'unable to publish the snapshot.'
-sha256_file "$output" > "$output.sha256" || operations_fail 'unable to write the snapshot checksum.'
-chmod 600 "$output.sha256"
-key_count=$(compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning DBSIZE) \
-  || operations_fail 'unable to read the short-link key count.'
-printf '%s' "$key_count" > "$output.keys" || operations_fail 'unable to write the snapshot key count.'
-chmod 600 "$output.keys"
-./scripts/operations/verify-links-backup.sh --backup "$output" >/dev/null \
-  || operations_fail 'published snapshot failed verification.'
 trap - 0 HUP INT TERM
 release_operations_lock
 printf 'Short-link backup written to %s (keys=%s).\n' "$output" "$key_count"

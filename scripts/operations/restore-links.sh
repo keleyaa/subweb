@@ -26,6 +26,12 @@ redis_image=$(operations_env_value REDIS_IMAGE)
 password=$(operations_env_value SHORTLINK_REDIS_PASSWORD)
 
 "$operations_project_root/scripts/operations/verify-links-backup.sh" --backup "$backup" >/dev/null
+expected_keys=
+if [ -e "$backup.keys" ] || [ -L "$backup.keys" ]; then
+  require_absolute_regular_file "$backup.keys" 'snapshot key count'
+  expected_keys=$(cat "$backup.keys") || operations_fail 'unable to read snapshot key count.'
+  case "$expected_keys" in ''|*[!0-9]*) operations_fail 'invalid snapshot key count.' ;; esac
+fi
 acquire_operations_lock
 
 cd "$operations_project_root"
@@ -65,7 +71,7 @@ run_docker_environment docker run --rm \
 
 rollback_restore() {
   reason=$1
-  freeze_writes
+  require_writers_stopped
   compose stop redis >/dev/null || operations_fail "$reason; unable to stop Redis for rollback. Snapshot: $prerestore."
   restore_prerestore || operations_fail "$reason; unable to restore the snapshot at $prerestore."
   compose up -d --wait >/dev/null || operations_fail "$reason; original data restored but stack did not restart. Snapshot: $prerestore."
@@ -123,15 +129,17 @@ run_docker_environment docker rm -f "$container" >/dev/null 2>&1 \
   || operations_fail "unable to remove the AOF loader safely; do not restart Redis until it has stopped. Snapshot: $prerestore."
 [ "$rebuilt" -eq 1 ] || rollback_restore 'AOF rebuild failed'
 
-compose up -d --wait >/dev/null || rollback_restore 'Stack restart failed after restoring the RDB'
-
-expected_keys=$( [ -f "$backup.keys" ] && cat "$backup.keys" || true )
-actual_keys=$(compose exec -T redis env REDISCLI_AUTH="$password" redis-cli --no-auth-warning DBSIZE) \
+# 只启动 Redis；恢复后的数据通过核对之前，不放行任何短链写操作。
+compose up -d --wait --no-deps redis >/dev/null || rollback_restore 'Redis restart failed after restoring the RDB'
+actual_keys=$(compose exec -T redis env REDISCLI_AUTH="$password" redis-cli -e --raw --no-auth-warning DBSIZE) \
   || rollback_restore 'Unable to read the restored key count'
 actual_keys=$(printf '%s' "$actual_keys" | tr -d '\r')
+case "$actual_keys" in ''|*[!0-9]*) rollback_restore 'Invalid restored key count' ;; esac
 if [ -n "$expected_keys" ] && [ "$actual_keys" != "$expected_keys" ]; then
   rollback_restore "Restored key count $actual_keys does not match snapshot $expected_keys"
 fi
 
+# 一旦尝试开放写入，即使部分服务启动失败，也不能再用旧卷覆盖已确认的写入。
+compose up -d --wait >/dev/null || operations_fail "Writers did not restart cleanly; restored data kept. Check service status. Snapshot: $prerestore."
 release_operations_lock
-printf 'Short-link backup restored from %s (keys=%s, prerestore=%s).\\n' "$backup" "$actual_keys" "$prerestore"
+printf 'Short-link backup restored from %s (keys=%s, prerestore=%s).\n' "$backup" "$actual_keys" "$prerestore"

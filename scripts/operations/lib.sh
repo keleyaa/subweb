@@ -61,25 +61,27 @@ require_private_directory() {
   [ $((mode_value & 077)) -eq 0 ] || operations_fail 'output directory must not grant group or other permissions.'
 }
 
+require_writers_stopped() {
+  running=$(compose ps --status running --services) || operations_fail 'unable to verify that short-link writers stopped.'
+  if printf '%s\n' "$running" | grep -Eq '^(gateway|linkvirel)$'; then
+    operations_fail 'short-link writers are still running.'
+  fi
+}
+
 freeze_writes() {
-  compose stop -t 15 gateway >/dev/null \
-    || operations_fail 'unable to stop the Gateway; no data was changed.'
-  compose stop linkvirel >/dev/null \
-    || operations_fail 'unable to stop Linkvirel; restarting the Gateway.'
-  running=$(compose ps --status running --services 2>/dev/null || true)
-  case "$running" in
-    *gateway*|*linkvirel*) operations_fail 'short-link writers are still running.' ;;
-  esac
+  before=$(compose ps --status running --services) || operations_fail 'unable to inspect short-link writers.'
+  compose stop -t 15 gateway >/dev/null || operations_fail 'unable to stop the Gateway; no data was changed.'
+  if ! compose stop linkvirel >/dev/null; then
+    if printf '%s\n' "$before" | grep -qx gateway; then
+      compose start gateway >/dev/null || operations_fail 'writer stop failed; Gateway restart also failed. Check service status.'
+    fi
+    operations_fail 'unable to stop Linkvirel; no data was changed. Check service status.'
+  fi
+  require_writers_stopped
 }
 
 thaw_writes() {
   compose up -d --wait >/dev/null || operations_fail 'short-link stack did not restart after the operation.'
-}
-
-snapshot_frozen() {
-  snapshot_path=$1
-  [ ! -e "$snapshot_path" ] || operations_fail "snapshot already exists: $snapshot_path"
-  "$operations_project_root/scripts/operations/backup-links.sh" --output "$snapshot_path" >/dev/null
 }
 
 operations_env_value() {

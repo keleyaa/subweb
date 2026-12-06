@@ -33,9 +33,9 @@
   --confirm-stop-writes
 ```
 
-- 备份通过 `redis-cli --rdb -` 在运行中的 Redis 上生成一致性快照，并用 `redis-check-rdb` 校验；输出文件不可覆盖，同时生成 `.sha256` 与 `.keys`；输出目录须是权限受限的已存在目录。
+- 备份通过 `redis-cli --rdb -` 在运行中的 Redis 上生成一致性快照，并用 `redis-check-rdb` 校验；输出文件不可覆盖，同时生成 `.sha256` 与从同一快照读取的 DB 0 `.keys`；输出目录须是权限受限的已存在目录。
 - 恢复要求短链启用、备份路径是绝对路径的普通 RDB 文件，并显式确认停止写入。执行前先核对目标 Compose 项目的 Redis 卷并保存独立备份。恢复只接受该项目现有 Redis 容器实际挂载的命名卷；如已执行 `down`、容器不存在，先确认目标与旧卷并重建项目容器，再恢复；恢复脚本会额外保留 `prerestore-<时间戳>` 快照，失败后先检查当前卷和容器状态。
-- 恢复会停止 Gateway、Linkvirel 与 Redis，加载 RDB、重建 AOF，再等待服务健康。
+- 恢复会停止 Gateway、Linkvirel 与 Redis，加载 RDB 并重建 AOF。只启动 Redis 核对键数，通过后才放行短链写入。若放行后部分服务启动失败，保留已恢复的数据，检查服务状态，不自动退回旧卷。
 - 普通 `./scripts/subweb.sh down` 停止并移除容器和项目网络，不删除命名卷。不要把删除 volume 作为首次故障排查步骤。
 
 ## 故障排查
