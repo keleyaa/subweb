@@ -12,6 +12,7 @@ export function normalizeInspection(value) {
     number: index + 1,
     status: label(sourceStates, source?.status) || '无法判断',
     parsed: source?.status === 'parsed' && Boolean(label(formats, source?.kind)),
+    readFailed: source?.status === 'unavailable',
     kind: label(formats, source?.kind) ? source.kind : '',
     format: label(formats, source?.kind),
     nodes: count(source?.nodes),

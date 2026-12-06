@@ -69,6 +69,7 @@ const createConversionInputKey = function (input) {
     api: normalizeApi(input.api),
     target: input.target ?? '',
     remoteConfig: input.remoteConfig ?? '',
+    customRules: Boolean(input.isShowRemoteConfig),
     moreConfig,
   });
 };

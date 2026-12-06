@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { createDirectConfig, getDirectTarget, getOriginalUrl } from '../../../src/features/conversion/directImport';
+import { createDirectConfig, getDirectTarget } from '../../../src/features/conversion/directImport';
 
 const source = 'https://source.example.test/sub?z=a%2Fb&token=synthetic%2Cvalue&z=2';
 
-describe('original subscription and direct config', () => {
-  it('copies a single original URL without normalizing its path or query', () => {
-    expect(getOriginalUrl(` \n ${source}\r\n `)).toBe(source);
+describe('client direct config', () => {
+  it('keeps the original URL path and query in the generated file', () => {
+    expect(createDirectConfig('stash', ` \n ${source}\r\n `)?.content).toContain(`url: "${source}"`);
   });
 
   it.each([
@@ -16,7 +16,6 @@ describe('original subscription and direct config', () => {
     'https://source.example.test/a\\path', 'https://source.example.test/a%0aRule',
     'https://source.example.test/%oops',
   ])('rejects ambiguous, multiple, or unsafe input: %s', (input) => {
-    expect(getOriginalUrl(input)).toBe('');
     expect(createDirectConfig('stash', input)).toBeNull();
   });
 
@@ -46,12 +45,11 @@ describe('original subscription and direct config', () => {
 
   it('rejects literal delimiters in line-based files without rewriting the original', () => {
     const url = 'https://source.example.test/sub?token=a,b;z';
-    expect(getOriginalUrl(url)).toBe(url);
     expect(createDirectConfig('stash', url)?.content).toContain(`url: "${url}"`);
     for (const target of ['loon', 'quanx', 'surge&ver=6', 'surfboard']) expect(createDirectConfig(target, url)).toBeNull();
   });
 
-  it.each(['127.0.0.1', '[::1]', 'localhost', 'printer.local', '0x7f000001'])('does not create a client wrapper for local or literal host %s', (host) => {
+  it.each(['127.0.0.1', '[::1]', 'localhost', 'printer.local', 'home.arpa', 'printer.home.arpa', `edge.${'a'.repeat(64)}`, '0x7f000001'])('does not create a client wrapper for local or literal host %s', (host) => {
     expect(createDirectConfig('stash', `https://${host}/sub`)).toBeNull();
   });
 });

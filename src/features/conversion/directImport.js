@@ -1,3 +1,5 @@
+import { domainName } from '../url/httpUrl.js';
+
 const SOURCE = 'Subweb-Source';
 const GROUP = 'Subweb';
 const INTERVAL = 3600;
@@ -25,14 +27,15 @@ function policyPath(url) {
   return `[General]\n\n[Proxy Group]\n${GROUP} = select,DIRECT,policy-path=${url},update-interval=${INTERVAL}\n\n[Rule]\nFINAL,${GROUP}\n`;
 }
 
-export function getOriginalUrl(input) {
+function getSourceUrl(input) {
   const source = typeof input === 'string' ? input.trim() : '';
   if (source.length > 4096 || !/^https:\/\/[^/]/iu.test(source) || /[\s\p{C}\\|#]/u.test(source) ||
       /%(?![\da-f]{2})|%(?:[01][\da-f]|7f)/iu.test(source)) return '';
   try {
     const url = new URL(source);
     const authority = source.slice(8).split(/[/?]/u, 1)[0];
-    return url.hostname && !authority.includes('@') ? source : '';
+    const host = url.hostname;
+    return domainName(host) && !/(?:^|\.)(?:localhost|local|internal|home\.arpa)$/iu.test(host) && !authority.includes('@') ? source : '';
   } catch {
     return '';
   }
@@ -44,13 +47,21 @@ export function getDirectTarget(target) {
 
 export function createDirectConfig(target, input) {
   const config = getDirectTarget(target);
-  const source = getOriginalUrl(input);
+  const source = getSourceUrl(input);
   if (!config || !source) return null;
-  // The app, not Subweb, controls DNS and redirects. This offline check cannot resolve hosts.
-  const host = new URL(source).hostname;
-  if (!/^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z][a-z\d-]*$/iu.test(host) ||
-      /\.(?:localhost|local|internal|home\.arpa)$/iu.test(host)) return null;
   // In line-based formats these characters can become parameter or comment separators.
   if (config.render !== providerYaml && /[,;'"[\]{}]/u.test(source)) return null;
   return { filename: config.filename, content: config.render(source) };
+}
+
+export function downloadLocalFile({ filename, content }) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.download = filename;
+  link.href = url;
+  try {
+    link.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }

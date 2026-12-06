@@ -598,7 +598,7 @@ textarea.input {
 }
 
 .textbtn,
-:deep(.direct-import .textbtn) {
+:deep(:is(.direct-import, .local-config) .textbtn) {
   min-height: 44px;
   padding: 0 2px;
   border: 0;
@@ -614,13 +614,13 @@ textarea.input {
 }
 
 .textbtn:disabled,
-:deep(.direct-import .textbtn:disabled) {
+:deep(:is(.direct-import, .local-config) .textbtn:disabled) {
   color: var(--ink-3);
   cursor: default;
 }
 
 .textbtn:focus-visible,
-:deep(.direct-import .textbtn:focus-visible) {
+:deep(:is(.direct-import, .local-config) .textbtn:focus-visible) {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
@@ -679,13 +679,7 @@ textarea.input {
     padding: 28px 0 32px;
   }
 
-  .poster[data-instant='true'] *,
-.poster[data-instant='true'] *::before,
-.poster[data-instant='true'] *::after {
-  transition: none !important;
-}
-
-.poster[data-editing='true'] .poster-body {
+  .poster[data-editing='true'] .poster-body {
     padding-top: 20px;
   }
 

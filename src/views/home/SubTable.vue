@@ -242,7 +242,7 @@
       </section>
     </div>
 
-    <footer v-if="!activeEditor" class="colophon">
+    <footer v-show="!activeEditor" class="colophon">
       <div class="imprint">
         <p class="sig">
           由<button
@@ -260,7 +260,7 @@
           </button><span v-else class="tk-s">{{ apiHost }}</span>生成，得到
         </p>
         <div class="linkrow" :data-empty="!displayLink" :data-open="linkExpanded">
-          <p class="link" :title="displaySourceUrl">
+          <p class="link" :title="displayLink">
             {{ displayLink || '补全订阅后显示链接' }}
           </p>
           <button
@@ -274,7 +274,8 @@
           </button>
         </div>
 
-        <DirectImport :input="urls" :target="target" />
+        <DirectImport v-if="!activeEditor" :input="urls" :target="target" />
+        <LocalConfig />
 
         <div v-if="hasCurrentSubscriptionResult" class="import-guide">
           <p>{{ importHint }}</p>
@@ -337,7 +338,7 @@
 
         <div class="visually-hidden">
           <label for="converted-sub-url">转换链接</label>
-          <input id="converted-sub-url" :value="displaySourceUrl" readonly tabindex="-1" />
+          <input id="converted-sub-url" :value="displayLink" readonly tabindex="-1" />
           <label for="short-url-result">短链</label>
           <input id="short-url-result" :value="result.shortUrl" readonly tabindex="-1" />
         </div>
@@ -386,6 +387,7 @@ import { nextTick } from 'vue';
 import TurnstileChallenge from '@/components/turnstile/TurnstileChallenge.vue';
 import DirectImport from '@/features/conversion/DirectImport.vue';
 import InspectionResult from '@/features/conversion/InspectionResult.vue';
+import LocalConfig from '@/features/conversion/LocalConfig.vue';
 import ManagedSubscriptions from '@/features/short-link/ManagedSubscriptions.vue';
 import { canUseOriginal, nativeOverlayUrl, normalizeInspection } from '@/features/conversion/inspection';
 import { resolveRuntimeConfig } from '@/runtime/config';
@@ -506,15 +508,13 @@ function hostOf(value) {
 }
 
 function maskToken(url) {
-  return String(url).replace(/([?&](?:token|access_token|key)=)([^&#]*)/giu, (match, prefix, value) => {
-    if (!value) return match;
-    return prefix + (value.length > 4 ? '•••' + value.slice(-4) : '••••');
-  });
+  // 订阅和规则地址的路径、查询甚至节点内容都可能是凭据；仅显示非敏感参数。
+  return url.replace(/([?&](?:url|config|token|access_token|key)=)[^&#]+/giu, '$1••••');
 }
 
 export default {
   name: 'SubTable',
-  components: { DirectImport, TurnstileChallenge, InspectionResult, ManagedSubscriptions },
+  components: { DirectImport, InspectionResult, LocalConfig, ManagedSubscriptions, TurnstileChallenge },
   data() {
     return {
       placeholder: '每行一条订阅链接或节点',
@@ -571,6 +571,9 @@ export default {
       return {
         urls: this.urls,
         api: this.api,
+        apiUrl: this.apiUrl,
+        customBackendEnabled: this.customBackendEnabled,
+        isShowRemoteConfig: this.isShowRemoteConfig,
         target: this.target,
         remoteConfig: this.remoteConfig,
         isShowMoreConfig: this.hasAppliedMoreConfig,
@@ -603,7 +606,7 @@ export default {
       return `${this.targetLabel}：${step}`;
     },
     remoteLabel() {
-      if (!this.remoteConfig) return '后端默认';
+      if (!this.remoteConfig) return this.isShowRemoteConfig ? '自定义地址待填写' : '后端默认';
       return this.remoteConfigOptions.find((option) => option.value === this.remoteConfig)?.text || hostOf(this.remoteConfig);
     },
     moreSummary() {
@@ -662,23 +665,11 @@ export default {
     hasCurrentShortUrl() {
       return this.shortLinksEnabled && hasCurrentShortUrlResult(this.result, this.conversionInput);
     },
-    previewSubUrl() {
-      const prepared = prepareConversion({
-        urls: this.urls,
-        api: this.api,
-        apiUrl: this.apiUrl,
-        target: this.target,
-        remoteConfig: this.remoteConfig,
-        isShowManualApiUrl: this.isShowManualApiUrl,
-        customBackendEnabled: this.customBackendEnabled,
-        isShowRemoteConfig: this.isShowRemoteConfig,
-        isShowMoreConfig: this.hasAppliedMoreConfig,
-        moreConfig: this.moreConfig,
-      });
-      return prepared.ok ? prepared.subUrl : '';
+    preparedConversion() {
+      return prepareConversion(this.conversionInput);
     },
     displaySourceUrl() {
-      return this.hasCurrentSubscriptionResult ? this.result.subUrl : this.previewSubUrl;
+      return this.hasCurrentSubscriptionResult ? this.result.subUrl : this.preparedConversion.subUrl || '';
     },
     displayLink() {
       if (!this.displaySourceUrl) return '';
@@ -750,7 +741,7 @@ export default {
     edNote() {
       return {
         url: '多条会用 | 合并成一个 url 参数。',
-        target: '常用 6 种在上，其余 9 种在下面；选中即生效。',
+        target: `常用 ${this.commonTargets.length} 种在上，其余 ${this.extraTargets.length} 种在下面；选中即生效。`,
         config: '预设来自运行时配置；自定义需要填写完整地址。',
         api: '默认使用运行时地址；自定义需要填写完整地址。',
         more: '保存后只要与默认不同，五个开关会一起写入链接。',
@@ -984,18 +975,7 @@ export default {
       await this.getShortUrl();
     },
     getConverter() {
-      const prepared = prepareConversion({
-        urls: this.urls,
-        api: this.api,
-        apiUrl: this.apiUrl,
-        target: this.target,
-        remoteConfig: this.remoteConfig,
-        isShowManualApiUrl: this.isShowManualApiUrl,
-        customBackendEnabled: this.customBackendEnabled,
-        isShowRemoteConfig: this.isShowRemoteConfig,
-        isShowMoreConfig: this.hasAppliedMoreConfig,
-        moreConfig: this.moreConfig,
-      });
+      const prepared = this.preparedConversion;
       if (!prepared.ok) {
         this.inlineError = ERROR_MESSAGES[prepared.error] || '转换失败，请检查输入。';
         this.invalidField = ERROR_FIELDS[prepared.error] || '';

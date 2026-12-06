@@ -1,0 +1,25 @@
+# 合成验收：默认 DoH、私有域分流和 ECH HTTPS 查询。
+mixed-port: 17890
+mode: rule
+dns:
+  enable: true
+  ipv6: false
+  use-system-hosts: false
+  default-nameserver: [192.0.2.53]
+  nameserver: [https://dns.example.test/dns-query]
+  nameserver-policy:
+    '+.private.example.test': https://private-dns.example.test/query
+proxies:
+  - name: fixture
+    type: vless
+    server: 192.0.2.20
+    port: 443
+    uuid: 01234567-89ab-cdef-0123-456789abcdef
+    tls: true
+    servername: origin.example.test
+    ech-opts:
+      enable: true
+      query-server-name: ech.private.example.test
+rules:
+  - DOMAIN,files.private.example.test,DIRECT
+  - MATCH,fixture

@@ -19,3 +19,7 @@ export function isValidHttpUrl(value) {
     return false;
   }
 }
+
+export function domainName(value) {
+  return typeof value === 'string' && value.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(value) ? value.toLowerCase() : '';
+}
