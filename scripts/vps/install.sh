@@ -267,6 +267,9 @@ normalize_installed_release_tree() {
     "$installed_tree/scripts/subconverter-docker-entrypoint.sh" \
     "$installed_tree/scripts/subconverter-log-filter.awk" || return 1
   chmod 0755 "$installed_tree/scripts/subconverter-log-supervisor.sh" || return 1
+  policy_directory=$installed_tree/deploy/subconverter/policy
+  find "$policy_directory" -type d -exec chmod 0755 {} + || return 1
+  find "$policy_directory" -type f -exec chmod 0644 {} + || return 1
 }
 normalize_installed_release_tree "$TARGET_DIRECTORY" \
   || fail 'unable to secure the installed release tree.'

@@ -1,0 +1,17 @@
+{
+  "dns": {"servers": [{"type": "local", "tag": "system"}]},
+  "inbounds": [
+    {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080},
+    {"type": "tun", "tag": "tun-in", "address": ["172.19.0.1/30"], "auto_route": true, "strict_route": true}
+  ],
+  "outbounds": [],
+  "route": {
+    "default_domain_resolver": "system",
+    "auto_detect_interface": true,
+    "rules": [
+      {"action": "sniff"},
+      {"protocol": "dns", "action": "hijack-dns"},
+      {"domain_suffix": ["doubleclick.net"], "action": "reject"}
+    ]
+  }
+}

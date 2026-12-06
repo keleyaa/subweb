@@ -23,19 +23,9 @@ trap 'rm -f "$temporary_pref"' EXIT HUP INT TERM
   exit 1
 }
 
-# Subweb ships its own default external config instead of the image examples:
-# The locked SubConverter rejects the bundled example because of its
-# `!!import:snippets/...` line, and an empty value falls back to the program's
-# remote Custom_OpenClash_Rules URL. The generated file keeps only the local
-# rule base, so no conversion depends on a third-party remote config.
-default_config_path="$base_path/subweb_default.ini"
-cat > "$default_config_path" <<'SUBCONVERTER_DEFAULT_CONFIG'
-[custom]
-enable_rule_generator=false
-overwrite_original_rules=false
-clash_rule_base=base/forcerule.yml
-SUBCONVERTER_DEFAULT_CONFIG
-chmod 0600 "$default_config_path"
+# 默认模板和规则只读挂载，不继承运行卷中旧版的示例节点、脚本或证书。
+default_config_path="$base_path/base/subweb/default.ini"
+[ -s "$default_config_path" ] || { printf 'Missing local default policy.\n' >&2; exit 1; }
 
 # Always derive a fresh privacy policy so an old named volume cannot re-enable
 # verbose request logging or point the default config at a third-party URL.
@@ -44,6 +34,7 @@ chmod 0600 "$default_config_path"
 # 模板默认的 NONE 会忽略 HTTPS_PROXY；隔离容器必须通过 Gateway 拉取订阅。
 # Surge 和 Surfboard 由服务端解析源订阅，避免 policy-path 指向客户端不支持的格式。
 sed -E \
+  -e '/^\[\[rulesets\]\]$/ { N; s/^\[\[rulesets\]\]\nimport = "snippets\/rulesets\.toml"$//; }' \
   -e 's/^[[:space:]]*proxy_subscription[[:space:]]*=.*/proxy_subscription = "SYSTEM"/' \
   -e 's/^[[:space:]]*surge_policy_path[[:space:]]*=.*/surge_policy_path = false/' \
   -e 's/^[[:space:]]*surfboard_policy_path[[:space:]]*=.*/surfboard_policy_path = false/' \

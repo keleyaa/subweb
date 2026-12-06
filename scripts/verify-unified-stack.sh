@@ -195,7 +195,7 @@ docker compose exec -T --user 101:101 subconverter grep -Fxq 'surfboard_policy_p
   || fail 'Surfboard must not use the original subscription as its policy-path.'
 node_fixture='ss://YWVzLTEyOC1nY206c3ludGhldGlj@192.0.2.10:8388#fixture-node'
 for attempt in initial refresh; do
-  for target in clash 'surge&ver=6' singbox shadowrocket surfboard; do
+  for target in clash stash 'surge&ver=6' singbox shadowrocket surfboard; do
     format=${target%%&*}
     if [ "$attempt" = refresh ] && { [ "$format" = surge ] || [ "$format" = surfboard ]; }; then
       managed_refresh=$(node -e '
@@ -223,7 +223,23 @@ const fs = require("node:fs");
 const dir = process.argv[1];
 for (const attempt of ["initial", "refresh"]) {
   const read = (format) => fs.readFileSync(`${dir}/${format}-${attempt}`, "utf8");
-  assert.match(read("clash"), /^proxies:[\s\S]+name: fixture-node/m);
+  for (const format of ["clash", "stash"]) {
+    const config = require("yaml").parse(read(format));
+    for (const key of ["Proxy", "Proxy Group", "Rule"]) assert.ok(!(key in config), `${format}: legacy ${key}`);
+    assert.deepEqual(config.proxies.map(p => [p.name, p.server, p.port]), [["fixture-node", "192.0.2.10", 8388]]);
+    const policies = new Set(["fixture-node", "DIRECT", "REJECT", ...config["proxy-groups"].map(g => g.name)]);
+    for (const group of config["proxy-groups"]) {
+      assert.ok(group.proxies?.length, `${format}: empty ${group.name}`);
+      for (const member of group.proxies) assert.ok(policies.has(member), `${format}: missing ${member}`);
+    }
+    assert.ok(config.rules.length > 1);
+    assert.match(config.rules.at(-1), /^MATCH,/);
+    for (const rule of config.rules) {
+      const fields = rule.split(",");
+      if (fields.at(-1) === "no-resolve") fields.pop();
+      assert.ok(policies.has(fields.at(-1)), `${format}: unresolved ${rule}`);
+    }
+  }
   for (const format of ["surge", "surfboard"]) {
     const config = read(format);
     const header = config.split("\n", 1)[0];

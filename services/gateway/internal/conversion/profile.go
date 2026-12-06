@@ -50,19 +50,38 @@ func parseProfile(body []byte) profile {
 	}
 	result := profile{root: root}
 	switch {
-	case hasKey(root, "proxies", "proxy-providers") && !hasKey(root, "outbounds", "inbounds"):
+	case hasKey(root, "proxies", "Proxy", "proxy-providers") && !hasKey(root, "outbounds", "inbounds"):
+		// 两种拼写并存时，不猜测客户端会选择哪一组数据。
+		for _, keys := range [][2]string{{"Proxy", "proxies"}, {"Rule", "rules"}, {"Proxy Group", "proxy-groups"}} {
+			if hasKey(root, keys[0]) && hasKey(root, keys[1]) {
+				return profile{}
+			}
+		}
 		result.family, result.kind = "mihomo", "nodes"
 		result.dns, result.rules = root["dns"], root["rules"]
-		if hasKey(root, "dns", "rules", "proxy-groups", "mixed-port", "port", "tun", "mode") {
+		if hasKey(root, "Rule") {
+			result.rules = root["Rule"]
+		}
+		if hasKey(root, "dns", "rules", "Rule", "Proxy Group", "proxy-groups", "mixed-port", "port", "tun", "mode") {
 			result.kind = "mihomo"
 		}
-		if _, ok := root["proxy-providers"]; ok {
-			result.deferred, result.kind = true, "provider"
+		if value, found := root["proxy-providers"]; found {
+			providers, ok := value.(map[string]any)
+			if !ok {
+				return profile{}
+			}
+			if len(providers) > 0 {
+				result.deferred, result.kind = true, "provider"
+			}
 		}
-		if !result.readNodes(root["proxies"]) {
+		nodes := root["proxies"]
+		if hasKey(root, "Proxy") {
+			nodes = root["Proxy"]
+		}
+		if !result.readNodes(nodes) {
 			return profile{}
 		}
-	case hasKey(root, "outbounds") && !hasKey(root, "proxies", "proxy-providers"):
+	case hasKey(root, "outbounds") && !hasKey(root, "proxies", "Proxy", "proxy-providers"):
 		result.family, result.kind = "singbox", "singbox"
 		if !hasKey(root, "inbounds", "route", "dns", "experimental") {
 			result.kind = "nodes"

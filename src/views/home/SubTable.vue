@@ -427,6 +427,10 @@ import {
 const runtimeConfig = resolveRuntimeConfig(window);
 const IMPORT_HINTS = {
   clash: '在 Mihomo 客户端的配置管理中，从 URL 导入并启用；若结果引用原订阅作为节点源，该源也必须兼容 Mihomo。',
+  stash: '从 URL 导入 Stash 配置；分流规则在配置中，节点来自内联列表或所引用的 Provider。',
+  v2rayn: '在订阅分组中添加链接并更新节点。节点订阅不包含客户端的路由规则。',
+  v2rayng: '添加订阅并更新节点。节点订阅不包含客户端的路由规则。',
+  mixed: '按节点订阅导入。分享链接列表不包含策略组或分流规则。',
   singbox: '在 sing-box 客户端中新建远程配置并粘贴链接；版本兼容性以客户端校验为准。',
   'surge&ver=6': '在 Surge 中从 URL 下载远程配置，再检查并启用。',
   shadowrocket: '在 Shadowrocket 添加订阅链接；这是节点订阅，不含完整的 DNS、分流规则配置。',
@@ -755,7 +759,7 @@ export default {
       return {
         url: '多条会用 | 合并成一个 url 参数。',
         target: `常用 ${this.commonTargets.length} 种在上，其余 ${this.extraTargets.length} 种在下面；选中即生效。`,
-        config: '预设来自运行时配置；自定义需要填写完整地址。',
+        config: '默认规则按输出格式生成；节点订阅不携带分流规则。选择自定义时需填写完整配置地址。',
         api: '默认使用运行时地址；自定义需要填写完整地址。',
         more: '保存后只要与默认不同，五个开关会一起写入链接。',
       }[this.activeEditor] || '';

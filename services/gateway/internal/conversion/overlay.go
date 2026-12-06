@@ -17,7 +17,7 @@ type overlayChanges struct {
 }
 
 func applyMihomoOverlay(input profile, direct string, dedupe bool) (profile, overlayChanges, error) {
-	if input.family != "mihomo" || input.kind != "mihomo" || input.root == nil || hasKey(input.root, "rule-providers", "sub-rules") {
+	if input.family != "mihomo" || input.kind != "mihomo" || input.root == nil || hasKey(input.root, "rule-providers", "sub-rules", "proxy-providers", "Rule", "Proxy", "Proxy Group") {
 		return profile{}, overlayChanges{}, errors.New("native profile was not recognized")
 	}
 	rules, ok := input.root["rules"].([]any)

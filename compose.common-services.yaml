@@ -84,6 +84,12 @@ services:
     volumes:
       - subconverter-runtime:/base
       - type: bind
+        source: ./deploy/subconverter/policy
+        target: /base/base/subweb
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
         source: ./deploy/subconverter/gai.conf
         target: /etc/gai.conf
         read_only: true

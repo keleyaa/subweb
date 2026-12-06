@@ -76,8 +76,12 @@ describe('unified Docker Gateway stack entrypoint', () => {
       'utf8',
     );
 
-    expect(entrypoint).toContain('default_config_path="$base_path/subweb_default.ini"');
-    expect(entrypoint).toContain('clash_rule_base=base/forcerule.yml');
+    expect(entrypoint).toContain('default_config_path="$base_path/base/subweb/default.ini"');
+    const policy = await readFile(new URL('../../deploy/subconverter/policy/default.ini', import.meta.url), 'utf8');
+    expect(policy).toContain('clash_rule_base=base/subweb/clash.yaml');
+    expect(policy).toContain('stash_rule_base=base/subweb/stash.yaml');
+    expect(policy).toContain('ruleset=漏网之鱼,[]FINAL');
+    expect(policy).not.toMatch(/https?:\/\//);
     expect(entrypoint).toContain('default_external_config = \\"$default_config_path\\"');
     expect(entrypoint).toContain('surge_policy_path = false');
     expect(entrypoint).not.toContain('custom_proxy_group=!!import:');

@@ -48,12 +48,12 @@ done
 
 ## Gateway 与客户端验证
 
-`npm run verify:integration` 通过真实 Gateway 和锁定后端各请求 Mihomo、Surge 6、Sing-box、Shadowrocket、Surfboard 两次，检查输出节点、跟随返回的 Surge 6（保留 `ver=6`）和 Surfboard 受管 URL，并验证直接粘贴 Hysteria 2 节点。重复请求验证 HTTP 拉取链路，不等同于客户端自动刷新。
+`npm run verify:integration` 通过真实 Gateway 和锁定后端各请求 Mihomo、Stash、Surge 6、Sing-box、Shadowrocket、Surfboard 两次，检查输出节点、跟随返回的 Surge 6（保留 `ver=6`）和 Surfboard 受管 URL，并验证直接粘贴 Hysteria 2 节点。Mihomo 和 Stash 的测试同时检查没有旧字段及样例节点，策略组成员与规则目的地均可解析，且规则不只有兜底。重复请求验证 HTTP 拉取链路，不等同于客户端自动刷新。
 
 | 客户端 | 当前实测范围 |
 | --- | --- |
 | Mihomo | `v1.19.32` 原生 `-t` 校验通过，包括 Hysteria 2 样例。 |
-| Sing-box | 官方 `1.14.7` 与 `1.15.0-alpha.16` 的 `sing-box check` 通过；后者对模板的 TUN `stack` 字段有弃用警告。 |
+| Sing-box | 官方 `1.14.7` 与 `1.15.0-alpha.16` 的 `sing-box check` 通过；此项是配置解析检查，不是 TUN 实际运行验证。 |
 | Surge 6 | 通过 Gateway 得到含预期节点与受管刷新 URL 的配置；另用隔离远程样例确认不再直接使用源订阅的 `policy-path`。尚未在 Surge 6 应用实际导入与刷新。 |
 | Shadowrocket | 节点订阅解码后包含预期节点；不是完整配置，尚未在应用实际导入与刷新。 |
 

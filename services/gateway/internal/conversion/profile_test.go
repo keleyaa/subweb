@@ -118,3 +118,27 @@ func TestInspectionReturnsSourceStatusesWithoutSendingABlockedSourceUpstream(t *
 		t.Fatalf("unexpected source statuses or private fixture leaked")
 	}
 }
+
+func TestClashRuleAliasesAndEmptyProviders(t *testing.T) {
+	modern := "proxies: [{type: ss, server: node.example.test, port: 443}]\nrules: ['MATCH,DIRECT']\n"
+	legacy := strings.NewReplacer("proxies:", "Proxy:", "rules:", "Rule:").Replace(modern)
+	reference := parseProfile([]byte(modern))
+	for _, text := range []string{legacy, modern + "proxy-providers: {}\n", strings.Replace(modern, "rules:", "Rule:", 1)} {
+		p := parseProfile([]byte(text))
+		r := compareProfiles(reference, p)
+		if p.deferred || p.nodeCount == nil || *p.nodeCount != 1 || r.Rules != "kept" || r.MissingNodes == nil || *r.MissingNodes != 0 {
+			t.Fatalf("unambiguous rule or node evidence lost: %+v", r)
+		}
+		if _, _, err := applyMihomoOverlay(p, "safe.example.test", true); err == nil {
+			t.Fatal("inspection compatibility must not broaden the overlay contract")
+		}
+	}
+	for _, text := range []string{modern + legacy, modern + "Rule: ['MATCH,REJECT']", modern + "Proxy Group: []\nproxy-groups: []", modern + "proxy-providers: []"} {
+		if p := parseProfile([]byte(text)); p.kind != "" || compareProfiles(reference, p).Rules != "unknown" {
+			t.Fatal("ambiguous or malformed profile must not be classified as preserved")
+		}
+	}
+	if IsRecognizedProfile([]byte("proxy-providers: {}")) {
+		t.Fatal("empty provider map has no deferred or inline node evidence")
+	}
+}

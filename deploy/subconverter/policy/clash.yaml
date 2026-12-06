@@ -1,0 +1,6 @@
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+rules:
+  - DOMAIN-SUFFIX,doubleclick.net,REJECT

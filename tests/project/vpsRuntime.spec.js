@@ -350,6 +350,7 @@ describe('VPS runtime contract', () => {
      const chownLog = join(fixture, 'chown.log');
      const converterMountModes = {
        'deploy/subconverter/gai.conf': 0o644,
+       'deploy/subconverter/policy/default.ini': 0o644,
        'deploy/subconverter/passwd': 0o644,
        'deploy/subconverter/group': 0o644,
        'scripts/subconverter-docker-entrypoint.sh': 0o644,
@@ -357,7 +358,7 @@ describe('VPS runtime contract', () => {
        'scripts/subconverter-log-filter.awk': 0o644,
      };
      await mkdir(join(source, 'scripts'), { recursive: true });
-     await mkdir(join(source, 'deploy', 'subconverter'), { recursive: true });
+     await mkdir(join(source, 'deploy', 'subconverter', 'policy'), { recursive: true });
      for (const path of Object.keys(converterMountModes)) {
        await writeFile(join(source, path), 'public runtime asset\n');
      }
@@ -381,6 +382,7 @@ describe('VPS runtime contract', () => {
 
      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
      expect((await stat(source)).mode & 0o777).toBe(0o750);
+     expect((await stat(join(source, 'deploy/subconverter/policy'))).mode & 0o777).toBe(0o755);
      expect((await stat(join(source, 'compose.yaml'))).mode & 0o777).toBe(0o640);
      expect((await stat(join(source, 'scripts'))).mode & 0o777).toBe(0o750);
      expect((await stat(join(source, 'scripts', 'subweb.sh'))).mode & 0o777).toBe(0o750);
