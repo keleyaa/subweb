@@ -1,6 +1,6 @@
 # SubConverter 运行时合同
 
-Subweb 将锁定的 SubConverter-Extended 镜像作为独立服务运行。生产 Compose 不直接发布 SubConverter 端口，服务只加入内部 `subconverter-egress` 网络，并通过环境代理将外部订阅请求交给 Gateway 的 HTTPS CONNECT listener。
+Subweb 将锁定的 SubConverter-Extended 镜像作为独立服务运行。生产 Compose 不直接发布 SubConverter 端口，服务只加入内部 `subconverter-egress` 网络，并通过环境代理将外部订阅请求交给 Gateway 的 HTTPS CONNECT listener。启动脚本将 `proxy_subscription` 固定为 `SYSTEM`；上游模板默认的 `NONE` 会忽略 `HTTPS_PROXY` 并尝试直连。
 
 ## 镜像与配置
 

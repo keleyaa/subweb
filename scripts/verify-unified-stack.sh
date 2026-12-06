@@ -188,6 +188,8 @@ assert_status "$(request app.test GET /healthz)" 200 'disabled profile health ch
 assert_status "$(request app.test GET /short-api/links)" 404 'disabled profile short-link route'
 
 printf '%s\n' 'unified stack: conversion and repeat retrieval'
+docker compose exec -T --user 101:101 subconverter grep -Fxq 'proxy_subscription = "SYSTEM"' /base/pref.subweb.toml \
+  || fail 'SubConverter must use the Gateway proxy for remote subscriptions.'
 node_fixture='ss://YWVzLTEyOC1nY206c3ludGhldGlj@192.0.2.10:8388#fixture-node'
 for attempt in initial refresh; do
   for target in clash 'surge&ver=6' singbox shadowrocket; do
