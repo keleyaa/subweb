@@ -26,6 +26,8 @@ Subweb 不管理公网 TLS。部署者的外层反向代理负责证书、TLS、
 
 策略错误必须 fail closed。依赖请求会移除 `Authorization`、`Proxy-Authorization`、`Cookie`、`Origin` 和客户端自带的 `X-Forwarded-*`/`X-Real-IP`，只使用 Gateway 重建的身份头。
 
+浏览器的「原样导入或客户端直拉」不请求源站、转换后端或短链服务。显式下载的本地配置包含原订阅 URL（可能含令牌）；不要分享配置文件。导入后由客户端决定 DNS、路由和重定向，Subweb 不验证目标解析到的地址或来源格式。
+
 ## 短链
 
 APP 与 SHORT 由同一个 Gateway 处理：APP 提供创建，APP/SHORT 均保留短码跳转；创建和管理 API 不通过 SHORT Host 暴露。短链映射保存在 Linkvirel 管理的 Redis `redis-data` 卷中，Redis 与 Linkvirel 都不发布宿主机端口。创建返回地址使用 SHORT 域名，Turnstile hostname 校验使用 APP 域名。解析只有限流，没有解析挑战。

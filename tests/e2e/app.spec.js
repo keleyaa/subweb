@@ -1,3 +1,4 @@
+const { readFile } = require('node:fs/promises');
 const { expect, test } = require('@playwright/test');
 const { applyBrowserPreferences } = require('./helpers/browserPreferences');
 
@@ -93,6 +94,56 @@ test('converts, copies, and creates a short link through the same-origin adapter
   await expect(page.getByRole('button', { name: '复制短链' })).toBeVisible();
   expect(shortRequestContentType).toMatch(/^application\/json(?:;|$)/i);
   expect(browserErrors).toEqual([]);
+});
+
+test('copies the original or downloads a confirmed Stash direct config without requests or persisted data', async ({ context, page }) => {
+  const signed = 'https://source.example.test/nodes?z=a%2Fb&token=synthetic%2Csecret&z=3';
+  const requests = [];
+  page.on('request', (request) => {
+    if (request.url().includes('source.example.test') || /\/(?:sub|short-api|managed-api)(?:[/?]|$)/u.test(request.url())) requests.push(request.resourceType());
+  });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: EDITOR_ORIGIN });
+  await page.goto('/');
+  await openUrlEditor(page, ` ${signed} `);
+  await selectTarget(page, 'Stash');
+  await page.getByText('原样导入或客户端直拉', { exact: true }).click();
+  await page.getByRole('button', { name: '复制原订阅', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(signed);
+  const downloadButton = page.getByRole('button', { name: '下载客户端直拉配置' });
+  await expect(downloadButton).toBeDisabled();
+  await page.getByRole('checkbox', { name: /我确认原链接返回Stash/u }).check();
+  const downloadEvent = page.waitForEvent('download');
+  await downloadButton.click();
+  const download = await downloadEvent;
+  expect(download.suggestedFilename()).toBe('subweb-stash.yaml');
+  const content = await readFile(await download.path(), 'utf8');
+  expect(content).toContain(`url: "${signed}"`);
+  expect(content).toContain('use: [Subweb-Source]');
+  expect(await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]))).not.toContain('synthetic%2Csecret');
+  await openUrlEditor(page, signed.replace('secret', 'next'));
+  await page.getByText('原样导入或客户端直拉', { exact: true }).click();
+  await expect(downloadButton).toBeDisabled();
+  await selectTarget(page, 'Shadowrocket');
+  await page.getByText('原样导入或客户端直拉', { exact: true }).click();
+  await expect(downloadButton).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '复制原订阅', exact: true })).toBeVisible();
+  expect(requests).toEqual([]);
+});
+
+test('offers manual original copy only on explicit clipboard failure', async ({ page }) => {
+  const source = 'https://source.example.test/nodes?token=synthetic';
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('denied')) } });
+    document.execCommand = () => false;
+  });
+  await page.goto('/');
+  await openUrlEditor(page, source);
+  await page.getByText('原样导入或客户端直拉', { exact: true }).click();
+  const manual = page.getByRole('textbox', { name: '手动复制原订阅' });
+  await expect(manual).toHaveCount(0);
+  await page.getByRole('button', { name: '复制原订阅', exact: true }).click();
+  await expect(manual).toHaveValue(source);
+  await expect(manual).toBeFocused();
 });
 
 test('copies first and checks the actual conversion URL only when asked', async ({ page }) => {

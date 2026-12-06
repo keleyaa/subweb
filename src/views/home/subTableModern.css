@@ -597,7 +597,8 @@ textarea.input {
   cursor: progress;
 }
 
-.textbtn {
+.textbtn,
+:deep(.direct-import .textbtn) {
   min-height: 44px;
   padding: 0 2px;
   border: 0;
@@ -612,12 +613,14 @@ textarea.input {
   transition: color 140ms ease, text-decoration-color 140ms ease;
 }
 
-.textbtn:disabled {
+.textbtn:disabled,
+:deep(.direct-import .textbtn:disabled) {
   color: var(--ink-3);
   cursor: default;
 }
 
-.textbtn:focus-visible {
+.textbtn:focus-visible,
+:deep(.direct-import .textbtn:focus-visible) {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }

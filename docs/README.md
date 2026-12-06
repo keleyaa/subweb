@@ -17,6 +17,7 @@
 ## 在办交付
 
 - [订阅体验升级 PRD 与逐项验收](subscription-delivery.md)
+- [原样导入与客户端直拉 PRD 与逐项验收](client-direct-delivery.md)
 
 ## 验证与历史迁移
 

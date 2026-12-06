@@ -274,6 +274,8 @@
           </button>
         </div>
 
+        <DirectImport :input="urls" :target="target" />
+
         <div v-if="hasCurrentSubscriptionResult" class="import-guide">
           <p>{{ importHint }}</p>
           <p v-if="target === 'clash'">原生校验基线：Mihomo v1.19.32。</p>
@@ -382,6 +384,7 @@
 <script>
 import { nextTick } from 'vue';
 import TurnstileChallenge from '@/components/turnstile/TurnstileChallenge.vue';
+import DirectImport from '@/features/conversion/DirectImport.vue';
 import InspectionResult from '@/features/conversion/InspectionResult.vue';
 import ManagedSubscriptions from '@/features/short-link/ManagedSubscriptions.vue';
 import { canUseOriginal, nativeOverlayUrl, normalizeInspection } from '@/features/conversion/inspection';
@@ -511,7 +514,7 @@ function maskToken(url) {
 
 export default {
   name: 'SubTable',
-  components: { TurnstileChallenge, InspectionResult, ManagedSubscriptions },
+  components: { DirectImport, TurnstileChallenge, InspectionResult, ManagedSubscriptions },
   data() {
     return {
       placeholder: '每行一条订阅链接或节点',
