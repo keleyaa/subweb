@@ -4,6 +4,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html vite.config.mjs jsconfig.json ./
+COPY deploy/subconverter/policy/default.ini deploy/subconverter/policy/stash.yaml ./deploy/subconverter/policy/
 COPY src/ ./src/
 COPY public/ ./public/
 RUN npm run build

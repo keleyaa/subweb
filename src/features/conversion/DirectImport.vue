@@ -4,7 +4,8 @@
     <p>原链接能在客户端直接导入时，无需转换，也无需生成此文件。</p>
     <p v-if="!directConfig">仅支持一条可嵌入此格式的 HTTPS 订阅链接，不支持合并或节点分享链接。</p>
     <template v-else>
-      <p>下载最小配置，先在 App 中另建配置、更新节点并在 Subweb 分组中选中节点，再启用。手动组含 DIRECT（直连）选项。App 自行访问原站，Subweb 不拉取、不转换；当前规则和高级选项不应用。</p>
+      <p v-if="target === 'stash'">在 Stash 中另建配置并更新节点，在「手动切换」组选择节点后启用。节点由设备从原站拉取，分流使用 Subweb 内置默认规则，不应用页面所选的远程规则或高级参数。</p>
+      <p v-else>下载最小配置，先在 App 中另建配置、更新节点并在 Subweb 分组中选中节点，再启用。手动组含 DIRECT（直连）选项。App 自行访问原站，Subweb 不拉取、不转换；当前规则和高级选项不应用。</p>
       <p>文件含原链接，可能包含令牌，请勿分享。文件不继承原配置的 DNS、分流等顶层设置。</p>
       <label class="check" data-hint="确认原站返回此客户端能读取的格式。">
         <input v-model="confirmed" type="checkbox" />

@@ -1,3 +1,4 @@
+import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { createDirectConfig, getDirectTarget } from '../../../src/features/conversion/directImport';
 
@@ -26,7 +27,7 @@ describe('client direct config', () => {
 
   it.each([
     ['clash', 'subweb-mihomo.yaml', 'proxy-providers:', 'use: [Subweb-Source]', 'MATCH,Subweb'],
-    ['stash', 'subweb-stash.yaml', 'proxy-providers:', 'use: [Subweb-Source]', 'MATCH,Subweb'],
+    ['stash', 'subweb-stash.yaml', 'proxy-providers:', 'use: [Subweb-Source]', 'MATCH,漏网之鱼'],
     ['loon', 'subweb-loon.conf', '[Remote Proxy]', 'Subweb = select,DIRECT,Subweb-Source', 'FINAL,Subweb'],
     ['quanx', 'subweb-quantumult-x.conf', '[server_remote]', 'resource-tag-regex=^Subweb-Source$', 'final,Subweb'],
     ['surge&ver=6', 'subweb-surge6.conf', '[Proxy Group]', 'policy-path=', 'FINAL,Subweb'],
@@ -37,6 +38,25 @@ describe('client direct config', () => {
     expect(config.content.split(source)).toHaveLength(2);
     for (const marker of [section, group, rule]) expect(config.content).toContain(marker);
     expect(config.content).not.toMatch(/MANAGED-CONFIG|\/short-api\/|\/managed\//u);
+  });
+
+  it('keeps Stash routing independent of the device-fetched nodes', () => {
+    const d = parse(createDirectConfig('stash', source).content);
+    expect(d['proxy-providers']['Subweb-Source'].url).toBe(source);
+    expect(d.proxies).toBeUndefined();
+    expect(d.dns).toBeUndefined();
+    const groups = new Map(d['proxy-groups'].map(g => [g.name, g]));
+    expect(groups.get('手动切换').use).toEqual(['Subweb-Source']);
+    expect(groups.get('香港节点')).toMatchObject({ use: ['Subweb-Source'], proxies: ['手动切换'], filter: expect.stringContaining('香港') });
+    expect(d.rules[0]).toBe('DOMAIN-SUFFIX,doubleclick.net,REJECT');
+    expect(d.rules).toContain('DOMAIN-SUFFIX,telegram.org,电报消息');
+    expect(d.rules.at(-1)).toBe('MATCH,漏网之鱼');
+    const valid = new Set(['DIRECT', 'REJECT', ...groups.keys()]);
+    for (const rule of d.rules) expect(valid.has(rule.split(',').at(-1))).toBe(true);
+    for (const group of groups.values()) {
+      expect(group.use?.length || group.proxies?.length).toBeTruthy();
+      for (const member of group.proxies ?? []) expect(valid.has(member)).toBe(true);
+    }
   });
 
   it('lets clients derive the provider cache path from each original URL', () => {
