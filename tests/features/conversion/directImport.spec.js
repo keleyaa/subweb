@@ -48,6 +48,13 @@ describe('client direct config', () => {
     const groups = new Map(d['proxy-groups'].map(g => [g.name, g]));
     expect(groups.get('手动切换').use).toEqual(['Subweb-Source']);
     expect(groups.get('香港节点')).toMatchObject({ use: ['Subweb-Source'], proxies: ['手动切换'], filter: expect.stringContaining('香港') });
+    const usFilter = groups.get('美国节点').filter;
+    expect(usFilter).toMatch(/^\(\?i\)/);
+    const us = new RegExp(usFilter.slice(4), 'i');
+    for (const name of ['US-Los Angeles', '线路_us01', 'USA', '美国01']) expect(us.test(name)).toBe(true);
+    for (const name of ['Australia-Sydney', 'Russia-Moscow', 'Frankfurt']) expect(us.test(name)).toBe(false);
+    expect(groups.has('其他节点')).toBe(false);
+    expect(groups.get('全部节点')).toEqual({ name: '全部节点', type: 'select', use: ['Subweb-Source'] });
     expect(d.rules[0]).toBe('DOMAIN-SUFFIX,doubleclick.net,REJECT');
     expect(d.rules).toContain('DOMAIN-SUFFIX,telegram.org,电报消息');
     expect(d.rules.at(-1)).toBe('MATCH,漏网之鱼');

@@ -257,6 +257,22 @@ for (const attempt of ["initial", "refresh"]) {
 }
 ' "$temporary_directory" "$node_fixture" || fail 'unexpected conversion output.'
 
+# 不同端点避免重复节点合并影响分组检查。
+regional=$(node -e 'process.stdout.write(["US01", "Australia-Sydney", "Russia-Moscow", "HK02"].map((name, i) => `ss://YWVzLTEyOC1nY206c3ludGhldGlj@192.0.2.${10+i}:8388#${name}`).join("|"))')
+for format in clash stash; do
+  assert_status "$(request api.app.test GET "/sub?target=$format" --get --data-urlencode "url=$regional")" 200 "$format regional groups"
+  node -e '
+    const assert = require("node:assert/strict");
+    const config = require("yaml").parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+    const groups = new Map(config["proxy-groups"].map(g => [g.name, g.proxies]));
+    const nodes = name => groups.get(name).filter(n => n !== "手动切换").sort();
+    assert.deepEqual(nodes("美国节点"), ["US01"]);
+    assert.deepEqual(nodes("香港节点"), ["HK02"]);
+    assert.deepEqual(nodes("全部节点"), ["Australia-Sydney", "HK02", "Russia-Moscow", "US01"]);
+    assert.ok(!groups.has("其他节点"));
+  ' "$temporary_directory/body" || fail "$format regional grouping mismatch."
+done
+
 if [ -n "${MIHOMO_BIN:-}${SING_BOX_STABLE_BIN:-}${SING_BOX_PREVIEW_BIN:-}" ]; then
   for binary in "${MIHOMO_BIN:-}" "${SING_BOX_STABLE_BIN:-}" "${SING_BOX_PREVIEW_BIN:-}"; do
     case "$binary" in /*) [ -x "$binary" ] || fail 'native checker is not executable.' ;; *) fail 'provide absolute paths to all native checkers.' ;; esac
