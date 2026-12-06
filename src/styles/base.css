@@ -136,3 +136,61 @@ button {
     --rule: var(--rule-strong);
   }
 }
+
+#action-hint {
+  position: fixed;
+  z-index: 10001;
+  width: max-content;
+  max-width: min(19rem, calc(100vw - 16px));
+  padding-block: 4px;
+  color: var(--ink);
+  font: 500 13px/1.5 var(--sans);
+  overflow-wrap: anywhere;
+}
+
+#action-hint span {
+  display: block;
+  padding: 6px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+[data-hint]:is(summary, a, label):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  summary[data-hint]:hover,
+  a[data-hint]:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
+  :is(.row, .check)[data-hint]:hover {
+    color: var(--ink);
+    background-color: var(--hover);
+  }
+
+  .dialog-button:hover {
+    filter: brightness(1.12);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #action-hint span,
+  details[open] > :not(summary),
+  .dialog-panel {
+    animation: reveal-action 150ms var(--out);
+  }
+
+  :is(button:not(.key, :disabled), a, summary, .opt)[data-hint]:active:not(:focus-visible) {
+    translate: 0 2px;
+  }
+}
+
+@keyframes reveal-action {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

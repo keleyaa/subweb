@@ -60,7 +60,7 @@ describe('SubTable sentence editor', () => {
   it('uses each checkbox label as the complete touch target', () => {
     const source = readFileSync(componentPath, 'utf8');
     const stylesheet = existsSync(stylesheetPath) ? readFileSync(stylesheetPath, 'utf8') : '';
-    const checkboxFields = source.match(/<label class="check">[\s\S]*?<\/label>/g) ?? [];
+    const checkboxFields = source.match(/<label\b[^>]*\sclass="check"[^>]*>[\s\S]*?<\/label>/g) ?? [];
     const expectedCheckboxes = [
       ['emoji', 'Emoji'],
       ['udp', '开启 UDP'],

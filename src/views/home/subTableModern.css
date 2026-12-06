@@ -268,6 +268,7 @@ textarea.input {
   margin-right: 0.22em;
   border-radius: 50%;
   background: var(--opt-accent, var(--ink-3));
+  transition: scale 140ms var(--out);
 }
 
 .opts-big .opt span {
@@ -598,7 +599,7 @@ textarea.input {
 }
 
 .textbtn,
-:deep(:is(.direct-import, .local-config) .textbtn) {
+:deep(.textbtn) {
   min-height: 44px;
   padding: 0 2px;
   border: 0;
@@ -614,19 +615,19 @@ textarea.input {
 }
 
 .textbtn:disabled,
-:deep(:is(.direct-import, .local-config) .textbtn:disabled) {
+:deep(.textbtn:disabled) {
   color: var(--ink-3);
   cursor: default;
 }
 
 .textbtn:focus-visible,
-:deep(:is(.direct-import, .local-config) .textbtn:focus-visible) {
+:deep(.textbtn:focus-visible) {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .key:hover .cap {
+  .key:where(:not(:disabled)):hover .cap {
     background: color-mix(in srgb, var(--client-accent) 88%, #fff);
   }
 
@@ -640,17 +641,18 @@ textarea.input {
     background: var(--hover);
   }
 
-  .textbtn:hover:not(:disabled) {
+  .textbtn:hover:not(:disabled),
+  :deep(.textbtn:hover:not(:disabled)) {
     color: var(--ink);
     text-decoration-color: var(--ink);
   }
 
-  .opt:hover span {
+  .opt:hover input:not(:checked) + span {
     color: var(--ink);
   }
 
   .opt:hover span::before {
-    transform: scale(1.25);
+    scale: 1.25;
   }
 
   .linktoggle:hover {
@@ -744,7 +746,16 @@ textarea.input {
 @media (prefers-reduced-motion: reduce) {
   .cap,
   .key[data-down='true'] .cap {
+    transform: none;
     transition: background-color 140ms ease;
+  }
+
+  .key[data-down='true'] .cap {
+    background: color-mix(in srgb, var(--client-accent) 78%, #000);
+  }
+
+  .opt:hover span::before {
+    scale: none;
   }
 
   .editor {

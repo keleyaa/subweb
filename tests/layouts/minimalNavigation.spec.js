@@ -12,7 +12,10 @@ describe('command navigation', () => {
   it('renders the editorial subconverter brand without runtime configuration', async () => {
     const source = await readFile(appBrandUrl, 'utf8');
 
-    expect(source).toContain('<a href="/" class="app-brand-link" aria-label="Subconverter，返回首页">');
+    const link = source.match(/<a\b[^>]*>/)?.[0];
+    expect(link).toContain('href="/"');
+    expect(link).toContain('class="app-brand-link"');
+    expect(link).toContain('aria-label="Subconverter，返回首页"');
     expect(source).toContain('subconverter<span class="app-brand-sub">订阅转换</span>');
     expect(source).not.toContain('siteName');
     expect(source).not.toContain('window.config');

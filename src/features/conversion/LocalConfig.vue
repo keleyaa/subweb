@@ -1,29 +1,29 @@
 <template>
   <details class="inspection-details local-config">
-    <summary>处理本地 Mihomo 配置（保留 DNS / ECH）</summary>
+    <summary data-hint="在浏览器中处理 YAML 文件，不上传。">处理本地 Mihomo 配置（保留 DNS / ECH）</summary>
     <p>选择已保存的完整 YAML 文件。文件不上传、不自动保存；下载的配置可能含凭据，请勿分享。</p>
     <div class="local-fields">
       <label>
         处理方式
-        <select v-model="mode">
+        <select data-hint="选择原格式覆写或有限的跨格式转换。" v-model="mode">
           <option value="overlay">Mihomo：只添加精确域名直连规则</option>
           <option value="singbox">sing-box：转换已支持的配置</option>
         </select>
       </label>
       <label>
         Mihomo YAML 文件（最大 512 KiB）
-        <input type="file" accept=".yaml,.yml" @change="file = $event.target.files[0] ?? null" />
+        <input type="file" data-hint="从设备选择一份完整的 Mihomo 配置。" accept=".yaml,.yml" @change="file = $event.target.files[0] ?? null" />
       </label>
       <label v-if="mode === 'overlay'">
         本地覆写：精确直连域名
-        <input v-model.trim="domain" type="text" maxlength="253" placeholder="example.test" @keydown.enter.prevent />
+        <input v-model.trim="domain" type="text" data-hint="只为这个精确域名添加直连规则。" maxlength="253" placeholder="example.test" @keydown.enter.prevent />
       </label>
     </div>
     <p v-if="mode === 'overlay'">只在规则列表最前面插入一条直连规则，其余内容不变。App 仍可能访问原配置已有的远程资源。</p>
     <p v-else>适用于 sing-box 1.14.7：只转换简单 DoH 与域名分流、TCP/TLS VLESS 和受支持的 ECH。复杂配置会拒绝转换，不省略不支持的设置。</p>
-    <button type="button" class="textbtn" :disabled="!file || busy || (mode === 'overlay' && !domain)" @click="preview">预览本地处理</button>
+    <button type="button" class="textbtn" :disabled="!file || busy || (mode === 'overlay' && !domain)" data-hint="在本地读取文件并检查能否导出。" @click="preview">预览本地处理</button>
     <p v-if="message" role="status">{{ message }}</p>
-    <button v-if="result" type="button" class="textbtn" @click="downloadLocalFile(result)">下载本地配置</button>
+    <button v-if="result" type="button" class="textbtn" data-hint="将处理结果另存为独立文件。" @click="downloadLocalFile(result)">下载本地配置</button>
   </details>
 </template>
 

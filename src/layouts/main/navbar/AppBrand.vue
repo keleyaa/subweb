@@ -1,5 +1,5 @@
 <template>
-  <a href="/" class="app-brand-link" aria-label="Subconverter，返回首页">
+  <a href="/" data-hint="返回转换首页。" class="app-brand-link" aria-label="Subconverter，返回首页">
     subconverter<span class="app-brand-sub">订阅转换</span>
   </a>
 </template>

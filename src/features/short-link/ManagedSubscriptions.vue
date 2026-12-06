@@ -1,29 +1,29 @@
 <template>
   <details class="inspection-details">
-    <summary>托管订阅链接</summary>
+    <summary data-hint="查看托管链接的发布、轮换和撤销选项。">托管订阅链接</summary>
     <p>托管链接会在服务器保存转换参数。持有该链接的人可以获取订阅；管理令牌仅用于管理，请单独保存。</p>
     <div v-if="conversionUrl">
       <label for="managed-admin">发布令牌</label>
-      <input id="managed-admin" v-model.trim="adminToken" class="input" type="password" autocomplete="off" maxlength="64" />
-      <label v-if="allowSnapshots" class="check">
+      <input id="managed-admin" data-hint="用于授权发布新的托管链接。" v-model.trim="adminToken" class="input" type="password" autocomplete="off" maxlength="64" />
+      <label v-if="allowSnapshots" class="check" data-hint="允许服务器保留最近一次成功的配置。">
         <input v-model="keepSnapshot" type="checkbox" />失败时可返回上一份已保存的配置（包含敏感内容）
       </label>
-      <button type="button" class="textbtn" :disabled="busy || !isToken(adminToken)" @click="manage('create')">发布托管链接</button>
+      <button type="button" class="textbtn" :disabled="busy || !isToken(adminToken)" data-hint="在服务器保存转换参数并创建链接。" @click="manage('create')">发布托管链接</button>
     </div>
     <p v-if="newToken">管理令牌只在创建时返回。本页关闭后不再显示，请先复制另存。</p>
-    <button v-if="newToken" type="button" class="textbtn" @click="copy(newToken, '管理令牌')">复制管理令牌</button>
+    <button v-if="newToken" type="button" class="textbtn" data-hint="将管理令牌复制到剪贴板，请单独保存。" @click="copy(newToken, '管理令牌')">复制管理令牌</button>
     <label for="managed-owner">管理令牌</label>
-    <input id="managed-owner" v-model.trim="ownerToken" class="input" type="password" autocomplete="off" maxlength="64" />
+    <input id="managed-owner" data-hint="用于管理一条已发布的托管链接。" v-model.trim="ownerToken" class="input" type="password" autocomplete="off" maxlength="64" />
     <div>
-      <button type="button" class="textbtn" :disabled="busy || !isToken(ownerToken)" @click="manage('status')">查看刷新状态</button>
-      <button type="button" class="textbtn" :disabled="busy || !isToken(ownerToken)" @click="confirmAction('rotate')">轮换访问链接</button>
-      <button type="button" class="textbtn" :disabled="busy || !isToken(ownerToken)" @click="confirmAction('revoke')">撤销托管链接</button>
+      <button type="button" class="textbtn" :disabled="busy || !isToken(ownerToken)" data-hint="向服务器查询最近一次刷新结果。" @click="manage('status')">查看刷新状态</button>
+      <button type="button" class="textbtn" :disabled="busy || !isToken(ownerToken)" data-hint="确认轮换后，旧访问链接立即失效。" @click="confirmAction('rotate')">轮换访问链接</button>
+      <button type="button" class="textbtn" :disabled="busy || !isToken(ownerToken)" data-hint="确认撤销后，该链接无法再使用。" @click="confirmAction('revoke')">撤销托管链接</button>
     </div>
     <div v-if="record">
       <p>刷新状态：{{ resultLabels[record.lastResult] || '未知' }}<template v-if="record.lastChecked"> · 最近检查 {{ date(record.lastChecked) }}</template></p>
       <p>最近成功：{{ record.lastSuccess ? date(record.lastSuccess) : '从未成功' }} · 链接有效期至 {{ date(record.expiresAt) }}</p>
       <p>配置快照：{{ record.snapshotEnabled ? '已启用' : '未启用' }}。状态在客户端拉取时更新，不后台轮询。</p>
-      <button v-if="record.url" type="button" class="textbtn" @click="copy(record.url, '托管链接')">复制托管链接</button>
+      <button v-if="record.url" type="button" class="textbtn" data-hint="复制可供客户端导入的托管链接。" @click="copy(record.url, '托管链接')">复制托管链接</button>
     </div>
     <p v-if="message" role="status">{{ message }}</p>
   </details>

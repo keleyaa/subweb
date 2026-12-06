@@ -3,7 +3,7 @@
     <span class="footer-bar__privacy">订阅与结果只经过你的服务器。</span>
     <a
       v-if="githubItem && repositoryLabel"
-      class="footer-bar__repo"
+      class="footer-bar__repo" data-hint="在新窗口查看项目源码。"
       :href="githubItem.link"
       target="_blank"
       rel="noopener noreferrer"

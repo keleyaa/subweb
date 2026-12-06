@@ -1,6 +1,6 @@
 <template>
   <details v-if="report" class="inspection-details" open>
-    <summary>体检结果</summary>
+    <summary data-hint="查看来源格式、节点及配置保留情况。">体检结果</summary>
     <p v-if="report.outputParsed">
       输出：{{ report.format }}<template v-if="report.nodes !== null">，内联节点 {{ report.nodes }} 个</template>。
       <template v-if="report.deferred">远程节点未展开，数量和字段可能不完整。</template>
@@ -23,7 +23,7 @@
     <p v-if="report.sources.length === 1">来源到期：{{ expiryLabel }}</p>
     <p v-if="report.traffic">来源流量：已用 {{ formatBytes(report.traffic.used) }} / {{ formatBytes(report.traffic.total) }}。</p>
     <p>这是静态配置检查，不代表客户端已导入成功或节点已连通。</p>
-    <button v-if="canCopyOriginal" type="button" class="textbtn" @click="$emit('copy-original')">复制原始订阅链接</button>
+    <button v-if="canCopyOriginal" type="button" class="textbtn" data-hint="复制原始地址，而非转换链接。" @click="$emit('copy-original')">复制原始订阅链接</button>
   </details>
 </template>
 

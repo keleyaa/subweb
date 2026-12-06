@@ -17,11 +17,11 @@
           v-if="dialog.isConfirmation"
           type="button"
           class="dialog-button dialog-button--secondary"
-          @click="closeDialog"
+          data-hint="关闭提示，不继续操作。" @click="closeDialog"
         >
           {{ dialog.buttonText.cancelText }}
         </button>
-        <button type="button" class="dialog-button" @click="confirmDialog">
+        <button type="button" class="dialog-button" :data-hint="dialog.isConfirmation ? '确认并继续当前操作。' : '确认并关闭提示。'" @click="confirmDialog">
           {{ dialog.buttonText.confirmText }}
         </button>
       </div>

@@ -14,6 +14,7 @@
             type="button"
             class="tk"
             data-edit="url"
+            data-hint="编辑订阅地址，每行一条。"
           aria-controls="editor"
           :aria-expanded="activeEditor === 'url'"
           :data-set="urls.trim() !== ''"
@@ -30,6 +31,7 @@
             type="button"
             class="tk"
             data-edit="target"
+            data-hint="选择要导入的客户端格式。"
             aria-controls="editor"
             :aria-expanded="activeEditor === 'target'"
             :data-set="target !== 'clash'"
@@ -46,6 +48,7 @@
             type="button"
             class="tk"
             data-edit="config"
+            data-hint="选择预设规则，或填入自己的规则地址。"
             aria-controls="editor"
             :aria-expanded="activeEditor === 'config'"
             :data-set="Boolean(remoteConfig)"
@@ -63,6 +66,7 @@
             type="button"
             class="tk"
             data-edit="more"
+            data-hint="调整节点筛选、排序和协议选项。"
             aria-controls="editor"
             :aria-expanded="activeEditor === 'more'"
             :data-set="hasAppliedMoreConfig"
@@ -80,13 +84,14 @@
         <div class="ed-head">
           <h2 id="ed-title" class="ed-title">{{ edTitle }}</h2>
           <p class="note">{{ edNote }}</p>
-          <button type="button" class="textbtn" @click="closeEditor">完成</button>
+          <button type="button" class="textbtn" data-hint="收起编辑区，返回句子。" @click="closeEditor">完成</button>
         </div>
 
         <div v-if="activeEditor === 'url'" class="field">
           <label for="subscription-urls">订阅链接</label>
           <textarea
             id="subscription-urls"
+            data-hint="粘贴订阅地址；多条可合并。"
             v-model="urls"
             class="input"
             rows="3"
@@ -94,7 +99,7 @@
             :placeholder="placeholder"
           ></textarea>
           <p class="note">多条会用 <code>|</code> 合并成一个 <code>url=</code> 参数。</p>
-          <label class="check">
+          <label class="check" data-hint="切换落款的脱敏显示，不改变复制内容。">
             <input v-model="showToken" type="checkbox" />
             <span>在落款里显示完整 token</span>
           </label>
@@ -106,6 +111,7 @@
               v-for="option in commonTargets"
               :key="option.value"
               class="opt"
+              data-hint="将此格式用于转换链接。"
               :style="{ '--opt-accent': option.accent }"
             >
               <input
@@ -123,6 +129,7 @@
               v-for="option in extraTargets"
               :key="option.value"
               class="opt"
+              data-hint="将此格式用于转换链接。"
               :style="{ '--opt-accent': option.accent }"
             >
               <input
@@ -139,7 +146,7 @@
 
         <div v-else-if="activeEditor === 'config'" class="field">
           <div class="rows" role="radiogroup" aria-label="远程配置">
-            <label class="row">
+            <label class="row" data-hint="由后端决定使用哪套规则。">
               <input
                 type="radio"
                 name="remote"
@@ -149,7 +156,7 @@
               />
               <span>后端默认配置</span>
             </label>
-            <label v-for="option in remoteConfigOptions" :key="option.value" class="row">
+            <label v-for="option in remoteConfigOptions" :key="option.value" class="row" data-hint="采用这套预设规则。">
               <input
                 type="radio"
                 name="remote"
@@ -159,7 +166,7 @@
               />
               <span>{{ option.text }}</span>
             </label>
-            <label class="row">
+            <label class="row" data-hint="显示用于填写规则地址的输入框。">
               <input
                 type="radio"
                 name="remote"
@@ -173,7 +180,7 @@
           <div v-if="isShowRemoteConfig" class="field">
             <label for="manual-remote-config">自定义远程配置地址</label>
             <input
-              id="manual-remote-config"
+              id="manual-remote-config" data-hint="填入要在转换时使用的规则地址。"
               v-model.trim="remoteConfig"
               class="input"
               placeholder="https://example.com/config.ini"
@@ -183,7 +190,7 @@
 
         <div v-else-if="activeEditor === 'api'" class="field">
           <div class="rows" role="radiogroup" aria-label="订阅后端">
-            <label class="row">
+            <label class="row" data-hint="使用站点配置的转换后端。">
               <input
                 type="radio"
                 name="api"
@@ -193,7 +200,7 @@
               />
               <span>默认后端 · {{ apiHost }}</span>
             </label>
-            <label class="row">
+            <label class="row" data-hint="显示用于填写后端地址的输入框。">
               <input
                 type="radio"
                 name="api"
@@ -207,7 +214,7 @@
           <div v-if="isShowManualApiUrl" class="field">
             <label for="manual-api-url">自定义后端 API 地址</label>
             <input
-              id="manual-api-url"
+              id="manual-api-url" data-hint="填入你信任的转换后端地址。"
               v-model.trim="api"
               class="input"
               placeholder="https://converter.example.com"
@@ -219,24 +226,24 @@
           <div class="two">
             <div class="field">
               <label for="more-config-include">只保留包含这些词的节点</label>
-              <input id="more-config-include" v-model="moreConfigDraft.include" class="input" placeholder="香港|日本" />
+              <input id="more-config-include" data-hint="用竖线分隔多个要保留的关键词。" v-model="moreConfigDraft.include" class="input" placeholder="香港|日本" />
             </div>
             <div class="field">
               <label for="more-config-exclude">去掉包含这些词的节点</label>
-              <input id="more-config-exclude" v-model="moreConfigDraft.exclude" class="input" placeholder="到期|剩余" />
+              <input id="more-config-exclude" data-hint="用竖线分隔多个要排除的关键词。" v-model="moreConfigDraft.exclude" class="input" placeholder="到期|剩余" />
             </div>
           </div>
           <div class="checks">
-            <label class="check"><input id="emoji" v-model="moreConfigDraft.emoji" type="checkbox" /><span>Emoji</span></label>
-            <label class="check"><input id="udp" v-model="moreConfigDraft.udp" type="checkbox" /><span>开启 UDP</span></label>
-            <label class="check"><input id="sort" v-model="moreConfigDraft.sort" type="checkbox" /><span>排序节点</span></label>
-            <label class="check"><input id="scv" v-model="moreConfigDraft.scv" type="checkbox" /><span>关闭证书检查</span></label>
-            <label class="check"><input id="nodelist" v-model="moreConfigDraft.list" type="checkbox" /><span>Node List</span></label>
+            <label class="check" data-hint="在节点名称中添加或移除地区表情。"><input id="emoji" v-model="moreConfigDraft.emoji" type="checkbox" /><span>Emoji</span></label>
+            <label class="check" data-hint="切换节点的 UDP 选项。"><input id="udp" v-model="moreConfigDraft.udp" type="checkbox" /><span>开启 UDP</span></label>
+            <label class="check" data-hint="切换输出节点的排序。"><input id="sort" v-model="moreConfigDraft.sort" type="checkbox" /><span>排序节点</span></label>
+            <label class="check" data-hint="跳过证书检查会降低连接安全性。"><input id="scv" v-model="moreConfigDraft.scv" type="checkbox" /><span>关闭证书检查</span></label>
+            <label class="check" data-hint="仅输出节点列表，而非完整配置。"><input id="nodelist" v-model="moreConfigDraft.list" type="checkbox" /><span>Node List</span></label>
           </div>
           <p class="note">保存后只要与默认不同，五个开关会一起写入链接，与现有产品一致。</p>
           <div class="ed-actions">
-            <button type="button" class="solid" @click="applyMoreConfig">保存高级参数</button>
-            <button type="button" class="textbtn" @click="resetMoreConfig">重置高级参数</button>
+            <button type="button" class="solid" data-hint="将当前高级参数应用到转换链接。" @click="applyMoreConfig">保存高级参数</button>
+            <button type="button" class="textbtn" data-hint="恢复默认参数并收起编辑区。" @click="resetMoreConfig">重置高级参数</button>
           </div>
         </div>
       </section>
@@ -250,6 +257,7 @@
             type="button"
             class="tk-s"
             data-edit="api"
+            data-hint="选择用来生成订阅的转换后端。"
             aria-controls="editor"
             :aria-expanded="activeEditor === 'api'"
             :data-set="isCustomApi"
@@ -260,14 +268,16 @@
           </button><span v-else class="tk-s">{{ apiHost }}</span>生成，得到
         </p>
         <div class="linkrow" :data-empty="!displayLink" :data-open="linkExpanded">
-          <p class="link" :title="displayLink">
+          <p id="link" class="link" :title="displayLink">
             {{ displayLink || '补全订阅后显示链接' }}
           </p>
           <button
             v-if="displayLink && canExpandLink"
             type="button"
             class="linktoggle"
+            data-hint="切换落款链接的显示长度。"
             aria-controls="link"
+            :aria-expanded="linkExpanded"
             @click="linkExpanded = !linkExpanded"
           >
             {{ linkExpanded ? '收起' : '展开' }}
@@ -288,20 +298,21 @@
             type="button"
             class="textbtn"
             :disabled="Boolean(checkController)"
+            data-hint="请求后端检查来源和转换结果。"
             @click="checkSubscription()"
           >{{ checkController ? '检查中…' : '检查订阅' }}</button>
           <p v-else>自定义后端不在这里检查，请在客户端导入验证。</p>
           <p v-if="!isCustomApi" role="status">{{ checkMessage }}</p>
           <InspectionResult :report="inspectionReport" :can-copy-original="canCopyOriginal" @copy-original="copyOriginal" />
           <details v-if="canOfferOverlay" class="inspection-details">
-            <summary>Mihomo 同格式覆写</summary>
+            <summary data-hint="查看同格式覆写选项。">Mihomo 同格式覆写</summary>
             <p>只对下方指定的域名在最前面加一条直连规则，保留原配置其他字段。覆写链接按请求重新读取原订阅。</p>
             <label for="native-direct-domain">精确直连域名（可留空）</label>
-            <input id="native-direct-domain" v-model.trim="overlayDomain" class="input" placeholder="example.test" maxlength="253" />
-            <label class="check"><input v-model="overlayDedupe" type="checkbox" />只合并名称和完整配置都相同的内联节点</label>
-            <button type="button" class="textbtn" :disabled="Boolean(checkController) || (!overlayDomain && !overlayDedupe)" @click="previewOverlay">预览覆写</button>
+            <input id="native-direct-domain" data-hint="为一个精确域名添加直连规则。" v-model.trim="overlayDomain" class="input" placeholder="example.test" maxlength="253" />
+            <label class="check" data-hint="去除完全相同的内联节点。"><input v-model="overlayDedupe" type="checkbox" />只合并名称和完整配置都相同的内联节点</label>
+            <button type="button" class="textbtn" :disabled="Boolean(checkController) || (!overlayDomain && !overlayDedupe)" data-hint="请求后端检查覆写会改变哪些条目。" @click="previewOverlay">预览覆写</button>
             <p v-if="overlayReport" role="status">预览：新增 {{ overlayReport.rulesAdded }} 条规则，合并 {{ overlayReport.duplicates }} 个完全相同的节点。</p>
-            <button v-if="overlayReport" type="button" class="textbtn" @click="copyOverlay">确认并复制覆写链接</button>
+            <button v-if="overlayReport" type="button" class="textbtn" data-hint="把已预览的覆写链接复制到剪贴板。" @click="copyOverlay">确认并复制覆写链接</button>
           </details>
           <p v-if="inspectionActionMessage" role="status">{{ inspectionActionMessage }}</p>
         </div>
@@ -309,7 +320,7 @@
         <div v-if="requiresManualLink" class="manual">
           <p>浏览器没有允许写入剪贴板。下面是完整链接，已全选，按 ⌘C / Ctrl+C 复制。</p>
           <textarea
-            ref="manualText"
+            ref="manualText" data-hint="可在这里手动复制完整链接。"
             class="input"
             :value="result.subUrl"
             readonly
@@ -320,7 +331,7 @@
 
         <p v-if="hasCurrentShortUrl" class="shortline">
           <span>短链</span>
-          <a :href="result.shortUrl" target="_blank" rel="noreferrer">{{ result.shortUrl }}</a>
+          <a :href="result.shortUrl" data-hint="在新窗口打开生成的短链。" target="_blank" rel="noreferrer">{{ result.shortUrl }}</a>
           <span v-if="shortUrlExpiryLabel">有效期至 {{ shortUrlExpiryLabel }}</span>
         </p>
 
@@ -354,6 +365,7 @@
         <button
           type="submit"
           class="key primary-action-button"
+          :data-hint="hasCurrentSubscriptionResult ? '复制已生成的订阅链接。' : '在本地生成并复制转换链接，不拉取订阅。'"
           :data-down="keyDown"
           :disabled="isSubscriptionCopying"
           @pointerdown="keyPressed = true"
@@ -370,6 +382,7 @@
             v-if="shortLinksEnabled"
             type="button"
             class="textbtn secondary-action-button result-action-button"
+            :data-hint="hasCurrentShortUrl ? '复制已生成的短链。' : '把转换链接发送到短链服务。'"
             :disabled="isGeneratingShortUrl || isShortCopying || shortRateLimitSeconds > 0"
             :aria-busy="isGeneratingShortUrl"
             @click="handleShortUrlAction"
