@@ -48,11 +48,7 @@ test('动作预览仅说明下一步，不访问来源、体检或写剪贴板',
 test('Tab 可读提示，Esc 可关闭，减少动效时按下主按钮不位移', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Tab');
+  await page.locator('input[name="client"]:checked').focus();
   await page.keyboard.press('Tab');
   const token = page.locator('[data-edit="config"]');
   const tip = page.getByRole('tooltip');

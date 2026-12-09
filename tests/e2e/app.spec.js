@@ -23,13 +23,14 @@ function recordBrowserErrors(page) {
   return errors;
 }
 
-async function openUrlEditor(page, value) {
+async function fillSubscriptionUrls(page, value) {
   await page.getByLabel('订阅链接').fill(value);
 }
 
 async function selectTarget(page, name) {
-  const pill = page.locator('.opt', { hasText: name });
-  if (!(await pill.isVisible())) {
+  const group = page.getByRole('radiogroup', { name: '客户端格式' });
+  const pill = group.locator('label.opt').filter({ has: page.getByRole('radio', { name, exact: true }) });
+  if ((await pill.count()) === 0) {
     await page.locator('[data-edit="target-extra"]').click();
   }
   await pill.click();
@@ -37,7 +38,7 @@ async function selectTarget(page, name) {
 
 test('an empty custom rule selection cannot reuse a default conversion', async ({ page }) => {
   await page.goto('/');
-  await openUrlEditor(page, 'https://source.example.test/sub');
+  await fillSubscriptionUrls(page, 'https://source.example.test/sub');
   await page.getByRole('button', { name: '转换并复制' }).click();
   await page.locator('[data-edit="config"]').click();
   await page.getByRole('radio', { name: '自定义远程配置地址' }).check();
@@ -97,7 +98,7 @@ test('converts, copies, and creates a short link through the same-origin adapter
   await expect(page.getByRole('link', { name: 'Subconverter，返回首页' })).toBeVisible();
   await expect(page.locator('.link')).toHaveText('补全订阅后显示链接');
 
-  await openUrlEditor(page, 'https://subscription.example.test/feed?token=preview-sentinel');
+  await fillSubscriptionUrls(page, 'https://subscription.example.test/feed?token=preview-sentinel');
   await expect(page.locator('.link')).toContainText('https://api.ml1.one/sub?target=clash');
   await page.getByRole('button', { name: '转换并复制' }).click();
 
@@ -126,7 +127,7 @@ test('downloads a confirmed Stash direct config without requests or persisted da
     if (request.url().includes('source.example.test') || /\/(?:sub|short-api|managed-api)(?:[/?]|$)/u.test(request.url())) requests.push(request.resourceType());
   });
   await page.goto('/');
-  await openUrlEditor(page, ` ${signed} `);
+  await fillSubscriptionUrls(page, ` ${signed} `);
   await selectTarget(page, 'Stash');
   const directPanel = page.getByText('生成客户端直拉配置', { exact: true });
   await expect(directPanel).toBeVisible();
@@ -145,7 +146,7 @@ test('downloads a confirmed Stash direct config without requests or persisted da
   expect(content).toContain(`url: "${signed}"`);
   expect(content).toContain('use: [Subweb-Source]');
   expect(await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]))).not.toContain('synthetic%2Csecret');
-  await openUrlEditor(page, signed.replace('secret', 'next'));
+  await fillSubscriptionUrls(page, signed.replace('secret', 'next'));
   await expect(downloadButton).toBeDisabled();
   await confirmStash.check();
   await selectTarget(page, 'Loon');
@@ -175,7 +176,7 @@ test('copies first and checks the actual conversion URL only when asked', async 
     });
   });
   await page.goto('/');
-  await openUrlEditor(page, 'https://subscription.example.test/token');
+  await fillSubscriptionUrls(page, 'https://subscription.example.test/token');
   await selectTarget(page, 'Surge 6');
   await page.getByRole('button', { name: '转换并复制' }).click();
   await expect(page.getByText(/Surge 6：.*远程配置/)).toBeVisible();
@@ -280,7 +281,7 @@ test('explains known subscription failures without exposing upstream text', asyn
   });
 
   await page.goto('/');
-  await openUrlEditor(page, 'https://subscription.example.test/token');
+  await fillSubscriptionUrls(page, 'https://subscription.example.test/token');
   await page.getByRole('button', { name: '转换并复制' }).click();
   for (const [, , , message] of diagnosticCases) {
     await page.getByRole('button', { name: '检查订阅' }).click();
@@ -305,7 +306,7 @@ test('uses one fixed graphite dark surface without a theme control', async ({ pa
 
 test('offers the latest client formats with a client-specific accent', async ({ page }) => {
   await page.goto('/');
-  await openUrlEditor(page, 'https://subscription.example.test/token');
+  await fillSubscriptionUrls(page, 'https://subscription.example.test/token');
   const accent = () =>
     page.locator('form.studio-shell').evaluate((element) =>
       getComputedStyle(element).getPropertyValue('--client-accent').trim(),
@@ -392,7 +393,7 @@ test('loads Turnstile only after challenge_required and retries the same convers
 
   await page.goto('/');
   await expect(page.locator('script[data-turnstile]')).toHaveCount(0);
-  await openUrlEditor(page, 'https://subscription.example.test/challenge');
+  await fillSubscriptionUrls(page, 'https://subscription.example.test/challenge');
   await page.getByRole('button', { name: '转换并复制' }).click();
   await page.getByRole('button', { name: '生成并复制短链' }).click();
   await expect(page.getByLabel('短链')).toHaveValue('https://short.example.test/challenge-result');
@@ -444,7 +445,7 @@ test('retries a failed Turnstile script load without reloading the page', async 
   });
 
   await page.goto('/');
-  await openUrlEditor(page, 'https://subscription.example.test/challenge-retry');
+  await fillSubscriptionUrls(page, 'https://subscription.example.test/challenge-retry');
   await page.getByRole('button', { name: '转换并复制' }).click();
   await page.getByRole('button', { name: '生成并复制短链' }).click();
   await expect(page.getByText('验证服务暂时不可用，请稍后重试。')).toBeVisible();
@@ -485,7 +486,7 @@ test('shows and enforces the short-link rate-limit retry window', async ({ page 
   });
 
   await page.goto('/');
-  await openUrlEditor(page, 'https://subscription.example.test/rate-limit');
+  await fillSubscriptionUrls(page, 'https://subscription.example.test/rate-limit');
   await page.getByRole('button', { name: '转换并复制' }).click();
   const shortButton = page.locator('button.result-action-button');
   await shortButton.click();
@@ -525,7 +526,7 @@ test('keeps generated links selectable when clipboard access is rejected', async
     Document.prototype.execCommand = () => false;
   });
   await page.goto('/');
-  await openUrlEditor(page, 'https://subscription.example.test/manual-copy');
+  await fillSubscriptionUrls(page, 'https://subscription.example.test/manual-copy');
   await page.getByRole('button', { name: '转换并复制' }).click();
 
   await expect(page.getByLabel('完整链接')).toHaveValue(/manual-copy/);
@@ -536,7 +537,7 @@ test('keeps generated links selectable when clipboard access is rejected', async
 test('invalidates copied state as soon as a conversion input changes', async ({ context, page }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: EDITOR_ORIGIN });
   await page.goto('/');
-  await openUrlEditor(page, 'https://subscription.example.test/original');
+  await fillSubscriptionUrls(page, 'https://subscription.example.test/original');
   await page.getByRole('button', { name: '转换并复制' }).click();
   await expect(page.locator('.status')).toHaveText('订阅链接已复制');
 
@@ -565,7 +566,7 @@ test('opens one editor at a time and restores focus to the triggering token', as
   await expect(moreToken).toBeFocused();
 });
 
-test('applies and resets advanced parameter drafts through the sentence token', async ({ page }) => {
+test('applies and resets advanced parameter drafts through the parameter trigger', async ({ page }) => {
   await page.goto('/');
   const moreToken = page.locator('[data-edit="more"]');
   await moreToken.click();
@@ -609,7 +610,7 @@ test('displays only the requested sanitized inspection and invalidates it on edi
     });
   });
   await page.goto('/');
-  await openUrlEditor(page, 'https://example.test/sub\nhttps://example.test/another');
+  await fillSubscriptionUrls(page, 'https://example.test/sub\nhttps://example.test/another');
   await page.getByRole('button', { name: '转换并复制' }).click();
   expect(asked).toBe(0);
   await page.getByRole('button', { name: '检查订阅' }).click();
@@ -653,7 +654,7 @@ test('does not confuse source format or address policy with possible provider re
   });
 
   await page.goto('/');
-  await openUrlEditor(page, 'https://subscription.example.test/token');
+  await fillSubscriptionUrls(page, 'https://subscription.example.test/token');
   await page.getByRole('button', { name: '转换并复制' }).click();
   expect(index).toBe(0);
   const providerHint = page.getByText(/可能不支持第三方订阅转换，或限制云服务器 IP/u);
@@ -688,7 +689,7 @@ test('offers original import and requires a current preview before copying an ov
     }, headers: { 'access-control-allow-origin': EDITOR_ORIGIN } });
   });
   await page.goto('/');
-  await openUrlEditor(page, 'https://example.test/sub');
+  await fillSubscriptionUrls(page, 'https://example.test/sub');
   await page.getByRole('button', { name: '转换并复制' }).click();
   await expect(page.getByRole('button', { name: '复制原始订阅链接' })).toHaveCount(0);
   await page.getByRole('button', { name: '检查订阅' }).click();
@@ -729,7 +730,7 @@ test('allows opt-in managed publishing and keeps the management token out of per
     return route.fulfill({ json: { revoked: true } });
   });
   await page.goto('/');
-  await openUrlEditor(page, 'https://example.test/sub');
+  await fillSubscriptionUrls(page, 'https://example.test/sub');
   await page.getByRole('button', { name: '转换并复制' }).click();
   await page.getByText('托管订阅链接', { exact: true }).click();
   await page.getByLabel('发布令牌').fill(admin);
