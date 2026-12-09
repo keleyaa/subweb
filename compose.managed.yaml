@@ -1,4 +1,4 @@
-# Optional overlay; do not use without a base Compose file.
+# Optional managed-subscriptions layer; compose with compose.yaml via COMPOSE_FILE.
 services:
   gateway:
     environment:

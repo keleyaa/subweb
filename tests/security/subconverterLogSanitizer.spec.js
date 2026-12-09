@@ -137,23 +137,21 @@ describe('SubConverter log sanitization', () => {
     expect(result.stdout).toContain('conversion ready');
   });
 
-  it('uses the sanitizer and a transient privacy configuration in both unified deployment profiles', async () => {
-    await expect(access(rootFile('scripts/subconverter-docker-entrypoint.sh'))).resolves.toBeUndefined();
+  it('bakes the sanitizer and read-only privacy configuration into Dockerfile.subconverter', async () => {
+    await expect(access(rootFile('Dockerfile.subconverter'))).resolves.toBeUndefined();
+    await expect(access(rootFile('scripts/subconverter-log-supervisor.sh'))).resolves.toBeUndefined();
     await expect(access(rootFile('scripts/subconverter-log-filter.awk'))).resolves.toBeUndefined();
-    const [enabledCompose, disabledCompose, commonServices] = await Promise.all([
+    const [compose, dockerfile] = await Promise.all([
       readFile(rootFile('compose.yaml'), 'utf8'),
-      readFile(rootFile('compose.disabled-short-links.yaml'), 'utf8'),
-      readFile(rootFile('compose.common-services.yaml'), 'utf8'),
+      readFile(rootFile('Dockerfile.subconverter'), 'utf8'),
     ]);
 
-    for (const compose of [enabledCompose, disabledCompose]) {
-      expect(compose).toContain('file: compose.common-services.yaml');
-      expect(compose).toContain('service: subconverter');
-    }
-    expect(commonServices).toContain('/usr/local/bin/subweb-subconverter-entrypoint');
-    expect(commonServices).toContain('/usr/local/bin/subweb-log-supervisor');
-    expect(commonServices).toContain('/usr/local/bin/subweb-log-filter.awk');
-    expect(commonServices).toContain('subconverter-docker-entrypoint');
-    expect(commonServices).toContain('read_only: true');
+    expect(compose).toContain('dockerfile: Dockerfile.subconverter');
+    expect(compose).toContain('read_only: true');
+    expect(compose).toContain('user: "101:101"');
+    expect(dockerfile).toContain('/usr/local/bin/subweb-log-supervisor');
+    expect(dockerfile).toContain('/usr/local/bin/subweb-log-filter.awk');
+    expect(dockerfile).toContain('PREF_PATH=/base/pref.subweb.toml');
+    expect(dockerfile).toContain('USER 101:101');
   });
 });

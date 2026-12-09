@@ -7,11 +7,11 @@ import { describe, expect, it } from 'vitest';
 
 const root = new URL('../../', import.meta.url);
 const composePath = new URL('../../compose.yaml', import.meta.url).pathname;
-const disabledComposePath = new URL('../../compose.disabled-short-links.yaml', import.meta.url).pathname;
+const shortlinksPath = new URL('../../compose.shortlinks.yaml', import.meta.url).pathname;
 const runtimeImages = {
   LINKVIREL_IMAGE: 'docker.io/keleyaa/linkvirel:v1.0.0@sha256:7e0026510aa3a9ff99571b9facf896fc420865d1e3b98f0c4e76deecdaed0927',
   REDIS_IMAGE: 'docker.io/library/redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483',
-  SUBCONVERTER_IMAGE: 'ghcr.io/aethersailor/subconverter-extended:v1.11.12@sha256:e2dc3ec6de26e5a1b239157639cc0f7f208fc3db38789c46e417d04201dda698',
+  SUBCONVERTER_IMAGE: 'ghcr.io/keleyaa/subweb-subconverter@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
 };
 const linkvirelEnvPath = join(tmpdir(), `subweb-linkvirel-${process.pid}.env`);
 writeFileSync(linkvirelEnvPath, [
@@ -25,7 +25,7 @@ writeFileSync(linkvirelEnvPath, [
   'LINKVIREL_MAX_CONCURRENT_REQUESTS=512', 'LINKVIREL_LOG_FILTER=warn,linkvirel=info', '',
 ].join('\n'));
 
-const renderCompose = (file = composePath, values = {}) => {
+const renderCompose = (files = [composePath, shortlinksPath], values = {}) => {
   const env = {
     ...process.env,
     APP_DOMAIN: 'app.example.com',
@@ -48,8 +48,10 @@ const renderCompose = (file = composePath, values = {}) => {
     'MYURLS_TRUST_PROXY_CIDR',
     'SHORT_LINKS_ENABLED',
     'CUSTOM_BACKEND_ENABLED',
+    'COMPOSE_FILE',
   ]) delete env[name];
-  const result = spawnSync('docker', ['compose', '-f', file, 'config', '--format', 'json'], {
+  const fileArgs = files.flatMap((file) => ['-f', file]);
+  const result = spawnSync('docker', ['compose', ...fileArgs, 'config', '--format', 'json'], {
     cwd: root.pathname,
     encoding: 'utf8',
     env,
@@ -97,11 +99,10 @@ describe('unified Compose deployment', () => {
     expect(config.networks['shortlink-redis'].internal).toBe(true);
     expect(Object.keys(config.services.subconverter.networks)).toEqual(['subconverter-egress']);
     expect(config.networks['subconverter-egress'].internal).toBe(true);
-
   });
 
   it('renders only Gateway and SubConverter when short links are disabled', () => {
-    const config = renderCompose(disabledComposePath, { SHORT_LINKS_ENABLED: 'false' });
+    const config = renderCompose([composePath], { SHORT_LINKS_ENABLED: 'false' });
     expect(Object.keys(config.services).sort()).toEqual(['gateway', 'subconverter']);
     expect(config.services.gateway.environment.SHORT_LINKS_ENABLED).toBe('false');
     expect(config.services.gateway.environment.LINKVIREL_UPSTREAM).toBeUndefined();
@@ -109,33 +110,34 @@ describe('unified Compose deployment', () => {
     expect(config.networks['shortlink-redis']).toBeUndefined();
   });
 
-  it('uses read-only security defaults and constrains the SubConverter bootstrap', () => {
+  it('uses read-only non-root security defaults with baked SubConverter image', () => {
     const config = renderCompose();
     for (const [name, service] of Object.entries(config.services)) {
       expect(service.read_only, name).toBe(true);
       expect(service.cap_drop, name).toContain('ALL');
       expect(service.security_opt, name).toContain('no-new-privileges:true');
-      if (name !== 'subconverter' && name !== 'redis') expect(service.user, name).toMatch(/^[1-9][0-9]*:[1-9][0-9]*$/);
+      if (name !== 'redis') expect(service.user, name).toMatch(/^[1-9][0-9]*:[1-9][0-9]*$/);
     }
 
     const subconverter = config.services.subconverter;
-    expect(subconverter.user).toBe('0:0');
-    expect(subconverter.cap_add).toEqual(['CHOWN', 'SETUID', 'SETGID']);
-    expect(subconverter.volumes).toEqual(expect.arrayContaining([
-      expect.objectContaining({ target: '/etc/passwd', read_only: true }),
-      expect.objectContaining({ target: '/etc/group', read_only: true }),
-    ]));
+    expect(subconverter.user).toBe('101:101');
+    expect(subconverter.cap_add).toBeUndefined();
+    expect(subconverter.volumes).toBeUndefined();
   });
 
-  it('uses the Go Gateway Dockerfile and preserves the runtime contract', async () => {
-    const [commonServices, dockerfile] = await Promise.all([
-      readFile(new URL('../../compose.common-services.yaml', import.meta.url), 'utf8'),
+  it('uses hardened Dockerfiles for Gateway and SubConverter', async () => {
+    const [compose, dockerfile, subconverterDockerfile] = await Promise.all([
+      readFile(new URL('../../compose.yaml', import.meta.url), 'utf8'),
       readFile(new URL('../../Dockerfile', import.meta.url), 'utf8'),
+      readFile(new URL('../../Dockerfile.subconverter', import.meta.url), 'utf8'),
     ]);
-    expect(commonServices).toContain('dockerfile: Dockerfile');
+    expect(compose).toContain('dockerfile: Dockerfile');
+    expect(compose).toContain('dockerfile: Dockerfile.subconverter');
     expect(dockerfile).toContain('FROM golang:1.27-alpine@sha256:');
     expect(dockerfile).toContain('FROM gcr.io/distroless/static-debian12:nonroot@sha256:');
     expect(dockerfile).toContain('EXPOSE 8080 25502 25503');
     expect(dockerfile).toContain('ENTRYPOINT ["/app/gateway"]');
+    expect(subconverterDockerfile).toContain('FROM ghcr.io/aethersailor/subconverter-extended:');
+    expect(subconverterDockerfile).toContain('USER 101:101');
   });
 });

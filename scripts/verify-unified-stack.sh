@@ -24,7 +24,7 @@ unset LINKVIREL_IMAGE REDIS_IMAGE LINKVIREL_API_TOKEN SHORTLINK_REDIS_PASSWORD L
 
 temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/subweb-unified-smoke.XXXXXX")
 project_name=subweb-unified-smoke-$(openssl rand -hex 6)
-compose_files=$project_root/compose.yaml:$project_root/compose.test.yaml
+compose_files=$project_root/compose.yaml:$project_root/compose.shortlinks.yaml:$project_root/compose.test.yaml
 env_file=$temporary_directory/stack.env
 host_port=$(node -e 'const n=require("node:net");const s=n.createServer();s.listen(0,"127.0.0.1",()=>{process.stdout.write(String(s.address().port));s.close()})')
 ip_hash_secret=$(openssl rand -hex 32)
@@ -83,8 +83,9 @@ locked_images=$(node "$project_root/scripts/runtime-image-contract.mjs" env --lo
     'CONVERSION_RATE_LIMIT=1' \
     'CONVERSION_RATE_WINDOW_SECONDS=60' \
     "SUBWEB_PORT=$host_port" \
-    "IP_HASH_SECRET=$ip_hash_secret"
-  printf '%s\n' "$locked_images"
+    "IP_HASH_SECRET=$ip_hash_secret" \
+    'SUBCONVERTER_IMAGE=subweb-subconverter:local'
+  printf '%s\n' "$locked_images" | grep -v '^SUBCONVERTER_IMAGE='
 } > "$env_file"
 chmod 0600 "$env_file"
 
@@ -165,7 +166,7 @@ fi
 
 printf '%s\n' 'unified stack: disabled profile'
 docker compose down --volumes --remove-orphans >/dev/null
-compose_files=$project_root/compose.disabled-short-links.yaml
+compose_files=$project_root/compose.yaml
 env_file=$temporary_directory/disabled.env
 project_name=subweb-unified-disabled-$(openssl rand -hex 6)
 {
@@ -174,8 +175,8 @@ project_name=subweb-unified-disabled-$(openssl rand -hex 6)
     'API_DOMAIN=api.app.test' \
     'API_URL=https://api.app.test' \
     'CONVERSION_RATE_LIMIT=20' \
+    'SUBCONVERTER_IMAGE=subweb-subconverter:local' \
     "SUBWEB_PORT=$host_port"
-  printf '%s\n' "$locked_images"
 } > "$env_file"
 chmod 0600 "$env_file"
 export COMPOSE_FILE="$compose_files"
@@ -304,7 +305,7 @@ assert.equal(body.includes("192.0.2.10"), false);
 if [ "${SUBWEB_VERIFY_MANAGED:-0}" = 1 ]; then
   managed_admin=$(openssl rand -hex 32)
   printf 'MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN=%s\n' "$managed_admin" >> "$env_file"
-  compose_files="$compose_files:$project_root/compose.managed-subscriptions.yaml"
+  compose_files="$compose_files:$project_root/compose.managed.yaml"
   export COMPOSE_FILE="$compose_files"
   docker compose up -d --no-build --wait >/dev/null
   managed_request() {

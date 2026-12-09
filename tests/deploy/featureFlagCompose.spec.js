@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const root = new URL('../../', import.meta.url);
-const disabledComposePath = new URL('compose.disabled-short-links.yaml', root).pathname;
+const baseComposePath = new URL('compose.yaml', root).pathname;
 const temporaryDirectories = [];
 
 const renderDisabledCompose = async () => {
@@ -16,15 +16,15 @@ const renderDisabledCompose = async () => {
     'APP_DOMAIN=app.example.com',
     'API_DOMAIN=api.example.com',
     'API_URL=https://api.example.com',
-    'SHORT_DOMAIN=short.example.com',
+    'SHORT_LINKS_ENABLED=false',
     'CUSTOM_BACKEND_ENABLED=false',
     'SUBWEB_IMAGE=subweb:ci',
-    'SUBCONVERTER_IMAGE=ghcr.io/aethersailor/subconverter-extended:v1.11.12@sha256:e2dc3ec6de26e5a1b239157639cc0f7f208fc3db38789c46e417d04201dda698',
+    'SUBCONVERTER_IMAGE=subweb-subconverter:ci',
     'SUBWEB_PORT=19081',
     '',
   ].join('\n'));
   const result = spawnSync('docker', [
-    'compose', '-f', disabledComposePath, '--env-file', envPath, 'config', '--format', 'json',
+    'compose', '-f', baseComposePath, '--env-file', envPath, 'config', '--format', 'json',
   ], { cwd: new URL('../..', import.meta.url).pathname, encoding: 'utf8' });
   expect(result.status, result.stderr).toBe(0);
   return JSON.parse(result.stdout);

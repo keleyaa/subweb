@@ -21,121 +21,76 @@ x-runtime-security: &runtime-security
 
 services:
   gateway:
-    extends:
-      file: compose.common-services.yaml
-      service: gateway
+    <<: *runtime-security
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: "${SUBWEB_IMAGE:-subweb:local}"
+    user: "65532:65532"
     environment:
-      EGRESS_RESTRICTED_LISTEN_ADDR: "0.0.0.0:25503"
-      EGRESS_ALLOWED_HOSTS: "${EGRESS_ALLOWED_HOSTS:-challenges.cloudflare.com}"
-      SHORT_DOMAIN: "${SHORT_DOMAIN:?Set SHORT_DOMAIN with scripts/configure.sh}"
-      SHORT_LINKS_ENABLED: "true"
-      # Linkvirel owns short-link storage.
-      LINKVIREL_UPSTREAM: "http://linkvirel:28765"
-      LINKVIREL_API_TOKEN: "${LINKVIREL_API_TOKEN:?set by configure.sh}"
-      SHORT_LINK_TTL_SECONDS: "${SHORT_LINK_TTL_SECONDS:-7776000}"
-      SHORT_LINK_CREATE_LIMIT_10M: "${SHORT_LINK_CREATE_LIMIT_10M:-20}"
-      SHORT_LINK_DAILY_LIMIT: "${SHORT_LINK_DAILY_LIMIT:-100}"
-      SHORT_LINK_RESOLVE_LIMIT_10S: "${SHORT_LINK_RESOLVE_LIMIT_10S:-600}"
-      IP_HASH_SECRET: "${IP_HASH_SECRET:?Set IP_HASH_SECRET with scripts/configure.sh}"
-      TURNSTILE_ENABLED: "true"
-      TURNSTILE_SITE_KEY: "${TURNSTILE_SITE_KEY:?Set TURNSTILE_SITE_KEY with scripts/configure.sh}"
-      TURNSTILE_SECRET_KEY: "${TURNSTILE_SECRET_KEY:?Set TURNSTILE_SECRET_KEY with scripts/configure.sh}"
-      TURNSTILE_TIMEOUT_MS: "2500"
+      <<: *runtime-environment
+      LISTEN_ADDR: "0.0.0.0:8080"
+      EGRESS_LISTEN_ADDR: "0.0.0.0:25502"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      API_URL: "${API_URL:?Set API_URL with subwebctl init}"
+      APP_DOMAIN: "${APP_DOMAIN:?Set APP_DOMAIN with subwebctl init}"
+      API_DOMAIN: "${API_DOMAIN:?Set API_DOMAIN with subwebctl init}"
+      SHORT_LINKS_ENABLED: "${SHORT_LINKS_ENABLED:-false}"
+      CUSTOM_BACKEND_ENABLED: "${CUSTOM_BACKEND_ENABLED:-true}"
+      TRUSTED_PROXY_CIDR: "${TRUSTED_PROXY_CIDR:-}"
+      SUBCONVERTER_UPSTREAM: http://subconverter:25500
+      CONVERSION_RATE_LIMIT: "${CONVERSION_RATE_LIMIT:-10}"
+      CONVERSION_RATE_WINDOW_SECONDS: "${CONVERSION_RATE_WINDOW_SECONDS:-60}"
+      CONVERSION_MAX_REQUEST_BYTES: "${CONVERSION_MAX_REQUEST_BYTES:-16384}"
+      CONVERSION_MAX_RESPONSE_BYTES: "${CONVERSION_MAX_RESPONSE_BYTES:-8388608}"
+      CONVERSION_REQUEST_TIMEOUT_MS: "${CONVERSION_REQUEST_TIMEOUT_MS:-10000}"
+      CONVERSION_DNS_TIMEOUT_MS: "${CONVERSION_DNS_TIMEOUT_MS:-2000}"
+      CONVERSION_EGRESS_CONNECT_TIMEOUT_MS: "${CONVERSION_EGRESS_CONNECT_TIMEOUT_MS:-5000}"
+      CONVERSION_MAX_CONCURRENCY: "${CONVERSION_MAX_CONCURRENCY:-4}"
+      CONVERSION_MAX_CONCURRENCY_PER_IP: "${CONVERSION_MAX_CONCURRENCY_PER_IP:-2}"
     networks:
       default: {}
       subconverter-egress: {}
-      shortlink: {}
-    depends_on:
-      linkvirel:
-        condition: service_healthy
-        restart: true
+    ports:
+      - "127.0.0.1:${SUBWEB_PORT:-18080}:8080"
+    healthcheck:
+      test: [CMD, /app/gateway, --healthcheck]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   subconverter:
-    extends:
-      file: compose.common-services.yaml
-      service: subconverter
-
-  linkvirel:
     <<: *runtime-security
-    image: "${LINKVIREL_IMAGE:?run scripts/configure.sh}"
-    user: "65532:65532"
-    mem_limit: "${LINKVIREL_MEM_LIMIT:-64m}"
+    build:
+      context: .
+      dockerfile: Dockerfile.subconverter
+    image: "${SUBCONVERTER_IMAGE:-subweb-subconverter:local}"
+    user: "101:101"
     environment:
       <<: *runtime-environment
-    volumes:
-      - type: bind
-        source: "${LINKVIREL_ENV_FILE:-./linkvirel.env}"
-        target: /app/.env
-        read_only: true
-        bind:
-          create_host_path: false
-    networks:
-      shortlink: {}
-      shortlink-redis: {}
+      MANAGED_CONFIG_PREFIX: "${API_URL:?Set API_URL with subwebctl init}"
+      SUBCONVERTER_SECURITY_PROFILE: public
+      SUBCONVERTER_ALLOW_PUBLIC_UPLOAD: "false"
+      HTTPS_PROXY: http://gateway:25502
+      https_proxy: http://gateway:25502
+      NO_PROXY: 127.0.0.1,localhost
+      no_proxy: 127.0.0.1,localhost
     depends_on:
-      redis:
+      gateway:
         condition: service_healthy
         restart: true
-    healthcheck:
-      test:
-        - CMD
-        - /usr/local/bin/Linkvirel
-        - --env-file
-        - /app/.env
-        - --healthcheck
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-
-  redis:
-    <<: *runtime-security
-    image: "${REDIS_IMAGE:?run scripts/configure.sh}"
-    user: "0:0"
-    cap_add:
-      - CHOWN
-      - SETUID
-      - SETGID
-    command:
-      - "--appendonly"
-      - "yes"
-      - "--appendfsync"
-      - "everysec"
-      - "--maxmemory"
-      - "${SHORTLINK_REDIS_MAXMEMORY:-256mb}"
-      - "--maxmemory-policy"
-      - "noeviction"
-      - "--requirepass"
-      - "${SHORTLINK_REDIS_PASSWORD:?set by configure.sh}"
-    mem_limit: "${REDIS_MEM_LIMIT:-320m}"
-    environment:
-      <<: *runtime-environment
     networks:
-      shortlink-redis: {}
-    volumes:
-      - redis-data:/data
+      subconverter-egress: {}
+    tmpfs:
+      - /run/subconverter:uid=101,gid=101,mode=0700
     healthcheck:
-      test:
-        - CMD
-        - redis-cli
-        - --no-auth-warning
-        - -a
-        - "${SHORTLINK_REDIS_PASSWORD:?set by configure.sh}"
-        - ping
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:25500/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 10s
-
-volumes:
-  redis-data:
-  subconverter-runtime:
-    name: "${COMPOSE_PROJECT_NAME}_subconverter-runtime${SUBCONVERTER_RUNTIME_SUFFIX:-}"
+      start_period: 20s
 
 networks:
   subconverter-egress:
-    internal: true
-  shortlink:
-    internal: true
-  shortlink-redis:
     internal: true

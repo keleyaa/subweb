@@ -1,0 +1,126 @@
+# Optional short-link layer; compose with compose.yaml via COMPOSE_FILE=compose.yaml:compose.shortlinks.yaml.
+x-runtime-environment: &runtime-environment
+  TZ: Asia/Shanghai
+
+x-runtime-logging: &runtime-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-runtime-security: &runtime-security
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+  stop_grace_period: 10s
+  logging: *runtime-logging
+
+services:
+  gateway:
+    environment:
+      EGRESS_RESTRICTED_LISTEN_ADDR: "0.0.0.0:25503"
+      EGRESS_ALLOWED_HOSTS: "${EGRESS_ALLOWED_HOSTS:-challenges.cloudflare.com}"
+      SHORT_DOMAIN: "${SHORT_DOMAIN:?Set SHORT_DOMAIN with subwebctl init}"
+      SHORT_LINKS_ENABLED: "true"
+      # Linkvirel owns short-link storage.
+      LINKVIREL_UPSTREAM: "http://linkvirel:28765"
+      LINKVIREL_API_TOKEN: "${LINKVIREL_API_TOKEN:?set by subwebctl init}"
+      SHORT_LINK_TTL_SECONDS: "${SHORT_LINK_TTL_SECONDS:-7776000}"
+      SHORT_LINK_CREATE_LIMIT_10M: "${SHORT_LINK_CREATE_LIMIT_10M:-20}"
+      SHORT_LINK_DAILY_LIMIT: "${SHORT_LINK_DAILY_LIMIT:-100}"
+      SHORT_LINK_RESOLVE_LIMIT_10S: "${SHORT_LINK_RESOLVE_LIMIT_10S:-600}"
+      IP_HASH_SECRET: "${IP_HASH_SECRET:?Set IP_HASH_SECRET with subwebctl init}"
+      TURNSTILE_ENABLED: "true"
+      TURNSTILE_SITE_KEY: "${TURNSTILE_SITE_KEY:?Set TURNSTILE_SITE_KEY with subwebctl init}"
+      TURNSTILE_SECRET_KEY: "${TURNSTILE_SECRET_KEY:?Set TURNSTILE_SECRET_KEY with subwebctl init}"
+      TURNSTILE_TIMEOUT_MS: "2500"
+    networks:
+      shortlink: {}
+    depends_on:
+      linkvirel:
+        condition: service_healthy
+        restart: true
+
+  linkvirel:
+    <<: *runtime-security
+    image: "${LINKVIREL_IMAGE:?run subwebctl init}"
+    user: "65532:65532"
+    mem_limit: "${LINKVIREL_MEM_LIMIT:-64m}"
+    environment:
+      <<: *runtime-environment
+    volumes:
+      - type: bind
+        source: "${LINKVIREL_ENV_FILE:-./linkvirel.env}"
+        target: /app/.env
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      shortlink: {}
+      shortlink-redis: {}
+    depends_on:
+      redis:
+        condition: service_healthy
+        restart: true
+    healthcheck:
+      test:
+        - CMD
+        - /usr/local/bin/Linkvirel
+        - --env-file
+        - /app/.env
+        - --healthcheck
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  redis:
+    <<: *runtime-security
+    image: "${REDIS_IMAGE:?run subwebctl init}"
+    user: "0:0"
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+    command:
+      - "--appendonly"
+      - "yes"
+      - "--appendfsync"
+      - "everysec"
+      - "--maxmemory"
+      - "${SHORTLINK_REDIS_MAXMEMORY:-256mb}"
+      - "--maxmemory-policy"
+      - "noeviction"
+      - "--requirepass"
+      - "${SHORTLINK_REDIS_PASSWORD:?set by subwebctl init}"
+    mem_limit: "${REDIS_MEM_LIMIT:-320m}"
+    environment:
+      <<: *runtime-environment
+    networks:
+      shortlink-redis: {}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - redis-cli
+        - --no-auth-warning
+        - -a
+        - "${SHORTLINK_REDIS_PASSWORD:?set by subwebctl init}"
+        - ping
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  redis-data: {}
+
+networks:
+  shortlink:
+    internal: true
+  shortlink-redis:
+    internal: true

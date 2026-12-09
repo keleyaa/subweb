@@ -26,49 +26,48 @@ describe('Docker runtime contract', () => {
     await expect(access(rootFile('start.sh'))).rejects.toThrow();
   });
 
-  it('provides a four-service Compose deployment with one loopback entrypoint', async () => {
-    const [compose, commonServices] = await Promise.all([
+  it('provides a layered Compose deployment with one loopback entrypoint', async () => {
+    const [compose, shortlinks, subconverterDockerfile] = await Promise.all([
       readFile(rootFile('compose.yaml'), 'utf8'),
-      readFile(rootFile('compose.common-services.yaml'), 'utf8'),
+      readFile(rootFile('compose.shortlinks.yaml'), 'utf8'),
+      readFile(rootFile('Dockerfile.subconverter'), 'utf8'),
     ]);
 
     expect(compose).toContain('gateway:');
     expect(compose).toContain('subconverter:');
-    expect(compose).toContain('file: compose.common-services.yaml');
-    expect(compose).not.toContain('myurls:');
-    expect(compose).toContain('  linkvirel:');
-    expect(compose).toContain('  redis:');
-    expect(compose).not.toContain('request-policy:');
-    expect(compose).not.toContain('profiles:');
-    expect(compose).toContain('redis-data:');
-    expect(compose).toContain('LINKVIREL_UPSTREAM: "http://linkvirel:28765"');
-    expect(compose).toContain('TURNSTILE_SECRET_KEY');
-
-    expect(commonServices).toContain('x-runtime-environment: &runtime-environment');
-    expect(commonServices).toContain('TZ: Asia/Shanghai');
-    expect(commonServices).toContain('x-runtime-logging: &runtime-logging');
-    expect(commonServices).toContain('driver: json-file');
-    expect(commonServices).toContain('max-size: "10m"');
-    expect(commonServices).toContain('max-file: "3"');
-    expect(commonServices).toContain('127.0.0.1:${SUBWEB_PORT:-18080}:8080');
-    expect(commonServices).toContain('no-new-privileges:true');
-    expect(commonServices).toContain('cap_drop:');
-    expect(commonServices).toContain('- ALL');
+    expect(compose).toContain('x-runtime-environment: &runtime-environment');
+    expect(compose).toContain('TZ: Asia/Shanghai');
+    expect(compose).toContain('x-runtime-logging: &runtime-logging');
+    expect(compose).toContain('driver: json-file');
+    expect(compose).toContain('max-size: "10m"');
+    expect(compose).toContain('max-file: "3"');
+    expect(compose).toContain('127.0.0.1:${SUBWEB_PORT:-18080}:8080');
+    expect(compose).toContain('no-new-privileges:true');
+    expect(compose).toContain('cap_drop:');
+    expect(compose).toContain('- ALL');
+    expect(compose).toContain('user: "101:101"');
+    expect(shortlinks).toContain('  linkvirel:');
+    expect(shortlinks).toContain('  redis:');
+    expect(shortlinks).toContain('redis-data:');
+    expect(shortlinks).toContain('LINKVIREL_UPSTREAM: "http://linkvirel:28765"');
+    expect(shortlinks).toContain('TURNSTILE_SECRET_KEY');
+    expect(subconverterDockerfile).toContain('USER 101:101');
   });
 
-  it('ships a distroless Gateway healthcheck verifier without the retired combined image', async () => {
+  it('ships a container healthcheck verifier for both Gateway and SubConverter', async () => {
     await expect(access(rootFile('scripts/verify-container.sh'))).resolves.toBeUndefined();
     const verifier = await readFile(rootFile('scripts/verify-container.sh'), 'utf8');
 
     expect(verifier).toContain('docker build --check --file Dockerfile .');
     expect(verifier).toContain('docker build --file Dockerfile --tag "$image" .');
+    expect(verifier).toContain('docker build --file Dockerfile.subconverter --tag "$subconverter_image" .');
     expect(verifier).toContain('State.Health');
-    expect(verifier).toContain('Gateway healthcheck did not pass before timeout');
     expect(verifier).toContain('--read-only');
     expect(verifier).toContain('--cap-drop ALL');
     expect(verifier).toContain('--security-opt no-new-privileges:true');
     expect(verifier).toContain('.Config.User');
     expect(verifier).toContain('65532:65532');
+    expect(verifier).toContain('101:101');
     expect(verifier).not.toContain('Dockerfile.simple');
     expect(verifier).not.toContain('nginx');
     expect(verifier).not.toContain('MYURLS_API_TOKEN');
@@ -94,14 +93,14 @@ describe('Docker runtime contract', () => {
       'npm ci',
       'npm run verify:locks',
       'node scripts/verify-production-readiness.mjs',
-      './scripts/configure.sh \\\n            --app-domain app.test',
-      "--turnstile-secret-key-stdin <<'EOF'",
       'npm run verify:compose',
+      'Verify Go gateway and subwebctl',
       'npm run verify:local',
       'npm run verify:ci',
       'npm run test:e2e',
       'npm audit --audit-level=moderate',
       'docker build --file Dockerfile --tag subweb:ci .',
+      'docker build --file Dockerfile.subconverter --tag subweb-subconverter:ci .',
     ]) {
       expect(workflow).toContain(command);
     }
@@ -137,14 +136,13 @@ describe('Docker runtime contract', () => {
     expect(pinnedScannerVersions).toBe(trivySteps);
     const finalImageScan = workflow.slice(
       workflow.indexOf('- name: Scan final image'),
-      workflow.indexOf('- name: Scan external runtime images (SubConverter-Extended)'),
+      workflow.indexOf('- name: Scan hardened SubConverter image'),
     );
     const releaseCandidateScan = workflow.slice(
       workflow.indexOf('- name: Scan release candidate'),
-      workflow.indexOf('- name: Promote verified candidate'),
+      workflow.indexOf('- name: Scan SubConverter release candidate'),
     );
-    const finalImageStep = finalImageScan.slice(0, finalImageScan.indexOf('- name: Scan external runtime image (Linkvirel)'));
-    expect(finalImageStep).not.toContain('trivyignores:');
+    expect(finalImageScan).not.toContain('trivyignores:');
     expect(releaseCandidateScan).not.toContain('trivyignores:');
     expect(releaseVerifier).toContain('docker build --file Dockerfile --tag subweb:release-check .');
     for (const legacyContract of [

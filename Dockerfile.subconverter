@@ -1,0 +1,40 @@
+FROM ghcr.io/aethersailor/subconverter-extended:v1.11.12@sha256:e2dc3ec6de26e5a1b239157639cc0f7f208fc3db38789c46e417d04201dda698
+
+LABEL org.opencontainers.image.title="Subweb SubConverter" \
+  org.opencontainers.image.description="Hardened SubConverter-Extended runtime with bundled local policy and redacted logging" \
+  org.opencontainers.image.source="https://github.com/keleyaa/subweb" \
+  org.opencontainers.image.licenses="GPL-3.0-only"
+
+COPY deploy/subconverter/policy /base/base/subweb
+COPY deploy/subconverter/gai.conf /etc/gai.conf
+COPY deploy/subconverter/passwd /etc/passwd
+COPY deploy/subconverter/group /etc/group
+COPY scripts/subconverter-log-supervisor.sh /usr/local/bin/subweb-log-supervisor
+COPY scripts/subconverter-log-filter.awk /usr/local/bin/subweb-log-filter.awk
+
+RUN set -eu \
+  && test -f /base/pref.example.toml \
+  && test -s /base/base/subweb/default.ini \
+  && sed -E \
+    -e '/^\[\[rulesets\]\]$/ { N; s/^\[\[rulesets\]\]\nimport = "snippets\/rulesets\.toml"$//; }' \
+    -e 's/^[[:space:]]*proxy_subscription[[:space:]]*=.*/proxy_subscription = "SYSTEM"/' \
+    -e 's/^[[:space:]]*surge_policy_path[[:space:]]*=.*/surge_policy_path = false/' \
+    -e 's/^[[:space:]]*surfboard_policy_path[[:space:]]*=.*/surfboard_policy_path = false/' \
+    -e 's/^[[:space:]]*log_level[[:space:]]*=.*/log_level = "info"/' \
+    -e 's/^[[:space:]]*print_debug_info[[:space:]]*=.*/print_debug_info = false/' \
+    -e 's|^[[:space:]]*default_external_config[[:space:]]*=.*|default_external_config = "/base/base/subweb/default.ini"|' \
+    /base/pref.example.toml > /base/pref.subweb.toml \
+  && chmod 0444 /base/pref.subweb.toml /etc/gai.conf /etc/passwd /etc/group /usr/local/bin/subweb-log-filter.awk \
+  && chmod 0555 /usr/local/bin/subweb-log-supervisor \
+  && chown -R 101:101 /base/base/subweb /base/pref.subweb.toml
+
+USER 101:101
+ENV PREF_PATH=/base/pref.subweb.toml \
+  SUBWEB_LOG_RUNTIME_DIR=/run/subconverter \
+  SUBWEB_LOG_FILTER=/usr/local/bin/subweb-log-filter.awk
+
+EXPOSE 25500
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:25500/healthz"]
+
+ENTRYPOINT ["/usr/local/bin/subweb-log-supervisor", "/usr/local/bin/start-subconverter"]

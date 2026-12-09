@@ -94,7 +94,6 @@ describe('Compose-first local workflow contract', () => {
     expect(common).toContain('LOCAL_SUBWEB_PORT');
     expect(common).not.toContain('LOCAL_MYURLS_PORT');
     expect(override).not.toMatch(/ports:/u);
-    expect(override).toContain('subconverter:');
     expect(override).toContain('TURNSTILE_ENABLED: "false"');
     expect(override).not.toContain('myurls:');
     expect(override).not.toContain('redis:');

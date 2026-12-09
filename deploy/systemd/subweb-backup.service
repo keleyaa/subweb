@@ -1,7 +1,6 @@
 [Unit]
-Description=Subweb encrypted short-link database backup
+Description=Subweb short-link Redis RDB backup
 Requires=docker.service
-RequiresMountsFor=/var/lib/subweb-backups /mnt/subweb-backups
 After=docker.service remote-fs.target subweb.service
 Wants=remote-fs.target subweb.service
 
@@ -11,12 +10,9 @@ User=root
 Group=root
 WorkingDirectory=/opt/subweb
 EnvironmentFile=-/etc/subweb/backup.env
-ExecCondition=/bin/sh -eu -c '. /opt/subweb/scripts/vps/backup-path.sh; mount=${BACKUP_REMOTE_MOUNT:-}; [ -z "$mount" ] || { backup_path_is_supported "$mount" && command -v findmnt >/dev/null 2>&1 && backup_mount_is_distinct "$mount" && { backup_mount_is_supported_remote "$mount" || [ -n "${AGE_RECIPIENT:-}" ]; }; }'
-ExecStart=/opt/subweb/scripts/vps/backup.sh
-RuntimeDirectory=subweb-backup
-RuntimeDirectoryMode=0700
+ExecStart=/bin/sh -eu -c 'dir=${BACKUP_DIR:-/var/lib/subweb-backups}; mkdir -p "$dir" && chmod 0700 "$dir"; /opt/subweb/subwebctl backup --output "$dir/subweb-links-$(date -u +%Y%m%dT%H%M%SZ).rdb"'
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/var/lib/subweb-locks /opt/subweb/.runtime /var/lib/subweb-backups -/mnt/subweb-backups
+ReadWritePaths=/opt/subweb /var/lib/subweb-backups -/mnt/subweb-backups

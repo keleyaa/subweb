@@ -11,16 +11,25 @@ const defaultLockPath = process.env.VERSION_LOCK_FILE || fileURLToPath(
   new URL('../deploy/versions.lock.json', import.meta.url),
 );
 const fullProfile = {
-  composeFile: 'compose.yaml',
+  composeFiles: ['compose.yaml', 'compose.shortlinks.yaml'],
   services: ['gateway', 'linkvirel', 'redis', 'subconverter'],
   shortLinksEnabled: true,
+  managedEnabled: false,
 };
 const disabledProfile = {
-  composeFile: 'compose.disabled-short-links.yaml',
+  composeFiles: ['compose.yaml'],
   services: ['gateway', 'subconverter'],
   shortLinksEnabled: false,
+  managedEnabled: false,
+};
+const managedProfile = {
+  composeFiles: ['compose.yaml', 'compose.shortlinks.yaml', 'compose.managed.yaml'],
+  services: ['gateway', 'linkvirel', 'redis', 'subconverter'],
+  shortLinksEnabled: true,
+  managedEnabled: true,
 };
 const readinessGatewayImage = 'subweb:readiness@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+const readinessSubconverterImage = 'subweb-subconverter:readiness@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
 
 const isRecord = (value) =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -32,6 +41,8 @@ const parseArguments = (args) => {
   for (const argument of args) {
     if (argument === '--short-links-disabled') {
       profile = disabledProfile;
+    } else if (argument === '--managed') {
+      profile = managedProfile;
     } else if (argument.startsWith('-')) {
       return { error: `Unknown option: ${argument}` };
     } else {
@@ -46,22 +57,28 @@ const parseArguments = (args) => {
   return { lockPath: lockPaths[0] ?? defaultLockPath, profile };
 };
 
-
 const readinessEnvironment = (profile, lock) => ({
   APP_DOMAIN: 'app.readiness.test',
   API_DOMAIN: 'api.readiness.test',
   API_URL: 'https://api.readiness.test',
   CUSTOM_BACKEND_ENABLED: 'true',
-  IP_HASH_SECRET: 'readiness-hash-placeholder',
-  LINKVIREL_API_TOKEN: 'readiness-linkvirel-token',
-  SHORTLINK_REDIS_PASSWORD: 'readiness-redis-password',
+  IP_HASH_SECRET: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  LINKVIREL_API_TOKEN: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+  SHORTLINK_REDIS_PASSWORD: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
   SHORT_LINK_TTL_SECONDS: '7776000',
   SHORT_DOMAIN: 'short.readiness.test',
   SHORT_LINKS_ENABLED: String(profile.shortLinksEnabled),
   SUBWEB_IMAGE: readinessGatewayImage,
   TURNSTILE_SECRET_KEY: 'testing-only-placeholder',
   TURNSTILE_SITE_KEY: 'readiness-turnstile-site-key',
+  ...(profile.managedEnabled
+    ? {
+        MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN: '1111111111111111111111111111111111111111111111111111111111111111',
+        MANAGED_SUBSCRIPTIONS_ALLOW_SNAPSHOTS: 'false',
+      }
+    : {}),
   ...resolveRuntimeImages(lock),
+  SUBCONVERTER_IMAGE: readinessSubconverterImage,
 });
 
 const dockerConnectionEnvironmentNames = [
@@ -79,14 +96,17 @@ const controlledEnvironment = () => Object.fromEntries(
 export const dockerComposeConfigTimeoutMs = 30_000;
 
 export const runDockerComposeConfig = (spawn, {
+  composeFiles,
   composeFile,
   cwd,
   envFile,
   environment,
 }) => {
+  const files = composeFiles ?? [composeFile];
+  const fileArgs = files.flatMap((file) => ['-f', file]);
   const result = spawn(
     'docker',
-    ['compose', '-f', composeFile, '--env-file', envFile, 'config', '--format', 'json'],
+    ['compose', ...fileArgs, '--env-file', envFile, 'config', '--format', 'json'],
     {
       cwd,
       encoding: 'utf8',
@@ -124,7 +144,6 @@ const checkContains = (content, value, label, errors) => {
   if (!content.includes(value)) errors.push(`${label} is missing ${value}`);
 };
 
-// exposedPorts reads the single EXPOSE instruction the Gateway image declares.
 const exposedPorts = (dockerfile) => {
   const line = dockerfile.split('\n').find((entry) => entry.startsWith('EXPOSE '));
   if (line === undefined) return null;
@@ -154,9 +173,6 @@ export const verifyDockerfile = (dockerfile, lock, errors) => {
     );
   }
 
-  // The lock declares the Gateway's internal port contract, so the built image
-  // must declare the same ports or the lock silently stops describing the
-  // artifact it locks.
   const internalPorts = gateway.container?.internalPorts;
   if (!Array.isArray(internalPorts)) return;
 
@@ -175,6 +191,20 @@ export const verifyDockerfile = (dockerfile, lock, errors) => {
       errors.push(`Dockerfile EXPOSE declares unlocked internal port ${port}`);
     }
   }
+};
+
+export const verifySubconverterDockerfile = (dockerfile, lock, errors) => {
+  const subconverter = lock.services?.subconverter;
+  if (!isRecord(subconverter?.image)) return;
+
+  checkContains(
+    dockerfile,
+    `FROM ${subconverter.image.reference}@${subconverter.image.digest}`,
+    'Dockerfile.subconverter',
+    errors,
+  );
+  checkContains(dockerfile, 'USER 101:101', 'Dockerfile.subconverter', errors);
+  checkContains(dockerfile, 'PREF_PATH=/base/pref.subweb.toml', 'Dockerfile.subconverter', errors);
 };
 
 const check = (condition, message, errors) => {
@@ -204,9 +234,9 @@ const allowedServiceFields = {
     'stop_grace_period', 'user', 'volumes',
   ]),
   subconverter: new Set([
-    'cap_add', 'cap_drop', 'command', 'depends_on', 'entrypoint', 'environment',
+    'build', 'cap_drop', 'command', 'depends_on', 'entrypoint', 'environment',
     'healthcheck', 'image', 'logging', 'networks', 'read_only', 'restart',
-    'security_opt', 'stop_grace_period', 'tmpfs', 'user', 'volumes',
+    'security_opt', 'stop_grace_period', 'tmpfs', 'user',
   ]),
 };
 
@@ -219,7 +249,9 @@ const allowedEnvironmentNames = {
     'CONVERSION_RATE_WINDOW_SECONDS', 'CONVERSION_REQUEST_TIMEOUT_MS',
     'CUSTOM_BACKEND_ENABLED', 'EGRESS_ALLOWED_HOSTS', 'EGRESS_LISTEN_ADDR',
     'EGRESS_RESTRICTED_LISTEN_ADDR', 'IP_HASH_SECRET', 'LISTEN_ADDR',
-    'LOG_LEVEL', 'SHORT_DOMAIN', 'SHORT_LINKS_ENABLED',
+    'LOG_LEVEL', 'MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN',
+    'MANAGED_SUBSCRIPTIONS_ALLOW_SNAPSHOTS', 'MANAGED_SUBSCRIPTIONS_DIRECTORY',
+    'SHORT_DOMAIN', 'SHORT_LINKS_ENABLED',
     'SHORT_LINK_TTL_SECONDS', 'SHORT_LINK_CREATE_LIMIT_10M',
     'SHORT_LINK_DAILY_LIMIT', 'SHORT_LINK_RESOLVE_LIMIT_10S',
     'LINKVIREL_UPSTREAM', 'LINKVIREL_API_TOKEN',
@@ -256,9 +288,10 @@ const expectedNetworks = (profile) => (profile.shortLinksEnabled
 export const verifyRenderedCompose = (rendered, profile, lock, errors, environment) => {
   const services = isRecord(rendered?.services) ? rendered.services : {};
   const expectedServices = [...profile.services].sort();
+  const label = (profile.composeFiles ?? [profile.composeFile]).join(':');
   check(
     JSON.stringify(Object.keys(services).sort()) === JSON.stringify(expectedServices),
-    `${profile.composeFile} services must equal ${expectedServices.join(', ')}`,
+    `${label} services must equal ${expectedServices.join(', ')}`,
     errors,
   );
 
@@ -286,10 +319,20 @@ export const verifyRenderedCompose = (rendered, profile, lock, errors, environme
     'gateway short-link profile is invalid',
     errors,
   );
+  check(
+    services.subconverter?.build?.dockerfile === 'Dockerfile.subconverter',
+    'subconverter must use Dockerfile.subconverter',
+    errors,
+  );
   if (isRecord(environment)) {
     check(
       gateway?.image === environment.SUBWEB_IMAGE,
       'gateway must use the generated SUBWEB_IMAGE',
+      errors,
+    );
+    check(
+      services.subconverter?.image === environment.SUBCONVERTER_IMAGE,
+      'subconverter must use the generated SUBCONVERTER_IMAGE',
       errors,
     );
     check(
@@ -304,7 +347,7 @@ export const verifyRenderedCompose = (rendered, profile, lock, errors, environme
     );
   }
 
-  const authorizedSubconverterCapabilities = ['CHOWN', 'SETGID', 'SETUID'];
+  const authorizedRedisCapabilities = ['CHOWN', 'SETGID', 'SETUID'];
   for (const [serviceName, networks] of Object.entries(expectedNetworks(profile))) {
     const service = services[serviceName];
     const unexpectedFields = Object.keys(service ?? {}).filter(
@@ -315,8 +358,8 @@ export const verifyRenderedCompose = (rendered, profile, lock, errors, environme
       `${serviceName} has unsupported service fields: ${unexpectedFields.join(', ')}`,
       errors,
     );
-    const environment = isRecord(service?.environment) ? service.environment : {};
-    const unexpectedEnvironmentNames = Object.keys(environment).filter(
+    const svcEnv = isRecord(service?.environment) ? service.environment : {};
+    const unexpectedEnvironmentNames = Object.keys(svcEnv).filter(
       (name) => !allowedEnvironmentNames[serviceName]?.has(name),
     );
     check(
@@ -325,16 +368,16 @@ export const verifyRenderedCompose = (rendered, profile, lock, errors, environme
       errors,
     );
     const capabilities = Array.isArray(service?.cap_add) ? [...service.cap_add].sort() : [];
-    const isAuthorizedSubconverterBootstrap = (serviceName === 'subconverter' || serviceName === 'redis')
+    const isAuthorizedRedisBootstrap = serviceName === 'redis'
       && service?.user === '0:0'
-      && JSON.stringify(capabilities) === JSON.stringify(authorizedSubconverterCapabilities);
+      && JSON.stringify(capabilities) === JSON.stringify(authorizedRedisCapabilities);
     check(
-      capabilities.length === 0 || isAuthorizedSubconverterBootstrap,
+      capabilities.length === 0 || isAuthorizedRedisBootstrap,
       `${serviceName} has unapproved capabilities`,
       errors,
     );
     check(
-      serviceName === 'subconverter' || serviceName === 'redis'
+      serviceName === 'redis'
         ? service?.user === '0:0'
         : /^[1-9][0-9]*:[1-9][0-9]*$/u.test(String(service?.user ?? '')),
       `${serviceName} runtime user is invalid`,
@@ -360,13 +403,6 @@ export const verifyRenderedCompose = (rendered, profile, lock, errors, environme
   }
 
   const images = resolveRuntimeImages(lock);
-  const expectedImages = profile.shortLinksEnabled
-    ? {
-        linkvirel: images.LINKVIREL_IMAGE,
-        redis: images.REDIS_IMAGE,
-        subconverter: images.SUBCONVERTER_IMAGE,
-      }
-    : { subconverter: images.SUBCONVERTER_IMAGE };
   const internalNetworks = profile.shortLinksEnabled
     ? ['shortlink', 'shortlink-redis', 'subconverter-egress']
     : ['subconverter-egress'];
@@ -422,6 +458,8 @@ export const verifyRenderedCompose = (rendered, profile, lock, errors, environme
       'the Linkvirel profile must not configure MyUrls, Redis, or SQLite',
       errors,
     );
+    check(services.linkvirel?.image === images.LINKVIREL_IMAGE, 'linkvirel must use its locked image', errors);
+    check(services.redis?.image === images.REDIS_IMAGE, 'redis must use its locked image', errors);
     const redisVolumes = Array.isArray(services.redis?.volumes) ? services.redis.volumes : [];
     check(
       redisVolumes.some((volume) => (isRecord(volume)
@@ -444,9 +482,6 @@ export const verifyRenderedCompose = (rendered, profile, lock, errors, environme
     }
   }
 
-  for (const [serviceName, image] of Object.entries(expectedImages)) {
-    check(services[serviceName]?.image === image, `${serviceName} must use its locked image`, errors);
-  }
   check(
     environmentValue(services.subconverter, 'HTTPS_PROXY') === 'http://gateway:25502',
     'SubConverter egress proxy is invalid',
@@ -464,7 +499,7 @@ const renderCompose = async (profile, environment) => {
 
   try {
     return runDockerComposeConfig(spawnSync, {
-      composeFile: profile.composeFile,
+      composeFiles: profile.composeFiles,
       cwd: fileURLToPath(new URL('../', import.meta.url)),
       envFile,
       environment: controlledEnvironment(),
@@ -484,10 +519,12 @@ async function runCli() {
 
   let lock;
   let dockerfile;
+  let subconverterDockerfile;
   try {
-    [lock, dockerfile] = await Promise.all([
+    [lock, dockerfile, subconverterDockerfile] = await Promise.all([
       readFile(parsed.lockPath, 'utf8').then(JSON.parse),
       readFile(new URL('../Dockerfile', import.meta.url), 'utf8'),
+      readFile(new URL('../Dockerfile.subconverter', import.meta.url), 'utf8'),
     ]);
   } catch (error) {
     console.error(`Production readiness blocked: ${error.message}`);
@@ -497,6 +534,7 @@ async function runCli() {
 
   const errors = validateVersionLocks(lock);
   verifyDockerfile(dockerfile, lock, errors);
+  verifySubconverterDockerfile(subconverterDockerfile, lock, errors);
   if (errors.length > 0) {
     console.error('Production readiness blocked: unified deployment contract is invalid.');
     for (const error of errors) console.error(`- ${error}`);
@@ -522,7 +560,7 @@ async function runCli() {
     return;
   }
 
-  console.log(`Production readiness unified lock gate passed (${parsed.profile.composeFile}).`);
+  console.log(`Production readiness unified lock gate passed (${parsed.profile.composeFiles.join(':')}).`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

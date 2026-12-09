@@ -12,9 +12,9 @@ RemainAfterExit=yes
 User=root
 Group=root
 WorkingDirectory=/opt/subweb
-ExecStart=/opt/subweb/scripts/subweb.sh up
-ExecStop=/opt/subweb/scripts/subweb.sh down
-TimeoutStartSec=10min
+ExecStart=/opt/subweb/subwebctl up --no-pull
+ExecStop=/opt/subweb/subwebctl down
+TimeoutStartSec=5min
 TimeoutStopSec=2min
 Restart=on-failure
 RestartSec=30s
@@ -22,7 +22,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/opt/subweb/.runtime /opt/subweb/.local /var/lib/subweb-locks
+ReadWritePaths=/opt/subweb
 
 [Install]
 WantedBy=multi-user.target

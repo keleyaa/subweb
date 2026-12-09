@@ -114,15 +114,16 @@ esac
     expect(backup).not.toMatch(/compose down/u);
   });
 
-  it('dispatches backup and restore through the production command', () => {
-    const command = fs.readFileSync(path.join(root, 'scripts/subweb.sh'), 'utf8');
+  it('dispatches backup and restore through the subwebctl command', () => {
+    const cli = fs.readFileSync(path.join(root, 'services/gateway/cmd/subwebctl/main.go'), 'utf8');
+    const backup = fs.readFileSync(path.join(root, 'services/gateway/internal/ctl/backup.go'), 'utf8');
+    const runtime = fs.readFileSync(path.join(root, 'services/gateway/internal/ctl/runtime.go'), 'utf8');
 
-    expect(command).toContain('operations/backup-links.sh');
-    expect(command).toContain('operations/restore-links.sh');
-    expect(command).toContain('--backup "$2" --confirm-stop-writes');
-    expect(command).not.toContain('backup-redis.sh');
-    expect(command).not.toContain('restore-redis.sh');
-    expect(command).not.toMatch(/compose down[^\n]*(?:--volumes|-v)/u);
+    expect(cli).toContain('case "backup":');
+    expect(cli).toContain('case "restore":');
+    expect(cli).toContain('confirm-stop-writes');
+    expect(backup).toContain('redis-check-rdb');
+    expect(runtime).not.toMatch(/"down"[^\n]*(?:--volumes|-v)/u);
   });
 
   it('imports SQLite rows with preflight conflicts and post-write verification', () => {

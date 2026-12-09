@@ -21,7 +21,9 @@ concurrency:
 
 env:
   DOCKERHUB_IMAGE: keleyaa/subweb
+  DOCKERHUB_SUBCONVERTER_IMAGE: keleyaa/subweb-subconverter
   GHCR_IMAGE: keleyaa/subweb
+  GHCR_SUBCONVERTER_IMAGE: keleyaa/subweb-subconverter
 
 jobs:
   quality:
@@ -76,19 +78,17 @@ jobs:
       - name: Verify documentation and deployment evidence
         run: npm run verify:docs && npm run verify:evidence
 
-      - name: Create temporary Compose configuration
-        run: |
-          ./scripts/configure.sh \
-            --app-domain app.test \
-            --api-domain api.app.test \
-            --short-domain short.app.test \
-            --turnstile-site-key test-site-key \
-            --turnstile-secret-key-stdin <<'EOF'
-          test-secret-key
-          EOF
-
       - name: Validate Compose
         run: npm run verify:compose
+
+      - name: Verify Go gateway and subwebctl
+        run: |
+          docker run --rm \
+            -v "$PWD/services/gateway:/src" \
+            -v "$PWD/tests/fixtures/subscription-preservation.yaml:/tests/fixtures/subscription-preservation.yaml:ro" \
+            -w /src \
+            golang:1.27-alpine@sha256:b8c9b82affbbb82a020bbcf998dad2ba9516944ac7e883524642a481a9505e9c \
+            sh -eu -c 'go vet ./... && go test -count=1 ./... && CGO_ENABLED=0 go build -o /tmp/subwebctl ./cmd/subwebctl'
 
       - name: Verify Compose-first development flow
         run: npm run verify:local
@@ -115,14 +115,28 @@ jobs:
       - name: Audit dependencies
         run: npm audit --audit-level=moderate
 
-      - name: Build final image
-        run: docker build --file Dockerfile --tag subweb:ci .
+      - name: Build final images
+        run: |
+          docker build --file Dockerfile --tag subweb:ci .
+          docker build --file Dockerfile.subconverter --tag subweb-subconverter:ci .
 
       - name: Scan final image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           version: "v0.76.0"
           image-ref: subweb:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+
+      - name: Scan hardened SubConverter image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: "v0.76.0"
+          image-ref: subweb-subconverter:ci
+          trivyignores: .trivyignore.subconverter
           format: table
           exit-code: "1"
           ignore-unfixed: true
@@ -254,13 +268,38 @@ jobs:
           sbom: true
           tags: ghcr.io/${{ env.GHCR_IMAGE }}:${{ steps.tag.outputs.version }}
 
-      # Scan the exact multi-platform artifact before promotion to release tags.
+      - name: Build immutable SubConverter candidate
+        id: subconverter_image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: ./Dockerfile.subconverter
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: ghcr.io/${{ env.GHCR_SUBCONVERTER_IMAGE }}:${{ steps.tag.outputs.version }}
+
+      # Scan the exact multi-platform artifacts before promotion to release tags.
       - name: Scan release candidate
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           version: "v0.76.0"
           # yamllint disable-line rule:line-length
           image-ref: ghcr.io/${{ env.GHCR_IMAGE }}@${{ steps.image.outputs.digest }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+
+      - name: Scan SubConverter release candidate
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: "v0.76.0"
+          # yamllint disable-line rule:line-length
+          image-ref: ghcr.io/${{ env.GHCR_SUBCONVERTER_IMAGE }}@${{ steps.subconverter_image.outputs.digest }}
+          trivyignores: .trivyignore.subconverter
           format: table
           exit-code: "1"
           ignore-unfixed: true
@@ -302,10 +341,11 @@ jobs:
           create-storage-record: false
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Promote verified candidate
+      - name: Promote verified candidates
         id: promote
         env:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          SUBCONVERTER_DIGEST: ${{ steps.subconverter_image.outputs.digest }}
           RELEASE_TAG: ${{ steps.tag.outputs.version }}
         shell: bash
         run: |
@@ -329,6 +369,76 @@ jobs:
               exit 1
             }
           done
+
+          subconverter_source="ghcr.io/${GHCR_SUBCONVERTER_IMAGE}@${SUBCONVERTER_DIGEST}"
+          docker buildx imagetools create \
+            --tag "docker.io/${DOCKERHUB_SUBCONVERTER_IMAGE}:latest" \
+            --tag "docker.io/${DOCKERHUB_SUBCONVERTER_IMAGE}:${RELEASE_TAG}" \
+            --tag "ghcr.io/${GHCR_SUBCONVERTER_IMAGE}:latest" \
+            --tag "ghcr.io/${GHCR_SUBCONVERTER_IMAGE}:${RELEASE_TAG}" \
+            "$subconverter_source"
+          for reference in \
+            "docker.io/${DOCKERHUB_SUBCONVERTER_IMAGE}:latest" \
+            "docker.io/${DOCKERHUB_SUBCONVERTER_IMAGE}:${RELEASE_TAG}" \
+            "ghcr.io/${GHCR_SUBCONVERTER_IMAGE}:latest" \
+            "ghcr.io/${GHCR_SUBCONVERTER_IMAGE}:${RELEASE_TAG}"
+          do
+            published_digest="$(docker buildx imagetools inspect "$reference" \
+              --format '{{.Manifest.Digest}}')"
+            [[ "$published_digest" == "$SUBCONVERTER_DIGEST" ]] || {
+              echo "Published digest mismatch for ${reference}" >&2
+              exit 1
+            }
+          done
+
+      - name: Build zero-toolchain deploy bundles
+        id: bundle
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          SUBCONVERTER_DIGEST: ${{ steps.subconverter_image.outputs.digest }}
+          RELEASE_TAG: ${{ steps.tag.outputs.version }}
+        shell: bash
+        run: |
+          bundle_out="$RUNNER_TEMP/bundles"
+          mkdir -p "$bundle_out"
+          locked_env=$(node scripts/runtime-image-contract.mjs env)
+          linkvirel_ref=$(printf '%s\n' "$locked_env" | sed -n 's/^LINKVIREL_IMAGE=//p')
+          redis_ref=$(printf '%s\n' "$locked_env" | sed -n 's/^REDIS_IMAGE=//p')
+          for arch in amd64 arm64; do
+            stage="$RUNNER_TEMP/stage-$arch"
+            rm -rf "$stage"
+            mkdir -p "$stage/deploy/nginx" "$stage/deploy/systemd" "$stage/deploy/logrotate" "$stage/nginx/snippets"
+            docker run --rm \
+              -v "$PWD/services/gateway:/src:ro" \
+              -v "$stage:/out" \
+              -w /src \
+              -e GOOS=linux -e GOARCH="$arch" -e CGO_ENABLED=0 \
+              golang:1.27-alpine@sha256:b8c9b82affbbb82a020bbcf998dad2ba9516944ac7e883524642a481a9505e9c \
+              go build -trimpath -ldflags="-s -w -X main.buildVersion=${RELEASE_TAG}" -o /out/subwebctl ./cmd/subwebctl
+            chmod 0755 "$stage/subwebctl"
+            cp compose.yaml compose.shortlinks.yaml compose.managed.yaml .env.example "$stage/"
+            cp deploy/versions.lock.json "$stage/deploy/"
+            cp deploy/nginx/subweb.conf "$stage/deploy/nginx/"
+            cp deploy/systemd/subweb*.service deploy/systemd/subweb*.timer "$stage/deploy/systemd/"
+            cp deploy/logrotate/subweb.conf "$stage/deploy/logrotate/"
+            cp nginx/snippets/security-headers.conf "$stage/nginx/snippets/"
+            printf '%s\n' \
+              "SUBWEB_IMAGE=ghcr.io/${GHCR_IMAGE}@${IMAGE_DIGEST}" \
+              "SUBCONVERTER_IMAGE=ghcr.io/${GHCR_SUBCONVERTER_IMAGE}@${SUBCONVERTER_DIGEST}" \
+              "LINKVIREL_IMAGE=${linkvirel_ref}" \
+              "REDIS_IMAGE=${redis_ref}" > "$stage/deploy/images.env"
+            tar -C "$stage" -czf "$bundle_out/subweb-${RELEASE_TAG}-linux-${arch}.tar.gz" .
+          done
+          (cd "$bundle_out" && sha256sum subweb-*.tar.gz > SHA256SUMS)
+          echo "bundle_dir=${bundle_out}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload deploy bundles
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: deploy-bundles-${{ steps.tag.outputs.version }}
+          path: ${{ steps.bundle.outputs.bundle_dir }}
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Remove failed release candidate package version
         if: ${{ failure() && steps.promote.outcome != 'success' }}

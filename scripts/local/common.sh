@@ -100,8 +100,10 @@ prepare_local_environment() {
     printf '%s\n' "SUBWEB_PORT=$local_subweb_port" >> "$temporary_env" \
       || local_fail 'unable to add local Subweb port.'
   fi
-  printf '%s\n' "$runtime_image_env" >> "$temporary_env" \
+  printf '%s\n' "$runtime_image_env" | grep -v '^SUBCONVERTER_IMAGE=' >> "$temporary_env" \
     || local_fail 'unable to add locked runtime images.'
+  printf '%s\n' 'SUBCONVERTER_IMAGE=subweb-subconverter:local' >> "$temporary_env" \
+    || local_fail 'unable to set local subconverter image.'
   chmod 0600 "$temporary_env"
   mv "$temporary_env" "$local_env_file" \
     || local_fail 'unable to update local environment.'
@@ -136,9 +138,10 @@ EOF
   mv "$temporary_linkvirel_env" "$linkvirel_env_file" \
     || local_fail 'unable to write Linkvirel configuration.'
   export LINKVIREL_ENV_FILE="$linkvirel_env_file"
+  export SUBCONVERTER_IMAGE=subweb-subconverter:local
   trap - 0 HUP INT TERM
 
-  export COMPOSE_FILE=$local_project_root/compose.yaml:$local_project_root/compose.dev.yaml
+  export COMPOSE_FILE=$local_project_root/compose.yaml:$local_project_root/compose.shortlinks.yaml:$local_project_root/compose.dev.yaml
   export COMPOSE_ENV_FILES=$local_env_file
   export COMPOSE_PROJECT_NAME=$local_project_name
 }

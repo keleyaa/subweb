@@ -5,42 +5,39 @@ const root = new URL('../../', import.meta.url);
 const rootFile = (path) => new URL(path, root);
 
 describe('single HTTP deployment contract', () => {
-  it('requires three domains without exposing deployment mode or TLS flags', async () => {
-    const configure = await readFile(rootFile('scripts/configure.sh'), 'utf8');
-    const deploy = await readFile(rootFile('scripts/docker-deploy.sh'), 'utf8');
+  it('enforces distinct domains and immutable images in subwebctl without direct TLS flags', async () => {
+    const [initGo, mainGo] = await Promise.all([
+      readFile(rootFile('services/gateway/internal/ctl/init.go'), 'utf8'),
+      readFile(rootFile('services/gateway/cmd/subwebctl/main.go'), 'utf8'),
+    ]);
 
-    expect(configure).toContain("require_domain SHORT_DOMAIN");
-    expect(configure).not.toContain("case \"$1\" in\n    --mode");
-    expect(configure).not.toContain('--tls-cert');
-    expect(configure).not.toContain('--tls-key');
-    expect(configure).not.toContain('COMPOSE_PROFILES=');
-    expect(deploy).not.toContain('--mode');
-    expect(deploy).not.toContain('--tls-cert');
-    expect(deploy).not.toContain('--tls-key');
+    expect(initGo).toContain('SHORT_DOMAIN, APP_DOMAIN, and API_DOMAIN must be distinct');
+    expect(mainGo).not.toContain('--tls-cert');
+    expect(mainGo).not.toContain('--tls-key');
+    expect(mainGo).toContain('--turnstile-secret-key-stdin');
   });
 
-  it('runs one loopback gateway and keeps private services unpublished', async () => {
-    const [compose, commonServices, validator] = await Promise.all([
+  it('runs one loopback gateway and keeps private services unpublished across layered Compose', async () => {
+    const [compose, shortlinks, managed] = await Promise.all([
       readFile(rootFile('compose.yaml'), 'utf8'),
-      readFile(rootFile('compose.common-services.yaml'), 'utf8'),
-      readFile(rootFile('scripts/validate-compose.sh'), 'utf8'),
+      readFile(rootFile('compose.shortlinks.yaml'), 'utf8'),
+      readFile(rootFile('compose.managed.yaml'), 'utf8'),
     ]);
 
     expect(compose).toContain('  gateway:');
-    expect(compose).toContain('file: compose.common-services.yaml');
-    expect(commonServices).toContain('127.0.0.1:${SUBWEB_PORT:-18080}:8080');
     expect(compose).toContain('  subconverter:');
+    expect(compose).toContain('127.0.0.1:${SUBWEB_PORT:-18080}:8080');
+    expect(compose).toContain('dockerfile: Dockerfile.subconverter');
+    expect(compose).toContain('user: "101:101"');
     expect(compose).not.toContain('  myurls:');
-    expect(compose).toContain('redis-data:');
     expect(compose).not.toContain('  request-policy:');
     expect(compose).not.toContain('gateway-tls:');
-    expect(compose).not.toContain('profiles:');
     expect(compose).not.toContain('TLS_CERT_PATH');
     expect(compose).not.toContain('TLS_KEY_PATH');
-    expect(validator).toContain('const expected = enabled');
-    expect(validator).toContain('env -i');
-    expect(validator).toContain('DOCKER_CONTEXT="${DOCKER_CONTEXT-}"');
-    expect(validator).not.toContain('COMPOSE_PROFILES="${COMPOSE_PROFILES-}"');
+    expect(shortlinks).toContain('  linkvirel:');
+    expect(shortlinks).toContain('  redis:');
+    expect(shortlinks).toContain('redis-data:');
+    expect(managed).toContain('MANAGED_SUBSCRIPTIONS_DIRECTORY');
   });
 
   it('starts the Go Gateway without a runtime Nginx renderer or direct TLS configuration', async () => {

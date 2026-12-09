@@ -15,23 +15,23 @@ const root = path.resolve(import.meta.dirname, '../..');
 const script = path.join(root, 'scripts/verify-production-readiness.mjs');
 const lock = JSON.parse(fs.readFileSync(path.join(root, 'deploy/versions.lock.json'), 'utf8'));
 const fullProfile = {
-  composeFile: 'compose.yaml',
+  composeFiles: ['compose.yaml', 'compose.shortlinks.yaml'],
   services: ['gateway', 'linkvirel', 'redis', 'subconverter'],
   shortLinksEnabled: true,
 };
 const disabledProfile = {
-  composeFile: 'compose.disabled-short-links.yaml',
+  composeFiles: ['compose.yaml'],
   services: ['gateway', 'subconverter'],
   shortLinksEnabled: false,
 };
 const generatedEnvironment = {
   SUBWEB_IMAGE: 'subweb:readiness@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  SUBCONVERTER_IMAGE: 'subweb-subconverter:readiness@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
   LINKVIREL_IMAGE: resolveRuntimeImages(lock).LINKVIREL_IMAGE,
   REDIS_IMAGE: resolveRuntimeImages(lock).REDIS_IMAGE,
-  LINKVIREL_API_TOKEN: 'readiness-linkvirel-token',
-  SHORTLINK_REDIS_PASSWORD: 'readiness-redis-password',
+  LINKVIREL_API_TOKEN: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+  SHORTLINK_REDIS_PASSWORD: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
   SHORT_LINK_TTL_SECONDS: '7776000',
-  SUBCONVERTER_IMAGE: resolveRuntimeImages(lock).SUBCONVERTER_IMAGE,
   TURNSTILE_SECRET_KEY: 'testing-only-placeholder',
   TURNSTILE_SITE_KEY: 'readiness-turnstile-site-key',
 };
@@ -71,9 +71,9 @@ const renderedProfile = (profile) => {
       : { EGRESS_LISTEN_ADDR: '0.0.0.0:25502', SHORT_LINKS_ENABLED: 'false' },
   });
   const subconverter = secureService({
-    user: '0:0',
-    cap_add: ['CHOWN', 'SETGID', 'SETUID'],
-    image: images.SUBCONVERTER_IMAGE,
+    user: '101:101',
+    build: { dockerfile: 'Dockerfile.subconverter' },
+    image: generatedEnvironment.SUBCONVERTER_IMAGE,
     networks: { 'subconverter-egress': {} },
     environment: { HTTPS_PROXY: 'http://gateway:25502' },
     depends_on: { gateway: { condition: 'service_healthy', restart: true } },
@@ -155,7 +155,13 @@ for (const name of forbiddenNames) {
   }
 }
 const envFile = argumentsList[argumentsList.indexOf('--env-file') + 1];
-const composeFile = argumentsList[argumentsList.indexOf('-f') + 1];
+const composeFiles = [];
+for (let i = 0; i < argumentsList.length; i += 1) {
+  if (argumentsList[i] === '-f' && i + 1 < argumentsList.length) {
+    composeFiles.push(argumentsList[i + 1]);
+  }
+}
+const composeKey = composeFiles.join(':');
 const content = readFileSync(envFile, 'utf8');
 for (const entry of ${JSON.stringify(expectedEnvironment)}) {
   if (!content.includes(entry + '\\n')) {
@@ -164,11 +170,11 @@ for (const entry of ${JSON.stringify(expectedEnvironment)}) {
   }
 }
 const rendered = ${JSON.stringify(renderedByComposeFile)};
-if (rendered[composeFile] === undefined) {
-  console.error('unexpected Compose file: ' + composeFile);
+if (rendered[composeKey] === undefined) {
+  console.error('unexpected Compose files: ' + composeKey);
   process.exit(43);
 }
-process.stdout.write(JSON.stringify(rendered[composeFile]));
+process.stdout.write(JSON.stringify(rendered[composeKey]));
 `;
 
   await writeFile(dockerPath, source);
@@ -244,8 +250,8 @@ describe('production readiness verifier', () => {
   ])('executes docker compose rendering for the %s with an isolated generated environment', async (_name, args, profile) => {
     const directory = await mkdtemp(path.join(tmpdir(), 'subweb-readiness-test-'));
     const renderedByComposeFile = {
-      [fullProfile.composeFile]: renderedProfile(fullProfile),
-      [disabledProfile.composeFile]: renderedProfile(disabledProfile),
+      [fullProfile.composeFiles.join(':')]: renderedProfile(fullProfile),
+      [disabledProfile.composeFiles.join(':')]: renderedProfile(disabledProfile),
     };
 
     try {
@@ -262,7 +268,7 @@ describe('production readiness verifier', () => {
 
       expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
       expect(`${result.stdout}${result.stderr}`).toContain(
-        `Production readiness unified lock gate passed (${profile.composeFile}).`,
+        `Production readiness unified lock gate passed (${profile.composeFiles.join(':')}).`,
       );
     } finally {
       await rm(directory, { recursive: true, force: true });
@@ -307,7 +313,7 @@ describe('production readiness verifier', () => {
     const spawn = () => ({ status: 0, stdout: 'not JSON' });
 
     expect(() => runDockerComposeConfig(spawn, {
-      composeFile: fullProfile.composeFile,
+      composeFiles: fullProfile.composeFiles,
       cwd: root,
       envFile: '/tmp/subweb-compose.env',
       environment: {},
@@ -321,7 +327,7 @@ describe('production readiness verifier', () => {
     });
 
     expect(() => runDockerComposeConfig(spawn, {
-      composeFile: fullProfile.composeFile,
+      composeFiles: fullProfile.composeFiles,
       cwd: root,
       envFile: '/tmp/subweb-compose.env',
       environment: {},

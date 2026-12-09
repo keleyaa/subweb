@@ -1,9 +1,8 @@
 [Unit]
-Description=Verify the latest Subweb short-link backup in isolation
+Description=Verify Subweb stack health and latest short-link backup checksum
 Requires=docker.service
-RequiresMountsFor=/var/lib/subweb-backups
-After=docker.service remote-fs.target subweb-backup.service
-Wants=remote-fs.target
+After=docker.service subweb-backup.service
+Wants=subweb-backup.service
 
 [Service]
 Type=oneshot
@@ -11,9 +10,7 @@ User=root
 Group=root
 WorkingDirectory=/opt/subweb
 EnvironmentFile=-/etc/subweb/backup.env
-ExecStart=/opt/subweb/scripts/vps/verify-backup.sh
-RuntimeDirectory=subweb-backup-verify
-RuntimeDirectoryMode=0700
+ExecStart=/bin/sh -eu -c '/opt/subweb/subwebctl verify; dir=${BACKUP_DIR:-/var/lib/subweb-backups}; latest=$(ls -1t "$dir"/subweb-links-*.rdb.sha256 2>/dev/null | head -n 1 || true); [ -z "$latest" ] || (cd "$dir" && sha256sum -c "$(basename "$latest")")'
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true

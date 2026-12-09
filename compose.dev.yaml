@@ -5,8 +5,3 @@ services:
       CUSTOM_BACKEND_ENABLED: "true"
       # Local development exercises the short-link stack without Cloudflare.
       TURNSTILE_ENABLED: "false"
-
-  subconverter:
-    environment:
-      SUBCONVERTER_PROFILE: public
-      SUBCONVERTER_ENABLE_UPLOADS: "false"

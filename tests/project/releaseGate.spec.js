@@ -41,7 +41,7 @@ const renderedProfile = (shortLinksEnabled) => {
       : { EGRESS_LISTEN_ADDR: '0.0.0.0:25502', SHORT_LINKS_ENABLED: 'false' },
   });
   const subconverter = secureService({
-    user: '0:0', cap_add: ['CHOWN', 'SETGID', 'SETUID'], image: images.SUBCONVERTER_IMAGE,
+    user: '101:101', build: { dockerfile: 'Dockerfile.subconverter' }, image: 'subweb-subconverter:readiness@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
     networks: { 'subconverter-egress': {} }, environment: { HTTPS_PROXY: 'http://gateway:25502' },
   });
   if (!shortLinksEnabled) {
@@ -119,22 +119,11 @@ describe('release evidence and command gate', () => {
     expect(source).toMatch(/^set -eu$/mu);
   });
 
-  it('creates an ephemeral unified Compose environment when local deployment config is absent', () => {
+  it('verifies Go, Docker images, and runtime locks in verify-release.sh', () => {
     const source = fs.readFileSync(path.join(root, 'scripts/verify-release.sh'), 'utf8');
 
-    expect(source).toContain('if [ ! -f .env ]; then');
-    for (const assignment of [
-      'APP_DOMAIN=app.release-validation.test',
-      'API_DOMAIN=api.release-validation.test',
-      'API_URL=https://api.release-validation.test',
-      'SHORT_DOMAIN=short.release-validation.test',
-      'TURNSTILE_SITE_KEY=release-validation-site-key',
-      'TURNSTILE_SECRET_KEY=release-validation-secret-key',
-      'IP_HASH_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-    ]) {
-      expect(source).toContain(assignment);
-    }
-    expect(source).toContain('export APP_DOMAIN API_DOMAIN API_URL SHORT_DOMAIN');
+    expect(source).toContain('stage go-quality');
+    expect(source).toContain('stage subconverter-image docker build --file Dockerfile.subconverter --tag subweb-subconverter:release-check .');
     expect(source).toContain('runtime_image_env=$(node scripts/runtime-image-contract.mjs env)');
     expect(source).toContain('export "$name=$value"');
     expect(source).not.toContain("const fs = require('node:fs');");
@@ -159,7 +148,7 @@ describe('release evidence and command gate', () => {
 
     expect(result.status).toBe(0);
     expect(`${result.stdout}${result.stderr}`).toContain(
-      'compose.disabled-short-links.yaml',
+      '(compose.yaml)',
     );
   });
 
@@ -316,15 +305,11 @@ describe('release evidence and command gate', () => {
     expect(workflow).not.toContain('RUN_DOCKER_INTEGRATION: "1"');
   });
 
-  it('does not offer unmanaged runtime image overrides', () => {
+  it('keeps immutable digest placeholders in .env.example', () => {
     const environmentTemplate = fs.readFileSync(path.join(root, '.env.example'), 'utf8');
 
-    expect(environmentTemplate).toContain(
-      'configure.sh generates SUBCONVERTER_IMAGE from deploy/versions.lock.json',
-    );
-    for (const variable of ['SUBCONVERTER_IMAGE']) {
-      expect(environmentTemplate).not.toMatch(new RegExp(`^#?\\s*${variable}=`, 'mu'));
-    }
+    expect(environmentTemplate).toContain('# SUBWEB_IMAGE=docker.io/keleyaa/subweb@sha256:<64-hex-digest>');
+    expect(environmentTemplate).toContain('# SUBCONVERTER_IMAGE=docker.io/keleyaa/subweb-subconverter@sha256:<64-hex-digest>');
     expect(environmentTemplate).not.toContain('myurls:v1.13.0');
   });
 

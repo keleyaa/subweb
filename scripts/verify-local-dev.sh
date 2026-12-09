@@ -33,7 +33,8 @@ dump_diagnostics() {
     tail -30 "$vite_log" >&2 || true
   fi
   printf '%s\n' '--- compose ps ---' >&2
-  COMPOSE_PROJECT_NAME=$SUBWEB_LOCAL_PROJECT_NAME docker compose \
+  COMPOSE_FILE="$project_root/compose.yaml:$project_root/compose.shortlinks.yaml:$project_root/compose.dev.yaml" \
+    COMPOSE_PROJECT_NAME=$SUBWEB_LOCAL_PROJECT_NAME docker compose \
     --env-file "$project_root/.runtime/local/compose.env" ps >&2 2>&1 || true
   printf '%s\n' '--- gateway log ---' >&2
   docker logs --tail 40 "${SUBWEB_LOCAL_PROJECT_NAME}-gateway-1" >&2 2>&1 || true
@@ -64,7 +65,8 @@ LOCAL_SUBWEB_PORT="$local_subweb_port" \
   ./node_modules/.bin/vite --host 127.0.0.1 --port "$local_vite_port" --strictPort >"$vite_log" 2>&1 &
 vite_pid=$!
 
-published_gateway=$(COMPOSE_PROJECT_NAME=$SUBWEB_LOCAL_PROJECT_NAME docker compose \
+published_gateway=$(COMPOSE_FILE="$project_root/compose.yaml:$project_root/compose.shortlinks.yaml:$project_root/compose.dev.yaml" \
+  COMPOSE_PROJECT_NAME=$SUBWEB_LOCAL_PROJECT_NAME docker compose \
   --env-file "$project_root/.runtime/local/compose.env" port gateway 8080 || true)
 [ "$published_gateway" = "127.0.0.1:$local_subweb_port" ] \
   || { dump_diagnostics "gateway published ${published_gateway:-nothing} instead of 127.0.0.1:$local_subweb_port"; exit 1; }

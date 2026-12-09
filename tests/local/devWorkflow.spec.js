@@ -112,9 +112,10 @@ printf '%s\\n' \\
           .map((line) => line.split(/=(.*)/u)),
       );
       const images = resolveRuntimeImages(lock);
-      for (const name of ['LINKVIREL_IMAGE', 'REDIS_IMAGE', 'SUBCONVERTER_IMAGE']) {
+      for (const name of ['LINKVIREL_IMAGE', 'REDIS_IMAGE']) {
         expect(composeVariables[name]).toBe(images[name]);
       }
+      expect(composeVariables.SUBCONVERTER_IMAGE).toBe('subweb-subconverter:local');
       expect(composeVariables.LOCAL_SUBWEB_PORT).toBe('18081');
       expect(composeVariables.LOCAL_VITE_PORT).toBe('5173');
 
@@ -123,10 +124,12 @@ printf '%s\\n' \\
       expect(runPreparation().status).toBe(0);
 
       const persistedEnvironment = await readFile(localEnvPath, 'utf8');
-      for (const name of ['LINKVIREL_IMAGE', 'REDIS_IMAGE', 'SUBCONVERTER_IMAGE']) {
+      for (const name of ['LINKVIREL_IMAGE', 'REDIS_IMAGE']) {
         expect(persistedEnvironment.match(new RegExp(`^${name}=`, 'gmu'))).toHaveLength(1);
         expect(persistedEnvironment).toContain(`${name}=${images[name]}`);
       }
+      expect(persistedEnvironment.match(/^SUBCONVERTER_IMAGE=/gmu)).toHaveLength(1);
+      expect(persistedEnvironment).toContain('SUBCONVERTER_IMAGE=subweb-subconverter:local');
 
     } finally {
       await rm(fixture, { recursive: true, force: true });
