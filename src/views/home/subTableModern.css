@@ -129,6 +129,11 @@ textarea.input.url-textarea[aria-invalid='true'] {
   accent-color: var(--stamp);
 }
 
+.check-compact input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .error {
   margin: 0;
   color: var(--error);
@@ -217,7 +222,7 @@ textarea.input.url-textarea[aria-invalid='true'] {
   font-weight: 600;
 }
 
-.opt:focus-within {
+.opt:has(input:focus-visible) {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -706,35 +711,75 @@ textarea.input {
 
 .inspection-details {
   margin-block: 6px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--rule-strong);
   border-radius: 10px;
   background: var(--surface);
+  color: var(--ink-2);
+  font: 400 13px/1.6 var(--sans);
   overflow-wrap: anywhere;
 }
 
 .inspection-details summary {
+  font-weight: 600;
+  font-size: 13.5px;
+  line-height: 1.4;
   color: var(--ink);
   cursor: pointer;
-  font: 500 13px/1.4 var(--sans);
+  user-select: none;
+}
+
+.inspection-details summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.inspection-details[open] summary {
+  margin-bottom: 8px;
+}
+
+.inspection-details p {
+  margin: 6px 0 0;
+}
+
+.inspection-details label:not(.check) {
+  display: block;
+  margin: 10px 0 6px;
+  color: var(--ink-2);
+  font: 500 13px/1.35 var(--sans);
+}
+
+.inspection-details .input {
+  width: min(100%, 28rem);
+  padding: 8px 11px;
+  background: var(--surface-inset);
+  font: 13.5px/1.4 var(--sans);
+}
+
+.inspection-details .check {
+  display: flex;
+  width: fit-content;
+  margin-top: 4px;
+  margin-inline-start: -6px;
 }
 
 .inspection-details .textbtn + .textbtn {
-  margin-inline-start: 12px;
+  margin-inline-start: 16px;
 }
 
 .toolbox-card {
   display: grid;
   min-width: 0;
-  padding: 4px 16px;
+  padding: 0;
   background: var(--surface);
   border: 1px solid var(--rule);
   border-radius: 14px;
   overflow: hidden;
 }
 
-.toolbox-card:empty {
-  display: none;
+.toolbox-card > .tool-drawer + .tool-drawer {
+  border-top: 1px solid var(--rule);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -808,8 +853,12 @@ textarea.input {
     min-width: 0;
   }
 
-  .toolbox-card {
-    padding: 4px 12px;
+  .tool-drawer :deep(summary) {
+    padding: 0 16px;
+  }
+
+  .tool-drawer :deep(.drawer-body) {
+    padding: 4px 16px 16px;
   }
 }
 

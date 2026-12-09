@@ -1,7 +1,6 @@
 <template>
   <form
     class="studio-shell"
-    :data-editing="Boolean(activeEditor)"
     :data-instant="instantAction"
     :style="{ '--client-accent': targetAccent }"
     @submit.prevent="handleSubscriptionAction"

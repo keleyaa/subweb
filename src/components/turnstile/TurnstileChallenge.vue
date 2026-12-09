@@ -49,16 +49,16 @@ export default {
 .turnstile-challenge {
   display: grid;
   gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--control-border);
-  border-radius: 14px;
-  background: var(--surface-control);
+  padding: 12px 14px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 10px;
+  background: var(--surface);
 }
 
 .turnstile-challenge p {
   margin: 0;
   color: var(--warning);
-  font-size: 14px;
+  font: 500 13px/1.5 var(--sans);
 }
 
 .turnstile-host {

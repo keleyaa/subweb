@@ -35,3 +35,81 @@ defineEmits(['copy-original']);
 const formatBytes = (bytes) => bytes < 1024 * 1024 ? `${bytes.toLocaleString()} B` : `${(bytes / (1024 ** 3)).toLocaleString(undefined, { maximumFractionDigits: 3 })} GiB`;
 const expiryLabel = computed(() => props.report?.expiresAt ? new Date(props.report.expiresAt * 1000).toLocaleString() : '未知');
 </script>
+
+<style scoped>
+.inspection-details {
+  margin-block: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font: 400 13px/1.6 var(--sans);
+  overflow-wrap: anywhere;
+}
+
+.inspection-details summary {
+  font-weight: 600;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+}
+
+.inspection-details summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.inspection-details[open] summary {
+  margin-bottom: 8px;
+}
+
+.inspection-details p {
+  margin: 6px 0 0;
+}
+
+.inspection-details ul {
+  display: grid;
+  gap: 3px;
+  margin: 6px 0 0;
+  padding-inline-start: 18px;
+  color: var(--ink);
+}
+
+.inspection-details .textbtn {
+  margin-top: 6px;
+  min-height: 36px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+  font: 500 13.5px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline;
+  text-decoration-color: var(--rule-strong);
+  text-underline-offset: 4px;
+  transition: color 140ms ease, text-decoration-color 140ms ease;
+}
+
+.inspection-details .textbtn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .inspection-details .textbtn:hover:not(:disabled) {
+    color: var(--ink);
+    text-decoration-color: var(--ink);
+  }
+}
+
+@media (prefers-contrast: more) {
+  .inspection-details .textbtn {
+    text-decoration-color: var(--ink);
+  }
+}
+</style>
