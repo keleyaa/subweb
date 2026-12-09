@@ -417,6 +417,7 @@ import {
 } from './actionState.js';
 import {
   createConversionInputKey,
+  formatUrlsLabel,
   hasCurrentConversionResult,
   hasCurrentShortUrlResult,
   matchesConversionInput,
@@ -639,14 +640,7 @@ export default {
       return parts.length ? parts.slice(0, 2).join('，') : '按默认';
     },
     urlsLabel() {
-      const list = this.urls.split('\n').map((line) => line.trim()).filter(Boolean);
-      if (!list.length) return '粘贴订阅链接';
-      if (list.length === 1) {
-        const host = hostOf(list[0]);
-        const shortHost = host.length > 18 ? host.split('.').slice(-2).join('.') : host;
-        return shortHost + ' 的订阅';
-      }
-      return '这 ' + list.length + ' 条订阅';
+      return formatUrlsLabel(this.urls);
     },
     apiHost() {
       return hostOf(this.apiUrl);

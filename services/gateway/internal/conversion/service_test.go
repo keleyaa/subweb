@@ -594,6 +594,85 @@ func TestBusyClientSkipsPreflight(t *testing.T) {
 	}
 }
 
+func TestServiceClientScopeIsolatesRateLimitAndConcurrencyBuckets(t *testing.T) {
+	upstreamStarted := make(chan struct{}, 3)
+	releaseUpstream := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		upstreamStarted <- struct{}{}
+		<-releaseUpstream
+		response.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(response, "converted")
+	}))
+	defer upstream.Close()
+
+	service := newTestService(t, upstream.URL, acceptingPolicy())
+	limiter, err := ratelimit.NewRateLimiter(ratelimit.NewMemoryStore(), 1, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, err := policy.NewInFlightGate(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.RateLimiter = limiter
+	service.IPGate = gate
+
+	serveScoped := func(scope string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/sub?target=clash&url="+url.QueryEscape("https://public.example/feed"), nil)
+		req.RemoteAddr = "127.0.0.1:4321"
+		if scope != "" {
+			req = req.WithContext(WithClientScope(req.Context(), scope))
+		}
+		res := httptest.NewRecorder()
+		service.ServeHTTP(res, req)
+		return res
+	}
+
+	unscopedDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		unscopedDone <- serveScoped("")
+	}()
+	select {
+	case <-upstreamStarted:
+	case <-time.After(time.Second):
+		t.Fatal("unscoped request did not reach upstream")
+	}
+
+	// Same IP without scope is concurrency-limited.
+	assertProblem(t, serveScoped(""), http.StatusTooManyRequests, "concurrency_limited")
+
+	// Scoped request on the same IP has its own per-(IP, scope) gate and succeeds concurrently.
+	scopeADone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		scopeADone <- serveScoped("managed:link-a")
+	}()
+	select {
+	case <-upstreamStarted:
+	case <-time.After(time.Second):
+		t.Fatal("scoped request was blocked by unscoped request on same IP")
+	}
+
+	// Duplicate concurrent request in the same scope is still concurrency-limited.
+	assertProblem(t, serveScoped("managed:link-a"), http.StatusTooManyRequests, "concurrency_limited")
+
+	close(releaseUpstream)
+	if res := <-unscopedDone; res.Code != http.StatusOK {
+		t.Fatalf("unscoped status = %d, want 200", res.Code)
+	}
+	if res := <-scopeADone; res.Code != http.StatusOK {
+		t.Fatalf("scope A status = %d, want 200", res.Code)
+	}
+
+	// Now rate-limit quota (1/min) is exhausted for unscoped and scope A, but scope B still succeeds.
+	releaseUpstream = make(chan struct{})
+	close(releaseUpstream)
+	assertProblem(t, serveScoped(""), http.StatusTooManyRequests, "rate_limited")
+	assertProblem(t, serveScoped("managed:link-a"), http.StatusTooManyRequests, "rate_limited")
+	if res := serveScoped("managed:link-b"); res.Code != http.StatusOK {
+		t.Fatalf("scope B status = %d, want 200; body = %s", res.Code, res.Body.String())
+	}
+}
+
 func serveConversionRequestFrom(service *Service, subscriptionURL, remoteAddr string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(http.MethodGet,
 		"/sub?target=clash&url="+url.QueryEscape(subscriptionURL), nil)

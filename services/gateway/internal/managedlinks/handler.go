@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keleyaa/subweb/services/gateway/internal/conversion"
 	_ "modernc.org/sqlite"
 )
 
@@ -303,7 +304,11 @@ func (h *Handler) serveLink(w http.ResponseWriter, r *http.Request, access strin
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	subRequest := r.Clone(ctx)
+	accessHash := sha256.Sum256([]byte(access))
+	subRequest := r.Clone(conversion.WithClientScope(ctx, "managed:"+hex.EncodeToString(accessHash[:])))
+	if subRequest.RemoteAddr == "" {
+		subRequest.RemoteAddr = "127.0.0.1:0"
+	}
 	subRequest.URL = &url.URL{Path: "/sub", RawQuery: query}
 	subRequest.RequestURI = subRequest.URL.RequestURI()
 	output := &capture{header: make(http.Header)}

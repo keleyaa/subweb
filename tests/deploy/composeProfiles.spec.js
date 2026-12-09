@@ -221,6 +221,18 @@ describe('unified Compose validation', () => {
     expect(result.status).toBe(0);
   });
 
+  it.each([
+    ['missing HTTPS_PROXY', (compose) => { delete compose.services.subconverter.environment.HTTPS_PROXY; }],
+    ['wrong HTTPS_PROXY', (compose) => { compose.services.subconverter.environment.HTTPS_PROXY = 'http://unexpected:25502'; }],
+  ])('rejects the short-links-disabled topology with %s on SubConverter', async (_name, mutate) => {
+    const candidate = disabledCompose();
+    mutate(candidate);
+    const { result } = await validateFixture(candidate, 'false');
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('SubConverter must use the Gateway egress proxy.');
+  });
+
   it('derives the disabled profile from rendered Gateway configuration, not its parent shell', async () => {
     const { result } = await validateFixture(disabledCompose(), 'false', { SHORT_LINKS_ENABLED: 'true' });
     expect(result.status).toBe(0);

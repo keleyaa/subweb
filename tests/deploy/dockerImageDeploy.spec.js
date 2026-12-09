@@ -105,6 +105,7 @@ const disabledCompose = {
     subconverter: {
       image: lockedImages.subconverter, networks: { 'subconverter-egress': {} }, user: '101:101',
       read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'],
+      environment: { HTTPS_PROXY: 'http://gateway:25502' },
       depends_on: { gateway: { condition: 'service_healthy', restart: true } },
     },
   },

@@ -3,8 +3,24 @@ import { describe, expect, it } from 'vitest';
 import { exportMihomoOverlay, exportSingBox } from '../../../src/features/conversion/localMihomo';
 
 const source = readFileSync(new URL('../../fixtures/mihomo-local-preserve.yaml', import.meta.url), 'utf8');
+const localConfigVue = readFileSync(new URL('../../../src/features/conversion/LocalConfig.vue', import.meta.url), 'utf8');
 
 describe('local Mihomo file export', () => {
+  it('strips a leading UTF-8 BOM in LocalConfig.vue and exportMihomoOverlay', () => {
+    expect(localConfigVue).toContain("new TextDecoder('utf-8', { fatal: true }).decode(buffer)");
+    expect(localConfigVue).not.toContain('ignoreBOM: true');
+
+    const bomOutput = exportMihomoOverlay(`\uFEFF${source}`, 'demo.example.test');
+    expect(bomOutput.content.startsWith('\uFEFF')).toBe(false);
+    expect(bomOutput.content.replace('  - "DOMAIN,demo.example.test,DIRECT"\n', '')).toBe(source);
+
+    const firstLineRules = '\uFEFFrules:\n  - MATCH,DIRECT\nproxies:\n  - { name: n1 }\n';
+    const firstLineOutput = exportMihomoOverlay(firstLineRules, 'demo.example.test');
+    expect(firstLineOutput.content).toBe(
+      'rules:\n  - "DOMAIN,demo.example.test,DIRECT"\n  - MATCH,DIRECT\nproxies:\n  - { name: n1 }\n',
+    );
+  });
+
   it('inserts the rule without rewriting DNS, ECH, comments or line endings', () => {
     const crlf = source.replaceAll('\n', '\r\n');
     const output = exportMihomoOverlay(crlf, 'Demo.Example.test');
@@ -35,6 +51,13 @@ describe('local Mihomo file export', () => {
 });
 
 describe('local Mihomo to sing-box conversion', () => {
+  it('strips a leading UTF-8 BOM before converting to sing-box JSON', () => {
+    const file = exportSingBox(`\uFEFF${source}`);
+    const config = JSON.parse(file.content);
+    expect(file.filename).toBe('subweb-sing-box.json');
+    expect(config.outbounds[0].tag).toBe('fixture');
+  });
+
   it('maps default and split DNS, bootstrap, and the ECH query to the matching DNS server', () => {
     const file = exportSingBox(source);
     const config = JSON.parse(file.content);

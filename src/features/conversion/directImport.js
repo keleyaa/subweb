@@ -44,7 +44,12 @@ function stashProviderYaml(url) {
       const entry = /^ruleset=([^,]+),\[\](.+)$/u.exec(line);
       if (!entry) throw new Error('Stash 默认规则必须为内联规则');
       const [, policy, match] = entry;
-      rules.push(`  - ${JSON.stringify(`${match === 'FINAL' ? 'MATCH' : match},${policy}`)}`);
+      const rule = match === 'FINAL'
+        ? `MATCH,${policy}`
+        : match.endsWith(',no-resolve')
+          ? `${match.slice(0, -',no-resolve'.length)},${policy},no-resolve`
+          : `${match},${policy}`;
+      rules.push(`  - ${JSON.stringify(rule)}`);
     }
   }
   return `${stashBase.trimEnd()}\n${rules.join('\n')}\nproxy-providers:\n  ${SOURCE}:\n    type: http\n    url: ${JSON.stringify(url)}\n    interval: ${INTERVAL}\nproxy-groups:\n${groups.join('\n')}\n`;

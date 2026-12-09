@@ -12,11 +12,48 @@ import { isValidHttpUrl } from '@/features/url/httpUrl';
  */
 
 /**
- * @param {string} urls
+ * @param {*} urls
  * @returns {string}
  */
 const normalizeLinks = function (urls) {
-  return typeof urls === 'string' ? urls.replace(/\r\n?|\n/gu, '|') : '';
+  return typeof urls === 'string'
+    ? urls
+        .split(/\r\n?|\n/gu)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .join('|')
+    : '';
+};
+
+const NODE_SHARE_SCHEME = /^(ss|ssr|ssd|vmess|vless|trojan|socks5?|hysteria2):\/\//iu;
+
+/**
+ * Formats a credential-safe summary label for the subscription sentence token.
+ *
+ * @param {*} urls
+ * @returns {string}
+ */
+const formatUrlsLabel = function (urls) {
+  const list = typeof urls === 'string' ? urls.split(/\r\n?|\n/gu).map((line) => line.trim()).filter(Boolean) : [];
+  if (!list.length) return '粘贴订阅链接';
+  if (list.length > 1) return '这 ' + list.length + ' 条订阅';
+
+  const item = list[0];
+  const nodeMatch = NODE_SHARE_SCHEME.exec(item);
+  if (nodeMatch) {
+    return '1 条 ' + nodeMatch[1].toLowerCase() + ' 节点';
+  }
+  try {
+    const parsed = new URL(item);
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host) {
+      const host = parsed.host;
+      const shortHost = host.length > 18 ? host.split('.').slice(-2).join('.') : host;
+      return shortHost + ' 的订阅';
+    }
+  } catch {
+    // Fall through to credential-safe placeholder for partial or non-URL input.
+  }
+  return '当前输入';
 };
 
 /**
@@ -186,7 +223,7 @@ const getSubLink = function (urls, api, target, remoteConfig, isShowMoreConfig, 
  * @returns {{ok: boolean, error?: string, api?: string, subUrl?: string}}
  */
 const prepareConversion = function (input) {
-  if (input.urls == '') {
+  if (!normalizeLinks(input.urls)) {
     return { ok: false, error: 'missingUrls' };
   }
   const customBackendEnabled = input.customBackendEnabled !== false;
@@ -224,11 +261,13 @@ const regexCheck = function (url) {
 
 export {
   createConversionInputKey,
+  formatUrlsLabel,
   getSubLink,
   hasCurrentConversionResult,
   hasCurrentShortUrlResult,
   matchesConversionInput,
   normalizeApi,
+  normalizeLinks,
   prepareConversion,
   regexCheck,
 };

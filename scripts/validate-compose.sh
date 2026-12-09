@@ -445,7 +445,7 @@ try { lock = JSON.parse(fs.readFileSync(process.env.VERSION_LOCK_FILE, "utf8"));
     console.error("Compose validation error: gateway egress listener contract is missing.");
     process.exitCode = 1;
   }
-  if (enabled && services.subconverter?.environment?.HTTPS_PROXY !== "http://gateway:25502") {
+  if (services.subconverter?.environment?.HTTPS_PROXY !== "http://gateway:25502") {
     console.error("Compose validation error: SubConverter must use the Gateway egress proxy.");
     process.exitCode = 1;
   }

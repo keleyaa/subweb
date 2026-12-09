@@ -69,7 +69,7 @@ async function preview() {
     if (file.value.size > MAX_LOCAL_CONFIG_BYTES) throw new Error('size');
     const buffer = await file.value.arrayBuffer();
     if (attempt !== revision) return;
-    const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buffer);
+    const source = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
     if (mode.value === 'overlay') {
       result.value = exportMihomoOverlay(source, domain.value);
       message.value = result.value.content === source ? '首条规则已存在，其余配置保持原样。' : '将新增 1 条直连规则，其余配置保持原样。';

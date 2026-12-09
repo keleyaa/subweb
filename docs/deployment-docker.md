@@ -99,7 +99,7 @@ SubConverter 的 `/base` 运行卷按项目名与镜像 digest 选择；新镜�
 
 ## 7. 可选：托管订阅链接
 
-普通转换、现有短链及其 Redis 备份不变。托管订阅使用独立的 API 路径和 SQLite 命名卷，默认关闭。它供自托管管理员发行可轮换、可撤销的链接，不是匿名短链的替代品。启用前请确认外层代理、CDN 和日志均不会记录 `/managed/` 完整地址、`/managed-api/links` 请求体或转换查询。
+普通转换、现有短链及其 Redis 备份不变。托管订阅使用独立的 API 路径和 SQLite 命名卷，默认关闭。它供自托管管理员发行可轮换、可撤销的链接，不是匿名短链的替代品。启用前请确认外层代理、CDN 和日志均不会记录 `/managed/` 完整地址、`/managed-api/links` 请求体或转换查询；位于外层反向代理之后时，请按实际代理地址配置 `TRUSTED_PROXY_CIDR`（`--trusted-proxy-cidr`），使客户端 IP 限流区分外部客户端而非共享反代本机地址。
 
 在支持该能力的镜像与同一版本的 checkout 上，将 `MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN` 设置为独立的 64 位小写十六进制随机字符串，妥善保存于已有 `0600` 的部署环境文件，不把值放进 shell 历史、日志、示例文件或浏览器持久存储。`API_URL` 必须为本机 `API_DOMAIN` 对应的 HTTPS 根地址。选择现有的 Compose 入口，再显式叠加 [`compose.managed-subscriptions.yaml`](../compose.managed-subscriptions.yaml)：
 

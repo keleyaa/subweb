@@ -61,9 +61,10 @@ function flush_retryable_burst() {
   line = redact_encoded_uris($0);
   line = redact_uris(line);
   line = redact_request_sources(line);
-  gsub(/[Aa]uthorization:[[:space:]]*[^[:space:]]+([[:space:]]+[^[:space:]]+)?/, "Authorization: [redacted]", line);
-  gsub(/[Pp]roxy-[Aa]uthorization:[[:space:]]*[^[:space:]]+([[:space:]]+[^[:space:]]+)?/, "Proxy-Authorization: [redacted]", line);
-  gsub(/[Cc]ookie:[[:space:]]*[^[:space:]]+/, "Cookie: [redacted]", line);
+  gsub(/[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]:[[:space:]]*[^[:space:]'"<>]+([[:space:]]+[^[:space:]'"<>]+)?/, "Authorization: [redacted]", line);
+  gsub(/[Pp][Rr][Oo][Xx][Yy]-[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]:[[:space:]]*[^[:space:]'"<>]+([[:space:]]+[^[:space:]'"<>]+)?/, "Proxy-Authorization: [redacted]", line);
+  gsub(/[Ss][Ee][Tt]-[Cc][Oo][Oo][Kk][Ii][Ee]:[[:space:]]*[^\r\n'"<>]+/, "Set-Cookie: [redacted]", line);
+  gsub(/[Cc][Oo][Oo][Kk][Ii][Ee]:[[:space:]]*[^\r\n'"<>]+/, "Cookie: [redacted]", line);
 
   signature = retryable_egress_signature(line);
   if (signature != "" && signature == retryable_signature) {

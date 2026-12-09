@@ -40,6 +40,43 @@ describe('SubConverter log sanitization', () => {
     expect(result.stdout).toContain('Authorization: [redacted]');
   });
 
+  it('redacts multi-segment cookies and case-insensitive sensitive headers', () => {
+    const result = spawnSync(
+      'sh',
+      [
+        supervisor,
+        'sh',
+        '-c',
+        'printf "%s\\n" "$LOG_LINES"',
+      ],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          LOG_LINES: [
+            'Cookie: theme=dark; session=sentinel_1; uid=42',
+            'header="Cookie: theme=dark; session=sentinel_quoted; uid=42" status=200',
+            'AUTHORIZATION: Bearer sentinel_2',
+            'PROXY-AUTHORIZATION: Basic sentinel_3',
+            'COOKIE: a=1; token=sentinel_4',
+            'SET-COOKIE: sid=sentinel_5; HttpOnly; Secure',
+          ].join('\n'),
+        },
+      },
+    );
+
+    expect(result.status, result.stderr).toBe(0);
+    for (const leaked of ['sentinel_1', 'sentinel_quoted', 'sentinel_2', 'sentinel_3', 'sentinel_4', 'sentinel_5', 'uid=42']) {
+      expect(result.stdout).not.toContain(leaked);
+    }
+    expect(result.stdout).toContain('Cookie: [redacted]\n');
+    expect(result.stdout).toContain('header="Cookie: [redacted]" status=200');
+    expect(result.stdout).toContain('Authorization: [redacted]');
+    expect(result.stdout).toContain('Proxy-Authorization: [redacted]');
+    expect(result.stdout).toContain('Set-Cookie: [redacted]');
+  });
+
   it('drops health-check probes while keeping real request records', () => {
     const result = spawnSync(
       'sh',

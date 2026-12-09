@@ -4,8 +4,10 @@ import { toSingBox } from './mihomoSingBox.js';
 
 export const MAX_LOCAL_CONFIG_BYTES = 512 * 1024;
 
-function readProfile(source) {
-  if (source.length > MAX_LOCAL_CONFIG_BYTES || new TextEncoder().encode(source).length > MAX_LOCAL_CONFIG_BYTES) throw new Error('size');
+function readProfile(rawSource) {
+  if (typeof rawSource !== 'string') throw new Error('yaml');
+  if (rawSource.length > MAX_LOCAL_CONFIG_BYTES || new TextEncoder().encode(rawSource).length > MAX_LOCAL_CONFIG_BYTES) throw new Error('size');
+  const source = rawSource.replace(/^\uFEFF/u, '');
   let document;
   try {
     document = parseDocument(source, { schema: 'core', stringKeys: true });
@@ -23,11 +25,11 @@ function readProfile(source) {
   const providers = document.get('proxy-providers', true);
   if (!isSeq(rules) || !rules.items.length || !rules.items.every((item) => isScalar(item) && typeof item.value === 'string') ||
       !(isSeq(proxies) && proxies.items.length || isMap(providers) && providers.items.length)) throw new Error('profile');
-  return { document, rules };
+  return { document, rules, source };
 }
 
-export function exportMihomoOverlay(source, domain) {
-  const { rules } = readProfile(source);
+export function exportMihomoOverlay(rawSource, domain) {
+  const { rules, source } = readProfile(rawSource);
   const host = domainName(domain.trim());
   if (!host) throw new Error('domain');
 
@@ -49,8 +51,8 @@ export function exportMihomoOverlay(source, domain) {
   return { filename: 'subweb-mihomo-overlay.yaml', content };
 }
 
-export function exportSingBox(source) {
-  const { document } = readProfile(source);
+export function exportSingBox(rawSource) {
+  const { document } = readProfile(rawSource);
   let config;
   try {
     config = document.toJS({ maxAliasCount: 0 });

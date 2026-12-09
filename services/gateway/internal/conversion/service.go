@@ -2,6 +2,8 @@ package conversion
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -61,6 +63,27 @@ type Service struct {
 	Timeout     time.Duration
 }
 
+type clientScopeContextKey struct{}
+
+// WithClientScope isolates internal conversion requests (such as managed
+// subscription refreshes) into a dedicated per-(clientIP, scope) concurrency
+// and rate-limit bucket without accepting external header overrides.
+func WithClientScope(ctx context.Context, scope string) context.Context {
+	if ctx == nil || scope == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, clientScopeContextKey{}, scope)
+}
+
+func clientIdentityKey(ctx context.Context, ipHash string) string {
+	scope, _ := ctx.Value(clientScopeContextKey{}).(string)
+	if scope == "" {
+		return ipHash
+	}
+	digest := sha256.Sum256([]byte(ipHash + ":" + scope))
+	return hex.EncodeToString(digest[:])
+}
+
 // ServeHTTP serves the public GET /sub conversion endpoint.
 func (service *Service) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 	requestID := request.Header.Get("X-Request-ID")
@@ -118,9 +141,10 @@ func (service *Service) ServeHTTP(response http.ResponseWriter, request *http.Re
 		service.writeProblem(response, requestID, http.StatusInternalServerError, "internal_error", 0)
 		return
 	}
+	clientKey := clientIdentityKey(requestContext, ipHash)
 	// Bound per-client concurrency so one client cannot hold every shared
 	// conversion slot while other clients are rejected.
-	releaseIP, held := service.IPGate.TryAcquire(ipHash)
+	releaseIP, held := service.IPGate.TryAcquire(clientKey)
 	if !held {
 		service.writeError(response, requestID, policy.PolicyError{Code: "concurrency_limited", Status: http.StatusTooManyRequests})
 		return
@@ -138,7 +162,7 @@ func (service *Service) ServeHTTP(response http.ResponseWriter, request *http.Re
 		}
 	}
 
-	rateLimit, err := service.RateLimiter.Allow(requestContext, conversionRateKey(ipHash))
+	rateLimit, err := service.RateLimiter.Allow(requestContext, conversionRateKey(clientKey))
 	if err != nil {
 		if request.Context().Err() != nil {
 			return

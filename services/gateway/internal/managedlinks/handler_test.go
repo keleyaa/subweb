@@ -2,15 +2,22 @@ package managedlinks
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/keleyaa/subweb/services/gateway/internal/conversion"
+	"github.com/keleyaa/subweb/services/gateway/internal/policy"
+	"github.com/keleyaa/subweb/services/gateway/internal/privacy"
+	"github.com/keleyaa/subweb/services/gateway/internal/ratelimit"
 )
 
 const api = "https://api.example.test"
@@ -131,4 +138,110 @@ func TestSnapshotAndExpiryRequireOptInAndCurrentCapability(t *testing.T) {
 	h.now = func() time.Time { return time.Unix(item.ExpiresAt, 0) }
 	pull(t, h, rotated.URL, 404)
 	manage(t, h, action{Action: "status", OwnerToken: item.OwnerToken}, 404)
+}
+
+type allowPublicURLPolicy struct{}
+
+func (allowPublicURLPolicy) AuthorizeURL(_ context.Context, raw string) (policy.DialTarget, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return policy.DialTarget{}, err
+	}
+	return policy.DialTarget{
+		URL:       parsed,
+		Addresses: []netip.Addr{netip.MustParseAddr("93.184.216.34")},
+	}, nil
+}
+
+func TestManagedLinksIsolateRateLimitsAcrossCapabilitiesAndAnonymousSubBehindSharedProxyIP(t *testing.T) {
+	var seenRequestID string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenRequestID = r.Header.Get("X-Request-ID")
+		w.Header().Set("Content-Type", "application/yaml")
+		_, _ = w.Write([]byte("proxies: []\n"))
+	}))
+	defer upstream.Close()
+
+	upstreamURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasher, err := privacy.NewIPHasher([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	limiter, err := ratelimit.NewRateLimiter(ratelimit.NewMemoryStore(), 1, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sem, err := policy.NewSemaphore(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ipGate, err := policy.NewInFlightGate(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	converter := &conversion.Service{
+		Policy:      allowPublicURLPolicy{},
+		RateLimiter: limiter,
+		IPHasher:    hasher,
+		Semaphore:   sem,
+		IPGate:      ipGate,
+		Upstream:    upstreamURL,
+		Timeout:     2 * time.Second,
+	}
+
+	h := testHandler(t, true, converter)
+	linkA := manage(t, h, action{Action: "create", AdminToken: adminKey, ConversionURL: source, KeepSnapshot: true}, 201)
+	linkB := manage(t, h, action{Action: "create", AdminToken: adminKey, ConversionURL: source, KeepSnapshot: true}, 201)
+
+	// Exhaust anonymous /sub rate limit (1/min) from shared reverse-proxy loopback peer 127.0.0.1.
+	anonFirst := httptest.NewRequest(http.MethodGet, "/sub?target=clash&url=https%3A%2F%2Fexample.test%2Fsecret", nil)
+	anonFirst.RemoteAddr = "127.0.0.1:10001"
+	anonFirstRes := httptest.NewRecorder()
+	converter.ServeHTTP(anonFirstRes, anonFirst)
+	if anonFirstRes.Code != http.StatusOK {
+		t.Fatalf("first anonymous /sub status = %d, want 200", anonFirstRes.Code)
+	}
+
+	anonSecond := httptest.NewRequest(http.MethodGet, "/sub?target=clash&url=https%3A%2F%2Fexample.test%2Fsecret", nil)
+	anonSecond.RemoteAddr = "127.0.0.1:10002"
+	anonSecondRes := httptest.NewRecorder()
+	converter.ServeHTTP(anonSecondRes, anonSecond)
+	if anonSecondRes.Code != http.StatusTooManyRequests {
+		t.Fatalf("second anonymous /sub status = %d, want 429", anonSecondRes.Code)
+	}
+
+	// Managed link A on the exact same 127.0.0.1 peer still refreshes cleanly and forwards X-Request-ID.
+	reqA1 := httptest.NewRequest(http.MethodGet, linkA.URL, nil)
+	reqA1.RemoteAddr = "127.0.0.1:10003"
+	reqA1.Header.Set("X-Request-ID", "req-managed-a1")
+	resA1 := httptest.NewRecorder()
+	h.ServeHTTP(resA1, reqA1)
+	if resA1.Code != http.StatusOK {
+		t.Fatalf("link A first pull status = %d, want 200", resA1.Code)
+	}
+	if seenRequestID != "req-managed-a1" {
+		t.Fatalf("forwarded X-Request-ID = %q, want req-managed-a1", seenRequestID)
+	}
+
+	// Managed link A is still rate-limited on its second pull within the window (no snapshot bypass on 429).
+	reqA2 := httptest.NewRequest(http.MethodGet, linkA.URL, nil)
+	reqA2.RemoteAddr = "127.0.0.1:10004"
+	resA2 := httptest.NewRecorder()
+	h.ServeHTTP(resA2, reqA2)
+	if resA2.Code != http.StatusTooManyRequests {
+		t.Fatalf("link A second pull status = %d, want 429", resA2.Code)
+	}
+
+	// Managed link B on the same 127.0.0.1 peer (or empty RemoteAddr fallback) is isolated from link A.
+	reqB1 := httptest.NewRequest(http.MethodGet, linkB.URL, nil)
+	reqB1.RemoteAddr = ""
+	resB1 := httptest.NewRecorder()
+	h.ServeHTTP(resB1, reqB1)
+	if resB1.Code != http.StatusOK {
+		t.Fatalf("link B pull with empty RemoteAddr status = %d, want 200", resB1.Code)
+	}
 }

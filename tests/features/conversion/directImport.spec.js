@@ -57,9 +57,16 @@ describe('client direct config', () => {
     expect(groups.get('全部节点')).toEqual({ name: '全部节点', type: 'select', use: ['Subweb-Source'] });
     expect(d.rules[0]).toBe('DOMAIN-SUFFIX,doubleclick.net,REJECT');
     expect(d.rules).toContain('DOMAIN-SUFFIX,telegram.org,电报消息');
+    for (const cidr of ['127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']) {
+      expect(d.rules).toContain(`IP-CIDR,${cidr},国内直连,no-resolve`);
+    }
     expect(d.rules.at(-1)).toBe('MATCH,漏网之鱼');
     const valid = new Set(['DIRECT', 'REJECT', ...groups.keys()]);
-    for (const rule of d.rules) expect(valid.has(rule.split(',').at(-1))).toBe(true);
+    for (const rule of d.rules) {
+      const parts = rule.split(',');
+      const policy = parts.at(-1) === 'no-resolve' ? parts.at(-2) : parts.at(-1);
+      expect(valid.has(policy)).toBe(true);
+    }
     for (const group of groups.values()) {
       expect(group.use?.length || group.proxies?.length).toBeTruthy();
       for (const member of group.proxies ?? []) expect(valid.has(member)).toBe(true);
