@@ -409,9 +409,11 @@ jobs:
             rm -rf "$stage"
             mkdir -p "$stage/deploy/nginx" "$stage/deploy/systemd" "$stage/deploy/logrotate" "$stage/nginx/snippets"
             docker run --rm \
+              --user "$(id -u):$(id -g)" \
               -v "$PWD/services/gateway:/src:ro" \
               -v "$stage:/out" \
               -w /src \
+              -e HOME=/tmp -e GOCACHE=/tmp/go-cache -e GOMODCACHE=/tmp/go-mod \
               -e GOOS=linux -e GOARCH="$arch" -e CGO_ENABLED=0 \
               golang:1.27-alpine@sha256:b8c9b82affbbb82a020bbcf998dad2ba9516944ac7e883524642a481a9505e9c \
               go build -trimpath -ldflags="-s -w -X main.buildVersion=${RELEASE_TAG}" -o /out/subwebctl ./cmd/subwebctl
@@ -447,10 +449,10 @@ jobs:
           BUNDLE_DIR: ${{ steps.bundle.outputs.bundle_dir }}
         shell: bash
         run: |
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "$BUNDLE_DIR"/subweb-*.tar.gz "$BUNDLE_DIR"/SHA256SUMS --clobber
+          if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" "$BUNDLE_DIR"/subweb-*.tar.gz "$BUNDLE_DIR"/SHA256SUMS --clobber
           else
-            gh release create "$RELEASE_TAG" \
+            gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" \
               "$BUNDLE_DIR"/subweb-*.tar.gz "$BUNDLE_DIR"/SHA256SUMS \
               --title "$RELEASE_TAG" \
               --generate-notes
