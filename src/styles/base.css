@@ -141,6 +141,8 @@ button {
   :root,
   html[data-theme='dark'] {
     --rule: var(--rule-strong);
+    --control-border: #555f78;
+    --ink-3: var(--ink-2);
   }
 }
 

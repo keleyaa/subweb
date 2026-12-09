@@ -21,9 +21,8 @@ describe('command navigation', () => {
     expect(source).toContain('<span class="app-brand-sub">订阅转换</span>');
     expect(source).not.toContain('siteName');
     expect(source).not.toContain('window.config');
-    expect(source).toMatch(
-      /\.app-brand-link:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus\);[^}]*outline-offset:\s*4px;/s,
-    );
+    expect(source).toMatch(/\.app-brand-link:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus\)\s*;/);
+    expect(source).toMatch(/\.app-brand-link:focus-visible\s*\{[^}]*outline-offset:\s*4px\s*;/);
   });
 
   it('keeps the header to the brand and privacy badge on a centered 768px shell', async () => {
@@ -37,7 +36,8 @@ describe('command navigation', () => {
     expect(source).not.toContain('NavMenu');
     expect(source).not.toContain('github');
     expect(source).not.toContain('href="#converter"');
-    expect(source).toMatch(/\.site-header__inner\s*\{[^}]*max-width:\s*768px;[^}]*height:\s*60px;/s);
+    expect(source).toMatch(/\.site-header__inner\s*\{[^}]*max-width:\s*768px\s*;/);
+    expect(source).toMatch(/\.site-header__inner\s*\{[^}]*height:\s*60px\s*;/);
     expect(source).not.toMatch(/position:\s*sticky|backdrop-filter|box-shadow|border-radius:\s*20px/);
   });
 

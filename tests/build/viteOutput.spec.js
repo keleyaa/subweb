@@ -16,7 +16,7 @@ describe('Vite production output', () => {
     expect(dockerfile).toMatch(/COPY --from=frontend-build --chown=65532:65532 \/app\/dist \/app\/dist/);
   });
 
-  it('serves the display font from the hashed asset route', async () => {
+  it('uses the system font stack without bundling unused display fonts', async () => {
     const root = fileURLToPath(new URL('../../', import.meta.url));
     const result = spawnSync('npm', ['run', 'build'], { cwd: root, encoding: 'utf8' });
     expect(result.status, result.stdout + '\n' + result.stderr).toBe(0);
@@ -28,10 +28,9 @@ describe('Vite production output', () => {
       await Promise.all(cssFiles.map((file) => readFile(join(outputDirectory, file), 'utf8')))
     ).join('\n');
 
-    expect(fontFiles).toHaveLength(1);
-    expect(fontFiles[0]).toMatch(/^assets\/smiley-sans-[A-Za-z0-9_-]+\.woff2$/u);
-    expect(css).toContain('/assets/smiley-sans-');
+    expect(fontFiles).toHaveLength(0);
     expect(css).not.toContain('/fonts/smiley-sans');
+    expect(css).not.toContain('/assets/smiley-sans-');
   });
 
   it('keeps secrets, private service names, and local runtime paths out of the production bundle', async () => {

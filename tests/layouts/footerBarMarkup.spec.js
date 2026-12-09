@@ -19,7 +19,8 @@ describe('FooterBar source contract', () => {
     expect(source).toContain('⌘ / Ctrl + Enter');
     expect(source).toContain("import { getGithubMenuItem, getGithubRepositoryLabel } from '@/features/site/github';");
     expect(source).toContain('menuItems: Array.isArray(window.config?.menuItem) ? window.config.menuItem : []');
-    expect(source).toMatch(/\.footer-bar\s*\{[^}]*max-width:\s*768px;[^}]*padding:\s*16px 24px 20px;/s);
+    expect(source).toMatch(/\.footer-bar\s*\{[^}]*max-width:\s*768px\s*;/);
+    expect(source).toMatch(/\.footer-bar\s*\{[^}]*padding:\s*16px 24px 20px\s*;/);
     expect(source).toContain('var(--ink-3)');
     expect(source).toContain('var(--ink-2)');
   });
