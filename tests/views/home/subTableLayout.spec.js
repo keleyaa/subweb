@@ -5,24 +5,28 @@ import { getSubLink } from '../../../src/views/home/index.js';
 
 const sourcePath = fileURLToPath(new URL('../../../src/views/home/SubTable.vue', import.meta.url));
 
-describe('SubTable sentence layout', () => {
-  it('orders the sentence tokens before the colophon and editors', () => {
+describe('SubTable studio card layout', () => {
+  it('orders the studio card sections before the output tray and toolbox', () => {
     const source = readFileSync(sourcePath, 'utf8');
-    const urlToken = source.indexOf('data-edit="url"');
-    const targetToken = source.indexOf('data-edit="target"');
+    const urlInput = source.indexOf('id="subscription-urls"');
+    const targetGroup = source.indexOf('aria-label="客户端格式"');
     const configToken = source.indexOf('data-edit="config"');
     const moreToken = source.indexOf('data-edit="more"');
     const apiToken = source.indexOf('data-edit="api"');
     const editor = source.indexOf('id="editor"');
-    const colophon = source.indexOf('class="colophon"');
+    const primaryAction = source.indexOf('primary-action-button');
+    const outputTray = source.indexOf('class="output-tray"');
+    const toolboxCard = source.indexOf('class="toolbox-card"');
 
-    expect(urlToken).toBeGreaterThan(-1);
-    expect(targetToken).toBeGreaterThan(urlToken);
-    expect(configToken).toBeGreaterThan(targetToken);
+    expect(urlInput).toBeGreaterThan(-1);
+    expect(targetGroup).toBeGreaterThan(urlInput);
+    expect(configToken).toBeGreaterThan(targetGroup);
     expect(moreToken).toBeGreaterThan(configToken);
     expect(apiToken).toBeGreaterThan(moreToken);
-    expect(editor).toBeGreaterThan(moreToken);
-    expect(colophon).toBeGreaterThan(editor);
+    expect(editor).toBeGreaterThan(apiToken);
+    expect(primaryAction).toBeGreaterThan(editor);
+    expect(outputTray).toBeGreaterThan(primaryAction);
+    expect(toolboxCard).toBeGreaterThan(outputTray);
   });
 
   it('contains no local template UI, state, imports, or browser storage access', () => {
@@ -48,6 +52,7 @@ describe('SubTable sentence layout', () => {
       ['clear', 'Templates'].join(''),
       ['features', 'templates'].join('/'),
       ['local', 'Storage'].join(''),
+      ['session', 'Storage'].join(''),
     ];
 
     for (const marker of forbiddenMarkers) {

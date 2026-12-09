@@ -5,24 +5,24 @@ import { describe, expect, it } from 'vitest';
 const componentPath = fileURLToPath(new URL('../../../src/views/home/SubTable.vue', import.meta.url));
 const stylesheetPath = fileURLToPath(new URL('../../../src/views/home/subTableModern.css', import.meta.url));
 
-describe('SubTable sentence editor', () => {
-  it('renders one editable sentence around the poster form', () => {
+describe('SubTable graphite studio card', () => {
+  it('renders one focused studio card with inline input, target pills, output tray, and toolbox', () => {
     const source = readFileSync(componentPath, 'utf8');
 
-    expect(source).toMatch(/<form[\s\S]*?class="poster"/);
-    expect(source).toContain('class="sentence"');
+    expect(source).toMatch(/<form[\s\S]*?class="studio-shell"/);
+    expect(source).toContain('class="studio-card"');
     expect(source).toContain('id="conversion-title"');
-    expect(source).toContain('class="tk"');
-    expect(source).toContain('class="fw"');
-    expect(source).toContain('class="stop"');
+    expect(source).toContain('data-edit="target-extra"');
+    expect(source).toContain('class="param-grid"');
     expect(source).toContain('class="editor"');
-    expect(source).toContain('class="colophon"');
-    expect(source).toContain('class="key primary-action-button"');
-    expect(source).toContain('class="cap"');
+    expect(source).toContain('class="primary-btn primary-action-button"');
+    expect(source).toContain('class="secondary-btn secondary-action-button result-action-button"');
+    expect(source).toContain('class="output-tray"');
+    expect(source).toContain('class="toolbox-card"');
     expect(source).toContain('subscriptionActionLabel');
   });
 
-  it('keeps one editor region with anchored controls instead of a stacked form', () => {
+  it('keeps one embedded editor drawer instead of stacked forms or modals', () => {
     const source = readFileSync(componentPath, 'utf8');
 
     expect(source).toMatch(/<section v-if="activeEditor" id="editor" class="editor" aria-label="编辑区">/);
@@ -112,9 +112,11 @@ describe('SubTable sentence editor', () => {
     const source = readFileSync(componentPath, 'utf8');
 
     expect(source).toContain('function maskToken(url)');
+    expect(source).toContain('在预览中显示完整 token');
     expect(source).toContain('displayLink');
     expect(source).toContain('displaySourceUrl');
-    expect(source).toContain('copyResult(this.result.subUrl, \'subscription\')');
+    expect(source).toContain(':title="displayLink"');
+    expect(source).toContain("copyResult(this.result.subUrl, 'subscription')");
     expect(source).not.toContain('copyResult(this.maskedSubUrl');
   });
 
@@ -125,7 +127,7 @@ describe('SubTable sentence editor', () => {
     expect(source).not.toContain('转换链接已生成并复制');
   });
 
-  it('opens and closes the editor without replacing the sentence with a modal', () => {
+  it('opens and closes the editor drawer without modal semantics', () => {
     const source = readFileSync(componentPath, 'utf8');
     const stylesheet = existsSync(stylesheetPath) ? readFileSync(stylesheetPath, 'utf8') : '';
 
@@ -138,31 +140,30 @@ describe('SubTable sentence editor', () => {
   });
 });
 
-describe('SubTable poster surface constraints', () => {
-  it('uses the editorial poster structure without nested cards or gradients', () => {
+describe('SubTable graphite studio surface constraints', () => {
+  it('uses the graphite studio card structure without gradients or backdrop blur', () => {
     const source = existsSync(stylesheetPath) ? readFileSync(stylesheetPath, 'utf8') : '';
 
-    expect(source).toMatch(/\.poster\s*\{[^}]*display:\s*grid;/s);
-    expect(source).toMatch(/\.sentence\s*\{[^}]*font:\s*400 clamp\(40px, 6\.9vw, 100px\)/s);
-    expect(source).toMatch(/\.fw\s*\{[^}]*font:\s*500 max\(17px, 0\.27em\)/s);
-    expect(source).toContain('.tk[data-set=\'true\']');
-    expect(source).toContain('var(--lime)');
+    expect(source).toMatch(/\.studio-shell\s*\{[^}]*display:\s*grid;/s);
+    expect(source).toMatch(/\.studio-card\s*\{[^}]*background:\s*var\(--surface\);/s);
+    expect(source).toMatch(/\.param-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/s);
+    expect(source).toMatch(/\.output-tray\s*\{[^}]*background:\s*var\(--surface-inset\);/s);
+    expect(source).toMatch(/\.toolbox-card\s*\{[^}]*background:\s*var\(--surface\);/s);
     expect(source).toContain('var(--rule)');
     expect(source).toContain('@media (max-width: 700px)');
-    expect(source).toContain('@media (prefers-contrast: more)');
     expect(source).not.toContain('linear-gradient');
     expect(source).not.toContain('radial-gradient');
     expect(source).not.toContain('backdrop-filter');
   });
 
-  it('gives the keycap a press state without all-transition', () => {
+  it('gives the primary button a subtle press state without all-transition', () => {
     const source = existsSync(stylesheetPath) ? readFileSync(stylesheetPath, 'utf8') : '';
 
-    expect(source).toMatch(/\.key\s*\{[\s\S]*?padding:\s*0 0 6px;/);
-    expect(source).toMatch(/\.key::before\s*\{[\s\S]*?background:\s*color-mix\(in srgb, var\(--client-accent\) 38%, #000\)/);
-    expect(source).toMatch(/\.cap\s*\{[\s\S]*?transition:\s*transform 160ms var\(--out\), background-color 140ms ease;/);
-    expect(source).toMatch(/\.key\[data-down='true'\] \.cap\s*\{[\s\S]*?transform:\s*translateY\(6px\)/s);
-    expect(source).toContain('.key:focus-visible');
+    expect(source).toMatch(
+      /\.primary-action-button\s*\{[\s\S]*?transition:\s*transform 140ms var\(--out\), background-color 140ms ease;/,
+    );
+    expect(source).toMatch(/\.primary-action-button\[data-down='true'\]\s*\{[\s\S]*?transform:\s*translateY\(1px\)/s);
+    expect(source).toContain('.primary-action-button:focus-visible');
     expect(source).not.toMatch(/transition:\s*all\b/);
     expect(source).toContain('@media (hover: hover) and (pointer: fine)');
     expect(source).toContain('transform: none;');
