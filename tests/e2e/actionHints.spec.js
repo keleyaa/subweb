@@ -11,19 +11,19 @@ test('动作预览仅说明下一步，不访问来源、体检或写剪贴板',
   });
   await page.goto('/');
   await page.route(/example\.test|\/(managed|short)-api\/|\/sub\?/, route => { requests++; return route.abort(); });
-  const token = page.locator('[data-edit="url"]');
-  await token.click();
-  await page.getByLabel('订阅链接', { exact: true }).fill('https://source.example.test/sub?token=private-test-only');
-  await page.getByRole('button', { name: '完成' }).click();
+  const urlsInput = page.getByLabel('订阅链接', { exact: true });
+  await urlsInput.fill('https://source.example.test/sub?token=private-test-only');
+  await urlsInput.blur();
+  const token = page.locator('[data-edit="config"]');
   await token.hover();
   const tip = page.getByRole('tooltip');
-  await expect(tip).toHaveText('编辑订阅地址，每行一条。');
-  await expect(token).toHaveAccessibleDescription('编辑订阅地址，每行一条。');
+  await expect(tip).toHaveText('选择预设规则，或填入自己的规则地址。');
+  await expect(token).toHaveAccessibleDescription('选择预设规则，或填入自己的规则地址。');
   await tip.hover();
   await expect(tip).toBeVisible();
   await page.mouse.move(1, 1);
   await expect(tip).toHaveCount(0);
-  const key = page.locator('.key');
+  const key = page.locator('.primary-action-button');
   await key.hover();
   await expect(tip).toContainText('在本地生成并复制');
   const b = await tip.boundingBox();
@@ -31,6 +31,8 @@ test('动作预览仅说明下一步，不访问来源、体检或写剪贴板',
   expect(b.x + b.width).toBeLessThanOrEqual(page.viewportSize().width);
   await expect(page.locator('#editor')).toHaveCount(0);
   const summary = page.getByText('托管订阅链接', { exact: true });
+  await summary.scrollIntoViewIfNeeded();
+  await page.mouse.move(1, 1);
   await summary.hover();
   await expect(tip).toContainText('发布、轮换和撤销');
   await expect(summary.locator('..')).not.toHaveAttribute('open', '');
@@ -43,12 +45,16 @@ test('动作预览仅说明下一步，不访问来源、体检或写剪贴板',
   expect(requests).toBe(0);
 });
 
-test('Tab 可读提示，Esc 可关闭，减少动效时按下键帽不位移', async ({ page }) => {
+test('Tab 可读提示，Esc 可关闭，减少动效时按下主按钮不位移', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
-  const token = page.locator('[data-edit="url"]');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  const token = page.locator('[data-edit="config"]');
   const tip = page.getByRole('tooltip');
   await expect(token).toBeFocused();
   await expect(tip).toBeVisible();
@@ -61,20 +67,24 @@ test('Tab 可读提示，Esc 可关闭，减少动效时按下键帽不位移', 
   await page.keyboard.press('Escape');
   await expect(page.locator('#editor')).toHaveCount(0);
   await expect(token).toBeFocused();
-  const key = page.locator('.key');
+  const key = page.locator('.primary-action-button');
   await key.hover();
-  const tint = () => key.locator('.cap').evaluate(el => getComputedStyle(el).backgroundColor);
+  const tint = () => key.evaluate(el => getComputedStyle(el).backgroundColor);
   const before = await tint();
   await page.mouse.down();
   await expect.poll(tint).not.toBe(before);
   await expect(key).toHaveAttribute('data-down', 'true');
-  await expect(key.locator('.cap')).toHaveCSS('transform', 'none');
+  await expect(key).toHaveCSS('transform', 'none');
   await page.mouse.up();
 });
 
 test('提示先响应 Esc，不丢弃高级参数草稿', async ({ page }) => {
   await page.goto('/');
   await page.locator('[data-edit="more"]').click();
+  await page.evaluate(() => {
+    document.getElementById('more-config-exclude')?.scrollIntoView({ block: 'center' });
+    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   const include = page.getByLabel('只保留包含这些词的节点');
   await include.fill('fixture');
   await page.keyboard.press('Tab');
