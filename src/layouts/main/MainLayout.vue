@@ -23,8 +23,8 @@ export default {
   flex-direction: column;
   min-height: 100vh;
   background-color: transparent;
-  color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: var(--ink);
+  font-family: var(--sans);
   letter-spacing: 0;
 }
 

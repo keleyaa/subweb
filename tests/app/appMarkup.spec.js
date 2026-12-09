@@ -66,11 +66,11 @@ describe('application mount markup', () => {
     expect(appSource).not.toMatch(/\bid=["']app["']/);
   });
 
-  it('keeps the workspace shell and conditional dialog at the application root', async () => {
+  it('keeps the workspace shell at the application root', async () => {
     const appSource = await readFile(appUrl, 'utf8');
 
     expect(appSource).toContain('<MainLayout />');
-    expect(appSource).toContain('<DialogView v-if="dialog.active" />');
+    expect(appSource).not.toContain('DialogView');
     expect(appSource).not.toContain('router-view');
     expect(appSource).not.toContain('$store');
   });

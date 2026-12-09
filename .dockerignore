@@ -1,6 +1,11 @@
 .git
 .github
 .claude
+.agents
+.gemini
+.codex
+.cursor
+.windsurf
 .mcp.json
 .multiagents
 .pi
@@ -12,6 +17,9 @@
 .vitest
 .worktrees
 deploy/versions.lock.json.lock*
+managed-subscriptions
+subwebctl
+services/gateway/subwebctl
 
 node_modules
 /dist

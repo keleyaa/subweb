@@ -28,7 +28,7 @@ const normalizeLinks = function (urls) {
 const NODE_SHARE_SCHEME = /^(ss|ssr|ssd|vmess|vless|trojan|socks5?|hysteria2):\/\//iu;
 
 /**
- * Formats a credential-safe summary label for the subscription sentence token.
+ * Formats a credential-safe summary label for the pasted subscription input.
  *
  * @param {*} urls
  * @returns {string}

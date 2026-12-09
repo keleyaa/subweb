@@ -852,14 +852,6 @@ textarea.input {
     flex: 1 1 auto;
     min-width: 0;
   }
-
-  .tool-drawer :deep(summary) {
-    padding: 0 16px;
-  }
-
-  .tool-drawer :deep(.drawer-body) {
-    padding: 4px 16px 16px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,6 +1,6 @@
 /**
  * Every target below is accepted by the locked SubConverter-Extended backend.
- * `accent` is the client-specific colour used by the sentence token and keycap.
+ * `accent` is the client-specific colour used by the client target indicator dot.
  * Values are passed to the backend verbatim, so Surge keeps its two parameters.
  *
  * Protocol-only targets (ss, ssr, v2ray, vless, trojan, hysteria2) are omitted:

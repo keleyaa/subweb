@@ -25,8 +25,8 @@
     "test:e2e": "playwright test",
     "verify:compose": "./scripts/validate-compose.sh",
     "verify:container": "./scripts/verify-container.sh subweb:ci",
-    "verify:subconverter-runtime": "./scripts/verify-subconverter-runtime.sh",
     "verify:integration": "./scripts/verify-integrated-stack.sh",
+    "build:subwebctl": "cd services/gateway && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o ../../subwebctl ./cmd/subwebctl",
     "verify:local": "./scripts/verify-local-dev.sh",
     "verify:production-readiness": "node scripts/verify-production-readiness.mjs",
     "verify:locks": "node scripts/verify-version-locks.mjs",
@@ -48,8 +48,6 @@
     "eslint": "^10.16.0",
     "eslint-plugin-vue": "10.11.1",
     "globals": "17.13.0",
-    "ipaddr.js": "2.5.0",
-    "typescript": "7.0.2",
     "vite": "8.3.4",
     "vitest": "5.0.5",
     "vue-eslint-parser": "10.4.1"

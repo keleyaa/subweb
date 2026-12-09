@@ -16,7 +16,6 @@ html[data-theme='dark'] {
   --rule: #222632;
   --rule-strong: #343a4a;
   --control-border: #2c3242;
-  --lime: #7cc7ff;
   --stamp: #7cc7ff;
   --error: #ff8b7b;
   --success: #6ee7b7;
@@ -25,33 +24,7 @@ html[data-theme='dark'] {
   --key: #f3f4f6;
   --key-hover: #ffffff;
   --key-ink: #0a0b0e;
-  --key-side: #8b93a7;
-  --overlay: rgb(6 7 10 / 74%);
-
-  /* Backwards-compatible aliases for the shell, dialog and Turnstile. */
-  --canvas: var(--bg);
-  --surface-hover: var(--hover);
-  --surface-control: var(--surface-elevated);
-  --surface-control-hover: var(--hover);
-  --surface-control-active: var(--hover);
-  --text-primary: var(--ink);
-  --text-secondary: var(--ink-2);
-  --text-muted: var(--ink-3);
-  --line: var(--rule);
-  --line-strong: var(--rule-strong);
-  --accent: var(--key);
-  --accent-hover: var(--key-hover);
   --accent-active: #e2e5ec;
-  --accent-disabled: var(--rule);
-  --accent-contrast: var(--key-ink);
-  --focus-ring: var(--focus);
-  --tone-neutral: var(--hover);
-  --tone-error: #331e1f;
-  --tone-success: #162b25;
-  --tone-warning: #322917;
-  --surface-overlay: var(--surface);
-  --surface-glass-edge: var(--rule-strong);
-  --shadow-glass: 0 24px 64px -24px rgb(0 0 0 / 72%);
   --shadow-card: 0 1px 0 rgb(255 255 255 / 4%) inset, 0 20px 48px -28px rgb(0 0 0 / 68%);
 
   --sans: var(
@@ -67,7 +40,6 @@ html[data-theme='dark'] {
     sans-serif
   );
   --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
-  --display: var(--sans);
   --out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
@@ -182,20 +154,15 @@ button {
     color: var(--ink);
     background-color: var(--hover);
   }
-
-  .dialog-button:hover {
-    filter: brightness(1.08);
-  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   #action-hint span,
-  details[open] > :not(summary),
-  .dialog-panel {
+  details[open] > :not(summary) {
     animation: reveal-action 150ms var(--out);
   }
 
-  :is(button:not(.key, :disabled), a, summary, .opt)[data-hint]:active:not(:focus-visible) {
+  :is(button:not(.primary-action-button, :disabled), a, summary, .opt)[data-hint]:active:not(:focus-visible) {
     translate: 0 1px;
   }
 }

@@ -4,6 +4,11 @@ node_modules
 /shell
 /.worktrees
 /.claude
+/.agents/
+/.gemini/
+/.codex/
+/.cursor/
+/.windsurf/
 /.mcp.json
 /.multiagents/
 /.pi
@@ -13,7 +18,7 @@ node_modules
 /output
 /prototypes
 /docs/superpowers/
-/docs/assets/subconverter-web.png
+/docs/assets/
 /docs/*-prd.md
 !/docs/architecture-prd.md
 /docs/*-plan.md
@@ -32,6 +37,11 @@ runtime-config/
 !.env.example
 linkvirel.env
 linkvirel.env.tmp.*
+managed-subscriptions/
+*.tmp
+*.bak
+*.orig
+*.rej
 
 # Short-link database backups and verification sidecars
 *.rdb
@@ -76,3 +86,5 @@ pnpm-debug.log*
 
 # Local Go build output
 services/gateway/gateway
+services/gateway/subwebctl
+/subwebctl
