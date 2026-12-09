@@ -84,9 +84,9 @@ jobs:
       - name: Verify Go gateway and subwebctl
         run: |
           docker run --rm \
-            -v "$PWD/services/gateway:/src" \
-            -v "$PWD/tests/fixtures/subscription-preservation.yaml:/tests/fixtures/subscription-preservation.yaml:ro" \
-            -w /src \
+            -v "$PWD/services/gateway:/repo/services/gateway" \
+            -v "$PWD/tests/fixtures/subscription-preservation.yaml:/repo/tests/fixtures/subscription-preservation.yaml:ro" \
+            -w /repo/services/gateway \
             golang:1.27-alpine@sha256:b8c9b82affbbb82a020bbcf998dad2ba9516944ac7e883524642a481a9505e9c \
             sh -eu -c 'go vet ./... && go test -count=1 ./... && CGO_ENABLED=0 go build -o /tmp/subwebctl ./cmd/subwebctl'
 
@@ -193,7 +193,7 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       packages: write
       id-token: write
       attestations: write
@@ -439,6 +439,22 @@ jobs:
           path: ${{ steps.bundle.outputs.bundle_dir }}
           if-no-files-found: error
           retention-days: 90
+
+      - name: Publish deploy bundles to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.tag.outputs.version }}
+          BUNDLE_DIR: ${{ steps.bundle.outputs.bundle_dir }}
+        shell: bash
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$BUNDLE_DIR"/subweb-*.tar.gz "$BUNDLE_DIR"/SHA256SUMS --clobber
+          else
+            gh release create "$RELEASE_TAG" \
+              "$BUNDLE_DIR"/subweb-*.tar.gz "$BUNDLE_DIR"/SHA256SUMS \
+              --title "$RELEASE_TAG" \
+              --generate-notes
+          fi
 
       - name: Remove failed release candidate package version
         if: ${{ failure() && steps.promote.outcome != 'success' }}

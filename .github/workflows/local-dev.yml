@@ -52,9 +52,9 @@ jobs:
       - name: Verify Go gateway and subwebctl
         run: |
           docker run --rm \
-            -v "$PWD/services/gateway:/src" \
-            -v "$PWD/tests/fixtures/subscription-preservation.yaml:/tests/fixtures/subscription-preservation.yaml:ro" \
-            -w /src \
+            -v "$PWD/services/gateway:/repo/services/gateway" \
+            -v "$PWD/tests/fixtures/subscription-preservation.yaml:/repo/tests/fixtures/subscription-preservation.yaml:ro" \
+            -w /repo/services/gateway \
             golang:1.27-alpine@sha256:b8c9b82affbbb82a020bbcf998dad2ba9516944ac7e883524642a481a9505e9c \
             sh -eu -c 'go vet ./... && go test -count=1 ./... && CGO_ENABLED=0 go build -o /tmp/subwebctl ./cmd/subwebctl'
       - name: Verify Docker-gated tests, lint, and build
