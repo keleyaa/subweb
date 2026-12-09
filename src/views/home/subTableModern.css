@@ -69,7 +69,7 @@
   font: 12px/1 var(--mono);
 }
 
-textarea.url-textarea {
+textarea.input.url-textarea {
   width: 100%;
   min-height: 86px;
   padding: 12px 14px;
@@ -83,18 +83,18 @@ textarea.url-textarea {
   transition: border-color 140ms ease;
 }
 
-textarea.url-textarea::placeholder {
+textarea.input.url-textarea::placeholder {
   color: var(--ink-3);
 }
 
-textarea.url-textarea:focus,
-textarea.url-textarea:focus-visible {
+textarea.input.url-textarea:focus,
+textarea.input.url-textarea:focus-visible {
   border-color: var(--focus);
   outline: 2px solid color-mix(in srgb, var(--focus) 28%, transparent);
   outline-offset: 0;
 }
 
-textarea.url-textarea[aria-invalid='true'] {
+textarea.input.url-textarea[aria-invalid='true'] {
   border-color: var(--error);
 }
 

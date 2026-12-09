@@ -10,8 +10,9 @@ describe('SubTable graphite studio card', () => {
     const source = readFileSync(componentPath, 'utf8');
 
     expect(source).toMatch(/<form[\s\S]*?class="studio-shell"/);
-    expect(source).toContain('class="studio-card"');
+    expect(source).toContain('<section class="studio-card" aria-labelledby="conversion-title">');
     expect(source).toContain('id="conversion-title"');
+    expect(source).toContain('class="input url-textarea"');
     expect(source).toContain('data-edit="target-extra"');
     expect(source).toContain('class="param-grid"');
     expect(source).toContain('class="editor"');
@@ -138,6 +139,35 @@ describe('SubTable graphite studio card', () => {
     expect(stylesheet).toContain('@starting-style');
     expect(stylesheet).toContain('@media (prefers-reduced-motion: reduce)');
   });
+
+  it('toggles extra targets independently while keeping a selected extra target pill visible and preserving open editors', () => {
+    const source = readFileSync(componentPath, 'utf8');
+    const selectTargetMethod = source.slice(
+      source.indexOf('selectTarget(value)'),
+      source.indexOf('selectRemote(value)'),
+    );
+
+    expect(source).toContain(':aria-expanded="showExtraTargets"');
+    expect(source).toContain('<div v-if="showExtraTargets" class="opts-extra">');
+    expect(source).toContain('v-if="!showExtraTargets && isExtraTargetSelected"');
+    expect(source).toMatch(/extraTargetsToggleLabel\(\)\s*\{\s*return this\.showExtraTargets\s*\?\s*'收起更多格式'\s*:\s*`更多格式 \(\$\{this\.extraTargets\.length\}\)`/);
+    expect(selectTargetMethod).toContain('this.target = value;');
+    expect(selectTargetMethod).not.toContain('closeEditor');
+  });
+
+  it('scopes inline error alerts near the invalid section', () => {
+    const source = readFileSync(componentPath, 'utf8');
+    const urlError = source.indexOf(`v-if="inlineError && invalidField === 'url'"`);
+    const targetGroup = source.indexOf('aria-label="客户端格式"');
+    const paramGrid = source.indexOf('class="param-grid"');
+    const paramError = source.indexOf(`v-if="inlineError && invalidField !== 'url'"`);
+    const editor = source.indexOf('id="editor"');
+
+    expect(urlError).toBeGreaterThan(-1);
+    expect(urlError).toBeLessThan(targetGroup);
+    expect(paramError).toBeGreaterThan(paramGrid);
+    expect(paramError).toBeLessThan(editor);
+  });
 });
 
 describe('SubTable graphite studio surface constraints', () => {
@@ -146,6 +176,7 @@ describe('SubTable graphite studio surface constraints', () => {
 
     expect(source).toMatch(/\.studio-shell\s*\{[^}]*display:\s*grid;/s);
     expect(source).toMatch(/\.studio-card\s*\{[^}]*background:\s*var\(--surface\);/s);
+    expect(source).toMatch(/textarea\.input\.url-textarea\s*\{[^}]*min-height:\s*86px;[^}]*padding:\s*12px 14px;/s);
     expect(source).toMatch(/\.param-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/s);
     expect(source).toMatch(/\.output-tray\s*\{[^}]*background:\s*var\(--surface-inset\);/s);
     expect(source).toMatch(/\.toolbox-card\s*\{[^}]*background:\s*var\(--surface\);/s);

@@ -6,7 +6,7 @@
     :style="{ '--client-accent': targetAccent }"
     @submit.prevent="handleSubscriptionAction"
   >
-    <div class="studio-card">
+    <section class="studio-card" aria-labelledby="conversion-title">
       <div class="card-section">
         <div class="section-head">
           <h1 id="conversion-title" class="card-heading">订阅转换</h1>
@@ -17,7 +17,7 @@
         <textarea
           id="subscription-urls"
           v-model="urls"
-          class="url-textarea"
+          class="input url-textarea"
           data-hint="粘贴订阅地址；多条可合并。"
           rows="3"
           spellcheck="false"
@@ -33,7 +33,7 @@
           </label>
         </div>
 
-        <p v-if="inlineError" class="error" role="alert">{{ inlineError }}</p>
+        <p v-if="inlineError && invalidField === 'url'" class="error" role="alert">{{ inlineError }}</p>
       </div>
 
       <div class="card-section">
@@ -44,7 +44,7 @@
             class="inline-toggle"
             data-edit="target-extra"
             data-hint="展开或收起其余兼容客户端格式。"
-            :aria-expanded="showExtraTargets || isExtraTargetSelected"
+            :aria-expanded="showExtraTargets"
             @click="showExtraTargets = !showExtraTargets"
           >
             {{ extraTargetsToggleLabel }}
@@ -69,9 +69,25 @@
               />
               <span>{{ option.text }}</span>
             </label>
+            <label
+              v-if="!showExtraTargets && isExtraTargetSelected"
+              :key="targetOption.value"
+              class="opt"
+              data-hint="将此格式用于转换链接。"
+              :style="{ '--opt-accent': targetOption.accent }"
+            >
+              <input
+                type="radio"
+                name="client"
+                :value="targetOption.value"
+                checked
+                @change="selectTarget(targetOption.value)"
+              />
+              <span>{{ targetOption.text }}</span>
+            </label>
           </div>
 
-          <div v-if="showExtraTargets || isExtraTargetSelected" class="opts-extra">
+          <div v-if="showExtraTargets" class="opts-extra">
             <label
               v-for="option in extraTargets"
               :key="option.value"
@@ -143,6 +159,8 @@
             <span class="param-value">{{ apiLabel }}</span>
           </div>
         </div>
+
+        <p v-if="inlineError && invalidField !== 'url'" class="error" role="alert">{{ inlineError }}</p>
 
         <section v-if="activeEditor" id="editor" class="editor" aria-label="编辑区">
           <div class="ed-head">
@@ -399,7 +417,7 @@
           <p v-if="inspectionActionMessage" role="status">{{ inspectionActionMessage }}</p>
         </div>
       </footer>
-    </div>
+    </section>
 
     <section class="toolbox-card" aria-label="更多工具">
       <DirectImport :input="urls" :target="target" />
@@ -631,9 +649,7 @@ export default {
       return this.extraTargets.some((option) => option.value === this.target);
     },
     extraTargetsToggleLabel() {
-      return this.showExtraTargets || this.isExtraTargetSelected
-        ? '收起更多格式'
-        : `更多格式 (${this.extraTargets.length})`;
+      return this.showExtraTargets ? '收起更多格式' : `更多格式 (${this.extraTargets.length})`;
     },
     targetOption() {
       return this.targetOptions.find((option) => option.value === this.target) || this.targetOptions[0];
@@ -874,9 +890,6 @@ export default {
     },
     selectTarget(value) {
       this.target = value;
-      if (this.activeEditor) {
-        this.closeEditor();
-      }
     },
     selectRemote(value) {
       if (value === 'manual') {
