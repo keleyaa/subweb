@@ -6,11 +6,11 @@ const baseCssUrl = new URL('../../../src/styles/base.css', import.meta.url);
 
 const forbiddenTokens = ['landing-hero', 'hero-animation-img', 'landingHero', 'linear-gradient', 'radial-gradient'];
 
-describe('home sentence surface', () => {
-  it('renders one sentence surface around the converter', async () => {
+describe('home studio surface', () => {
+  it('renders one studio surface around the converter', async () => {
     const source = await readFile(sourceUrl, 'utf8');
 
-    expect(source).toContain('<main id="converter" class="sentence-surface" aria-label="订阅转换">');
+    expect(source).toContain('<main id="converter" class="studio-surface" aria-label="订阅转换">');
     expect(source).toContain('<SubTable />');
     expect(source.match(/<SubTable/g)).toHaveLength(1);
     expect(source).not.toContain('command-card');
@@ -25,25 +25,28 @@ describe('home sentence surface', () => {
     });
   });
 
-  it('uses a full-width, bounded sentence surface', async () => {
+  it('uses a centered 768px studio surface shell', async () => {
     const source = await readFile(sourceUrl, 'utf8');
 
-    expect(source).toMatch(/\.sentence-surface\s*\{[^}]*display:\s*flex\s*;/);
-    expect(source).toMatch(/\.sentence-surface\s*\{[^}]*max-width:\s*1440px\s*;/);
-    expect(source).toMatch(/\.sentence-surface\s*\{[^}]*padding:\s*0 64px\s*;/);
+    expect(source).toMatch(/\.studio-surface\s*\{[^}]*display:\s*flex\s*;/);
+    expect(source).toMatch(/\.studio-surface\s*\{[^}]*max-width:\s*768px\s*;/);
+    expect(source).toMatch(/\.studio-surface\s*\{[^}]*padding:\s*0 24px\s*;/);
     expect(source).toContain('@media (max-width: 700px)');
   });
 
-  it('defines one fixed dark editorial palette without gradient surfaces', async () => {
+  it('defines one fixed graphite dark studio palette without gradient surfaces', async () => {
     const source = await readFile(baseCssUrl, 'utf8');
 
     expect(source).toContain("html[data-theme='dark']");
     expect(source).not.toContain("html[data-theme='light']");
-    expect(source).toContain('--bg:');
-    expect(source).toContain('--ink:');
-    expect(source).toContain('--lime:');
-    expect(source).toContain('--focus:');
-    expect(source).toContain("font-family: 'Smiley Sans'");
+    expect(source).toContain('--bg: #0a0b0e;');
+    expect(source).toContain('--surface: #13151b;');
+    expect(source).toContain('--surface-elevated: #181b23;');
+    expect(source).toContain('--surface-inset: #0c0e12;');
+    expect(source).toContain('--ink: #f3f4f6;');
+    expect(source).toContain('--focus: #7cc7ff;');
+    expect(source).toContain('--control-border:');
+    expect(source).not.toContain('Smiley Sans');
     expect(source).not.toContain('linear-gradient');
     expect(source).not.toContain('radial-gradient');
   });

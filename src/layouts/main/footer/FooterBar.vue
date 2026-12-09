@@ -40,11 +40,11 @@ export default {
 .footer-bar {
   display: flex;
   width: 100%;
-  max-width: 1440px;
+  max-width: 768px;
   align-items: center;
-  gap: 18px;
+  gap: 16px;
   margin: 0 auto;
-  padding: 0 64px 18px;
+  padding: 16px 24px 20px;
   color: var(--ink-3);
   font-size: 12px;
 }
@@ -72,15 +72,9 @@ export default {
   outline-offset: 3px;
 }
 
-@media (max-width: 1024px) {
-  .footer-bar {
-    padding: 0 32px 16px;
-  }
-}
-
 @media (max-width: 700px) {
   .footer-bar {
-    padding: 0 20px 14px;
+    padding: 14px 16px 18px;
     font-size: 11px;
   }
 

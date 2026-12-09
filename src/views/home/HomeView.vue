@@ -1,5 +1,5 @@
 <template>
-  <main id="converter" class="sentence-surface" aria-label="订阅转换">
+  <main id="converter" class="studio-surface" aria-label="订阅转换">
     <SubTable />
   </main>
 </template>
@@ -16,25 +16,19 @@ export default {
 </script>
 
 <style scoped>
-.sentence-surface {
+.studio-surface {
   display: flex;
   flex: 1;
   min-height: 0;
   width: 100%;
-  max-width: 1440px;
+  max-width: 768px;
   margin: 0 auto;
-  padding: 0 64px;
-}
-
-@media (max-width: 1024px) {
-  .sentence-surface {
-    padding: 0 32px;
-  }
+  padding: 0 24px;
 }
 
 @media (max-width: 700px) {
-  .sentence-surface {
-    padding: 0 20px;
+  .studio-surface {
+    padding: 0 16px;
   }
 }
 </style>
