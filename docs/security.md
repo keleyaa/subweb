@@ -40,9 +40,9 @@ APP 与 SHORT 由同一个 Gateway 处理：APP 提供创建，APP/SHORT 均保�
 
 ## 容器与密钥
 
-多容器生产 profile 的所有服务启用只读 root filesystem、`cap_drop: ALL` 和 `no-new-privileges`；SubConverter 仅在启动 bootstrap 阶段使用 `CHOWN`、`SETUID`、`SETGID`，随后以非 root 用户运行并清除有效 capability。
+多容器生产 profile 的所有服务启用只读 root filesystem、`cap_drop: ALL` 和 `no-new-privileges`；Gateway、自包含 SubConverter（`101:101`）与 Linkvirel 全程直接以非 root 用户运行并清除有效 capability，无宿主机配置绑定挂载。
 
-`IP_HASH_SECRET` 应由配置脚本生成，长度和格式由脚本验证。数据库备份由容器内 Gateway 子命令生成，不把密钥放进宿主机 argv。不要执行 `cat .env`、在 CI 日志打印环境变量，或把 Turnstile secret 写入 public runtime config。
+`IP_HASH_SECRET`、`LINKVIREL_API_TOKEN`、`SHORTLINK_REDIS_PASSWORD` 均由 `subwebctl init` 生成并校验；Redis 短链备份通过 `subwebctl backup` 采集 RDB 一致性快照并经 `redis-check-rdb` 校验。不要执行 `cat .env`、在 CI 日志打印环境变量，或把 Turnstile secret 写入 public runtime config。
 
 ## 日志与上游责任
 

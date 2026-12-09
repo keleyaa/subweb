@@ -18,7 +18,8 @@ server {
 
 server {
     access_log off;
-    listen 443 ssl http2;
+    listen 443 ssl;
+    http2 on;
     server_name app.example.com api.example.com short.example.com;
 
     ssl_certificate /etc/letsencrypt/live/app.example.com/fullchain.pem;
@@ -44,4 +45,4 @@ Gateway 只信任显式配置的外层代理 CIDR。不要把 `0.0.0.0/0`、`::/
 
 启用 Nginx 前先执行 `nginx -t`；加载配置后再通过**实际 HTTPS 域名**分别检查 APP 和 API 的 `/healthz`、APP 首页，以及一条合成订阅的转换与复拉。启用短链时额外检查 SHORT 的 `/healthz`，并使用非敏感目标验收短链创建和跳转。仅转换部署不验收 SHORT。
 
-`./scripts/subweb.sh status` 只检查 Compose 服务；`npm run verify:integration` 应在隔离环境执行，不会验证现场 DNS、证书、Nginx 路由或已安装实例。
+`./subwebctl status` 只检查 Compose 服务；`npm run verify:integration` 应在隔离环境执行，不会验证现场 DNS、证书、Nginx 路由或已安装实例。

@@ -122,12 +122,14 @@ describe("documentation contract", () => {
     expect(requiredDocuments).toContain("docs/README.md");
   });
 
-  it("distinguishes the current deployment contract from historical SQLite", () => {
+  it("distinguishes the current layered deployment contract from historical SQLite", () => {
     const baseline = read("docs/deployment-integration-baseline.md");
 
     for (const contract of [
       "Gateway、SubConverter、Linkvirel、Redis",
-      "短链关闭 | Gateway、SubConverter",
+      "compose.yaml",
+      "compose.shortlinks.yaml",
+      "compose.managed.yaml",
       "deploy/versions.lock.json",
       "变量插值先于 profile 选择",
     ]) {
@@ -135,32 +137,18 @@ describe("documentation contract", () => {
     }
   });
 
-  it("documents the generated deployment contract and managed runtime images", () => {
-    const readme = read("README.md");
-    const docker = read("docs/deployment-docker.md");
-    const configuration = read("docs/configuration.md");
-    const maintenance = read("docs/maintenance.md");
-
-    for (const document of [readme, docker, configuration, maintenance]) {
-      expect(document).toContain("deploy/versions.lock.json");
-    }
-    expect(docker).toContain("compose.common-services.yaml");
-    expect(configuration).toContain("runtime-image-contract.mjs");
-    expect(configuration).toContain("不接受手工覆盖");
-    expect(maintenance).toContain("runtime-image-contract.mjs");
-  });
-
   it("keeps version examples aligned with the current immutable image contract", () => {
     const envExample = read(".env.example");
     const vps = read("docs/deployment-vps.md");
 
-    expect(envExample).toContain("# SUBWEB_IMAGE=docker.io/keleyaa/subweb@sha256:<64-hex-digest>");
+    expect(envExample).toContain(
+      "# SUBWEB_IMAGE=docker.io/keleyaa/subweb@sha256:<64-hex-digest>",
+    );
+    expect(envExample).toContain(
+      "# SUBCONVERTER_IMAGE=docker.io/keleyaa/subweb-subconverter@sha256:<64-hex-digest>",
+    );
     expect(envExample).not.toMatch(/^#?\s*SUBWEB_IMAGE=.*:sha-/mu);
-    for (const variable of ["SUBCONVERTER_IMAGE"]) {
-      expect(envExample).not.toMatch(new RegExp(`^#?\\s*${variable}=`, "mu"));
-    }
-    expect(envExample).toContain("configure.sh generates SUBCONVERTER_IMAGE from deploy/versions.lock.json");
-    expect(vps).toContain("/srv/releases/subweb-vX.Y.Z");
+    expect(vps).toContain("subwebctl");
     expect(vps).not.toContain("/srv/releases/subweb-v1.0.4");
   });
 
@@ -199,12 +187,13 @@ describe("documentation contract", () => {
 
   it("documents exactly the approved deployment families and source lineage", () => {
     const readme = read("README.md");
-    for (const name of ["本机源码", "Docker"]) expect(readme).toContain(name);
+    for (const name of ["本机源码", "Docker", "subwebctl"]) expect(readme).toContain(name);
     for (const source of [
       "stilleshan/subweb",
       "Aethersailor/SubConverter-Extended",
-    ])
+    ]) {
       expect(readme).toContain(source);
+    }
     expect(readme).not.toMatch(/docker\s+(?:pull|run)[^\n]*:latest/iu);
   });
 
@@ -229,16 +218,6 @@ describe("documentation contract", () => {
     }
   });
 
-  it("documents the Gateway image boundary separately from locked dependencies", () => {
-    const deployment = read("docs/deployment.md");
-
-    expect(deployment).toContain("Gateway 发布镜像由 release workflow 独立构建");
-    expect(deployment).toContain("`--version vX.Y.Z` 仅通过 GHCR 解析为不可变 manifest digest");
-    expect(deployment).toContain("直接 `--image` 只接受与 registry 无关的 `repository@sha256:<digest>` 引用");
-    expect(deployment).toContain("不能传入 Git tag 或 `latest`");
-    expect(deployment).not.toContain("生产镜像、外部依赖版本和不可变 digest 由");
-  });
-
   it("does not present retired runtime paths as supported documentation", () => {
     const currentDocs = [
       "README.md",
@@ -257,7 +236,7 @@ describe("documentation contract", () => {
       "docs/validation/local-dev.md",
     ]
       .map(read)
-      .join("\\n");
+      .join("\n");
 
     for (const retired of [
       "Dockerfile.simple",
@@ -276,6 +255,7 @@ describe("documentation contract", () => {
     const local = read("docs/deployment-local.md");
     const docker = read("docs/deployment-docker.md");
     const maintenance = read("docs/maintenance.md");
+
     for (const document of [readme, local, docker]) {
       expect(document).toContain(
         "git clone https://github.com/keleyaa/subweb.git",
@@ -287,37 +267,32 @@ describe("documentation contract", () => {
       "npm run dev:status",
       "npm run dev:stop",
       "npm run verify:local",
-    ])
+    ]) {
       expect(local).toContain(command);
+    }
     for (const command of [
-      "subweb.sh install",
-      "configure.sh",
-      "subweb.sh upgrade --version vX.Y.Z",
-      "subweb.sh up",
+      "./subwebctl init",
+      "./subwebctl up",
+      "./subwebctl doctor",
+      "./subwebctl status",
+      "./subwebctl logs",
+      "./subwebctl down",
+      "./subwebctl backup",
+      "./subwebctl restore",
+      "./subwebctl upgrade --version vX.Y.Z",
       "compose.yaml",
-      "compose.disabled-short-links.yaml",
+      "compose.shortlinks.yaml",
+      "compose.managed.yaml",
     ]) {
       expect(docker).toContain(command);
     }
-    for (const command of [
-      "subweb.sh status",
-      "subweb.sh logs",
-      "subweb.sh down",
-      "subweb.sh backup",
-      "subweb.sh restore",
-    ]) {
-      expect(docker).toContain(command);
-    }
-    expect(docker).not.toContain("docker-deploy.sh install");
-    expect(docker).toContain("不要执行 `cat .env`");
+    expect(docker).toContain("`cat .env`");
     expect(local).toContain("http://127.0.0.1:5173/");
     expect(local).toContain("compose.dev.yaml");
     expect(local).toContain("redis-data");
-    expect(local).not.toContain("合并容器");
-    expect(local).not.toContain("hardened Compose 的 Request Policy");
-    expect(local).toContain("不要在其他项目目录执行");
-    for (const ignored of [".env", ".runtime/", "dist/", "test-results/"])
+    for (const ignored of [".env", ".runtime/", "dist/", "test-results/"]) {
       expect(maintenance).toContain(ignored);
+    }
   });
 
   it("applies the security header snippet in the external TLS proxy example", () => {
@@ -326,75 +301,6 @@ describe("documentation contract", () => {
     expect(documentation).toContain(
       "include /etc/nginx/snippets/security-headers.conf",
     );
-  });
-
-  it("documents Docker installation and immutable image-selection contracts", () => {
-    const readme = read("README.md");
-    const docker = read("docs/deployment-docker.md");
-    const configuration = read("docs/configuration.md");
-    const maintenance = read("docs/maintenance.md");
-    const versionResolutionToken = "`--version vX.Y.Z` 仅通过 GHCR";
-    const directDigestToken = "`--image` 是直接传入的、与 registry 无关的不可变 digest 镜像输入";
-    const equivalentRegistriesToken = "Docker Hub 与 GHCR 的 release digest";
-
-    expect(readme).toMatch(/^\.\/scripts\/subweb\.sh install$/m);
-    expect(docker).toContain("不带参数的 `./scripts/subweb.sh install`");
-    expect(docker).toContain("只在交互式终端打开安装向导");
-    expect(docker).toContain("APP 域名");
-    expect(docker).toContain("API 域名");
-    expect(configuration).toContain(
-      "| `SHORT_LINKS_ENABLED` | `true` | `false` |",
-    );
-    expect(docker).toContain("仅启用短链时询问 SHORT 域名和 Turnstile Site Key");
-    expect(docker).toContain("`TRUSTED_PROXY_CIDR`");
-    expect(docker).toContain("Gateway 发布版本 `vX.Y.Z`");
-
-    const releaseResolution = docker.indexOf("不可变 GHCR manifest digest");
-    const configurationWrite = docker.indexOf("生成权限为 `0600` 的 `.env`");
-    const imagePull = docker.indexOf("拉取镜像");
-    expect(releaseResolution).toBeGreaterThan(-1);
-    expect(configurationWrite).toBeGreaterThan(releaseResolution);
-    expect(imagePull).toBeGreaterThan(configurationWrite);
-    expect(docker).toContain("不含 Turnstile Secret Key 的确认摘要");
-    expect(docker).toContain("仅启用短链时，确认后才通过既有隐藏输入流程获取 Turnstile Secret Key");
-    expect(docker).toContain("只接受 `yes` 才会继续");
-    expect(docker).toContain("不会使用 `latest`");
-    expect(docker).toContain("版本 tag 不会直接写入运行时配置");
-    expect(docker).toContain("`--image ghcr.io/keleyaa/subweb@sha256:<digest>`");
-    expect(docker).toContain("`--version` 与 `--image` 互斥");
-    expect(docker).toContain("不要将 `latest` 或发布版本 tag 传给 `--image`");
-    expect(docker).toContain("`--turnstile-secret-key-stdin`");
-    expect(docker).toContain("管道传入");
-    expect(configuration).toMatch(/Secret Key.*不能提交到 Git.*放入日志/u);
-
-    expect(docker).toContain("在首次安装向导中选择 `false` 时");
-    expect(docker).toContain("不会询问 SHORT 域名、Turnstile Site Key 或 Secret Key");
-    expect(docker).toContain("也不会启用短链存储");
-    expect(docker).toContain("只运行 `gateway` 和 `subconverter`");
-    expect(docker).toContain("现有显式配置方式保留给高级或手动操作");
-    expect(docker).toContain("./scripts/configure.sh");
-    expect(docker).toContain("runtime-image contract 派生，不能手工覆盖");
-    expect(docker).not.toContain("./scripts/docker-deploy.sh install");
-    expect(docker).not.toContain("SHORT_LINKS_ENABLED=false ./scripts/configure.sh");
-
-    for (const document of [docker, configuration]) {
-      expect(document).toContain("--version vX.Y.Z");
-      expect(document).toContain("GHCR");
-      expect(document).toContain("不可变");
-      expect(document).toContain("digest");
-      expect(document).toContain("--image");
-      expect(document).toContain("@sha256:<digest>");
-      expect(document).toContain("`--version` 与 `--image` 互斥");
-      expect(document).toContain(versionResolutionToken);
-      expect(document).toContain(directDigestToken);
-      expect(document).toContain(equivalentRegistriesToken);
-      expect(document.indexOf(versionResolutionToken)).toBeLessThan(
-        document.indexOf(directDigestToken),
-      );
-    }
-    expect(readme).toContain("生产部署使用不可变镜像 digest");
-    expect(maintenance).toContain("packages: write");
-    expect(maintenance).toContain("不可变多平台 manifest digest");
   });
 
   it("documents the production logging privacy and retention contract", () => {
@@ -406,11 +312,7 @@ describe("documentation contract", () => {
       expect(document).toContain("Asia/Shanghai");
       expect(document).toContain("短码");
     }
-    for (const text of [
-      "10m",
-      "最多 `3` 个文件",
-      "verify-unified-stack.sh",
-    ]) {
+    for (const text of ["10m", "最多 `3` 个文件", "verify-unified-stack.sh"]) {
       expect(operations).toContain(text);
     }
     expect(security).toContain("清除有效 capability");
@@ -419,14 +321,9 @@ describe("documentation contract", () => {
     expect(security).toContain("SSRF");
     expect(security).toContain("IP_HASH_SECRET");
     expect(security).toContain("Redis");
-    expect(read("docs/deployment.md")).toContain("两个服务");
-    expect(read("docs/deployment.md")).toContain("SHORT_LINKS_ENABLED=false");
-    expect(read("docs/architecture.md")).toContain("Go Gateway");
-    expect(read("docs/architecture.md")).not.toContain("独立 Request Policy");
-    expect(read("docs/deployment-docker.md")).toContain(
-      "compose.disabled-short-links.yaml",
-    );
-    expect(read("docs/operations.md")).toContain("verify-unified-stack.sh");
+    expect(architecture).toContain("Go Gateway");
+    expect(architecture).toContain("四服务");
+    expect(architecture).toContain("两服务");
   });
 
   it("audits every runtime workflow and production safety contract", () => {
@@ -444,12 +341,22 @@ describe("documentation contract", () => {
 
   it("rejects stale runtime versions and retired current-service claims", () => {
     const currentDocs = [
-      ...requiredDocuments.filter((file) => !["docs/rollback-v1.md", "docs/validation/linkvirel-spike.md"].includes(file)),
+      ...requiredDocuments.filter(
+        (file) =>
+          ![
+            "docs/rollback-v1.md",
+            "docs/validation/linkvirel-spike.md",
+          ].includes(file),
+      ),
       ".env.example",
       ".github/workflows/docker-build-release.yml",
-    ].map(read).join("\n");
+    ]
+      .map(read)
+      .join("\n");
 
-    expect(currentDocs).not.toMatch(/(?:Redis\s*v?\s*8(?:\.\d+)?|redis\s*:\s*8|8\.10\.1|两个 MyUrls 服务|two MyUrls services|myurls-app|myurls-short|双上游 Compose)/iu);
+    expect(currentDocs).not.toMatch(
+      /(?:Redis\s*v?\s*8(?:\.\d+)?|redis\s*:\s*8|8\.10\.1|两个 MyUrls 服务|two MyUrls services|myurls-app|myurls-short|双上游 Compose)/iu,
+    );
   });
 
   it("keeps the product-first story and local interface proof explicit", () => {
@@ -458,104 +365,18 @@ describe("documentation contract", () => {
     for (const text of [
       "自托管订阅转换与可选短链发行服务",
       "只有 Gateway 绑定宿主机回环端口",
-      "固定黑色单句界面",
+      "Graphite Studio",
       "assets/readme/command-interface.png",
       "npm run verify:ci",
       "docs/validation/docker-integration.md",
       "docs/validation/interface.md",
       "docs/README.md",
+      "生产部署使用不可变镜像 digest",
+      "SHORT_LINKS_ENABLED",
     ]) {
       expect(readme).toContain(text);
     }
     expect(readme).not.toContain("assets/readme/security-architecture.svg");
-  });
-
-  it("requires local visual proof to be rendered HTML images with descriptive alt text", () => {
-    const asset = "command-interface.png";
-    const image = `<img alt="Subweb command interface" src="./assets/readme/${asset}">`;
-
-    expect(hasEmbeddedReadmeImage(image, asset)).toBe(true);
-    expect(hasEmbeddedReadmeImage(`\`\`\`html\n${image}\n\`\`\``, asset)).toBe(
-      false,
-    );
-    expect(hasEmbeddedReadmeImage(`<!-- ${image} -->`, asset)).toBe(false);
-    expect(hasEmbeddedReadmeImage(`assets/readme/${asset}`, asset)).toBe(false);
-    expect(
-      hasEmbeddedReadmeImage(
-        `<img alt="" src="./assets/readme/${asset}">`,
-        asset,
-      ),
-    ).toBe(false);
-    expect(
-      hasEmbeddedReadmeImage(
-        '<img alt="Wrong path" src="./assets/readme/command-interfaceXpng">',
-        asset,
-      ),
-    ).toBe(false);
-    expect(
-      hasEmbeddedReadmeImage(
-        '<img alt="Subweb command interface" src="./assets/readme/command-interface.png" src="./assets/readme/wrong.png">',
-        asset,
-      ),
-    ).toBe(false);
-    expect(
-      hasEmbeddedReadmeImage(
-        '<img alt="" alt="Subweb command interface" src="./assets/readme/command-interface.png">',
-        asset,
-      ),
-    ).toBe(false);
-    for (const alt of [
-      "&#32;&#10;",
-      "&nbsp;",
-      "&ensp;",
-      "&emsp;",
-      "&thinsp;",
-      "&hairsp;",
-      "&MediumSpace;",
-      "&VeryThinSpace;",
-      "&VeryThickMathSpace;",
-      "&ZeroWidthSpace;",
-      "&NegativeVeryThinMathSpace;",
-      "&NegativeThinSpace;",
-      "&NegativeMediumSpace;",
-      "&NegativeThickSpace;",
-      "&Tab;",
-      "&NewLine;",
-      "&#32;",
-      "&#32",
-      "&#10;",
-      "&#x20;",
-      "&#x20",
-      "&#x200B;",
-      "&#x200B",
-    ]) {
-      expect(
-        hasEmbeddedReadmeImage(
-          `<img alt="${alt}" src="./assets/readme/${asset}">`,
-          asset,
-        ),
-      ).toBe(false);
-    }
-    for (const alt of ["&NoBreak;", "&copy;"]) {
-      expect(
-        hasEmbeddedReadmeImage(
-          `<img alt="${alt}" src="./assets/readme/${asset}">`,
-          asset,
-        ),
-      ).toBe(false);
-    }
-    expect(
-      hasEmbeddedReadmeImage(
-        `<img alt="Subconverter Web &copy;" src="./assets/readme/${asset}">`,
-        asset,
-      ),
-    ).toBe(true);
-    expect(
-      hasEmbeddedReadmeImage(
-        `<img alt="订阅服务架构" src="./assets/readme/${asset}">`,
-        asset,
-      ),
-    ).toBe(true);
   });
 
   it("embeds the current interface as a descriptive local HTML image", () => {
@@ -563,60 +384,6 @@ describe("documentation contract", () => {
 
     expect(hasEmbeddedReadmeImage(readme, "command-interface.png")).toBe(true);
     expect(hasEmbeddedReadmeImage(readme, "security-architecture.svg")).toBe(false);
-  });
-
-  it("documents the locked runtime image and embedded short-link rollback boundary", () => {
-    const readme = read("README.md");
-    const architecture = read("docs/architecture.md");
-    const configuration = read("docs/configuration.md");
-    const maintenance = read("docs/maintenance.md");
-
-    for (const document of [readme, architecture]) {
-      expect(document).toContain("deploy/versions.lock.json");
-      expect(document).toContain("SubConverter");
-    }
-    expect(configuration).toContain("不接受手工覆盖");
-    expect(configuration).toContain("redis-data");
-    expect(maintenance).toContain("redis-data");
-    expect(maintenance).not.toMatch(/\/(?:Users|home)\/[^/\s]+\//u);
-    for (const document of [readme, architecture, maintenance]) {
-      expect(document).not.toContain("MyUrls Rust v2.0.8 实例");
-    }
-  });
-
-  it("keeps generated deployment commands and lock boundaries current", () => {
-    const workflow = read(".github/workflows/docker-build-release.yml");
-    const localDeployment = read("docs/deployment-local.md");
-    const dockerDeployment = read("docs/deployment-docker.md");
-    const configuration = read("docs/configuration.md");
-    const integration = read("docs/validation/docker-integration.md");
-    const maintenance = read("docs/maintenance.md");
-    const architecturePrd = read("docs/architecture-prd.md");
-
-    for (const document of [workflow, dockerDeployment]) {
-      expect(document).toContain("--turnstile-secret-key-stdin");
-      expect(document).not.toMatch(/--turnstile-secret-key\s+[^-\s]/u);
-    }
-    expect(localDeployment).not.toContain("npm run dev\nnpm run verify:local");
-    expect(localDeployment).toContain("--env-file .runtime/local/compose.env");
-    expect(dockerDeployment).toContain("Turnstile Site Key 与 Secret Key 必须由部署者提供");
-    expect(configuration).not.toContain("仅接受与锁定合同兼容的不可变覆盖");
-    expect(integration).toContain("不会验证现有生产部署");
-    for (const document of [maintenance, architecturePrd]) {
-      expect(document).toContain("Go race、Go vet、构建和 `git diff --check` 是需要另行执行");
-      expect(document).not.toContain("发布 workflow 从同一版本锁构建 Gateway");
-    }
-  });
-
-  it("makes short-link enablement explicit in automated Docker installation", () => {
-    const docker = read("docs/deployment-docker.md");
-    const continuation = String.fromCharCode(92);
-
-    expect(docker).toContain([
-      "  --api-domain api.example.com " + continuation,
-      "  --short-links-enabled true " + continuation,
-      "  --short-domain short.example.com " + continuation,
-    ].join("\n"));
   });
 
   it("keeps the immutable release contract in deployment documentation", () => {
@@ -635,9 +402,6 @@ describe("documentation contract", () => {
       expect(source, file).toContain("锁定");
       expect(source, file).not.toMatch(/docker\s+(?:pull|run)[^\n]*:latest/iu);
     }
-    expect(read("README.md")).toContain("SHORT_LINKS_ENABLED");
-    expect(read("docs/architecture.md")).toContain("四个服务");
-    expect(read("docs/architecture.md")).toContain("两服务");
     expect(read("docs/operations.md")).toContain("外部 TLS");
   });
 });

@@ -39,6 +39,15 @@ const removedArtifacts = [
   'docs/superpowers/specs/2026-09-15-vps-runtime-design.md',
   'docs/superpowers/specs/2026-09-17-interactive-deployment-wizard-design.md',
   'deploy/subconverter/config/README.md',
+  'docs/quality-review.md',
+  'docs/subscription-delivery.md',
+  'docs/client-direct-delivery.md',
+  'docs/dns-ech-delivery.md',
+  'docs/default-routing-delivery.md',
+  'scripts/select-test-network.sh',
+  'src/components/dialog/DialogView.vue',
+  'compose.common-services.yaml',
+  'compose.disabled-short-links.yaml',
 ].map(rootFile);
 
 describe('project cleanup and independent-maintenance boundary', () => {
@@ -67,7 +76,7 @@ describe('project cleanup and independent-maintenance boundary', () => {
     expect(readme).toContain('Fork 与来源说明');
     expect(readme).toContain('https://github.com/stilleshan/subweb');
     expect(readme).toContain('Aethersailor/SubConverter-Extended');
-    expect(readme).toContain('固定黑色单句界面');
+    expect(readme).toContain('Graphite Studio');
     expect(readme).toContain('受控请求策略');
     expect(readme).not.toContain('http://127.0.0.1:25500');
     expect(dockerfile).not.toContain('LABEL maintainer');
@@ -76,7 +85,7 @@ describe('project cleanup and independent-maintenance boundary', () => {
     for (const ignoredPath of ['docs', 'tests', 'output', 'prototypes', '.worktrees', '.pi', '.runtime', '.superpowers', '.vitest', 'deploy/versions.lock.json.lock*']) {
       expect(dockerignore.split('\n')).toContain(ignoredPath);
     }
-    for (const ignoredPath of ['/.superpowers/', '/.vitest/', '/deploy/versions.lock.json.lock*']) {
+    for (const ignoredPath of ['/.superpowers/', '/.vitest/', '/.agents/', '/.gemini/', '/docs/assets/', '/deploy/versions.lock.json.lock*']) {
       expect(gitignore.split('\n')).toContain(ignoredPath);
     }
   });

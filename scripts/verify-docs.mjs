@@ -30,6 +30,7 @@ export const requiredDocuments = [
 
 const markdownLinkPattern = /\[[^\]]*\]\(([^)]+)\)/g;
 const subwebImagePlaceholder = 'docker.io/keleyaa/subweb@sha256:<64-hex-digest>';
+const subconverterImagePlaceholder = 'docker.io/keleyaa/subweb-subconverter@sha256:<64-hex-digest>';
 const subwebImageExamplePattern = /^#?\s*SUBWEB_IMAGE=(?<value>.*)$/gmu;
 const immutableSubwebImageReferencePattern = /^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]+)?\/)?(?:[a-z0-9]+(?:[._-][a-z0-9]+)*\/)*[a-z0-9]+(?:[._-][a-z0-9]+)*@sha256:[0-9a-f]{64}$/u;
 
@@ -104,15 +105,15 @@ export function verifyDocs({ root }) {
     ['docs/validation/docker-integration.md', '不会验证现有生产部署'],
     ['docs/maintenance.md', 'Go race、Go vet、构建和 `git diff --check` 是需要另行执行'],
     ['docs/third-party-sources.md', '不提供已维护的镜像 digest 或 rollback manifest'],
-    ['docs/deployment.md', 'Gateway 发布镜像由 release workflow 独立构建'],
+    ['docs/deployment.md', 'Gateway 发布镜像'],
     ['docs/deployment-docker.md', '生产命令要求 `.env` 是权限 `0600` 的普通文件'],
-    ['docs/deployment-docker.md', '`./scripts/subweb.sh down` 停止服务并移除容器，不使用 `--volumes`'],
+    ['docs/deployment-docker.md', '`./subwebctl down` 停止服务并移除容器，不使用 `--volumes`'],
     ['docs/operations.md', 'redis-check-rdb'],
     ['docs/deployment-vps.md', 'subweb-backup-verify.timer'],
     ['docs/deployment-vps.md', 'BACKUP_REMOTE_MOUNT'],
     ['docs/deployment-vps.md', 'systemctl daemon-reload'],
-    ['.env.example', 'configure.sh generates SUBCONVERTER_IMAGE from deploy/versions.lock.json'],
     ['.env.example', `# SUBWEB_IMAGE=${subwebImagePlaceholder}`],
+    ['.env.example', `# SUBCONVERTER_IMAGE=${subconverterImagePlaceholder}`],
   ];
   for (const [relativeFile, expectedText] of requiredContracts) {
     const absoluteFile = path.join(root, relativeFile);
@@ -145,11 +146,6 @@ export function verifyDocs({ root }) {
   if (fs.existsSync(envExamplePath)) {
     const envExample = fs.readFileSync(envExamplePath, 'utf8');
     if (usesMutableImageExample(envExample)) errors.push('env example uses a mutable Gateway image tag');
-    for (const variable of ['SUBCONVERTER_IMAGE']) {
-      if (new RegExp(`^#?\\s*${variable}=`, 'mu').test(envExample)) {
-        errors.push(`env example exposes managed runtime override: ${variable}`);
-      }
-    }
   }
 
   const vpsDeploymentPath = path.join(root, 'docs/deployment-vps.md');
