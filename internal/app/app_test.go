@@ -299,7 +299,11 @@ func TestDumpDBReportsInvalidLiveSocket(t *testing.T) {
 func TestBackupClientRequiresPrivateSocketPermissions(t *testing.T) {
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "admin")
-	if err := os.Mkdir(dir, 0o755); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A restrictive umask would otherwise make this negative fixture private.
+	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	socket := filepath.Join(dir, "backup.sock")
