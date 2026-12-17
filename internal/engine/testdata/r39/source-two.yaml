@@ -1,0 +1,6 @@
+# Synthetic fixture. Deliberately reuses the first source's local names.
+proxies:
+  - {name: Entry39, type: ss, server: second-entry.example, port: 443, cipher: aes-128-gcm, password: sample}
+  - {name: GroupChain39, type: ss, server: second-exit.example, port: 443, cipher: aes-128-gcm, password: sample, dialer-proxy: Chain39}
+proxy-groups:
+  - {name: Chain39, type: select, proxies: [Entry39]}

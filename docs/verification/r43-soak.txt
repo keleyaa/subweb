@@ -1,0 +1,63 @@
+R43 / G-43-11 引擎和 HTTP 长稳记录
+
+基线 7f9364a95d4b9dacf2c865551f2039763f52db07 叠加第 43 轮修复。
+在 Docker Desktop 的两个独立 linux/arm64 容器内并行运行。每个容器上限为 1 CPU、1 GiB、256 PID。
+全程使用合成输入，未访问订阅服务。镜像信息依次为本机 ID、平台、字节数和运行 UID。
+
+docker build --build-arg VERSION=r43-fixed -t subweb:r43-fixed .
+sha256:1cc91fad55c778909799b7ced67c79c6c5ccd155eecf4faba28c7b99bfec7450 linux/arm64 26017928 65532
+
+引擎测试从同一份源码编译测试二进制并只读挂载，在断网容器内执行，镜像只提供根文件系统。
+4 个工作协程各先执行一次 59,999 条域名规则加 MATCH 的转换，随后在 300 秒测试窗口的剩余时间内循环执行小规则转换。
+conversions 为两种负载合计的转换总数，60000-rule-conversions 为其中的大规则转换次数，预期为 4。
+Docker 采样依次为内存使用量和上限、CPU 使用率、PID 数。共 27 个样本，内存采样最大值 340.2 MiB，瞬时峰值未知。
+
+bash scripts/soak-engine.sh . subweb:r43-fixed
+340.2MiB / 1GiB | 111.20% | 6
+54.49MiB / 1GiB | 98.77% | 8
+53.92MiB / 1GiB | 99.92% | 8
+53.63MiB / 1GiB | 97.41% | 8
+52.88MiB / 1GiB | 98.32% | 8
+52.92MiB / 1GiB | 99.20% | 8
+53.5MiB / 1GiB | 99.17% | 8
+53.85MiB / 1GiB | 99.16% | 8
+53.38MiB / 1GiB | 98.97% | 8
+52.95MiB / 1GiB | 99.64% | 8
+53.81MiB / 1GiB | 99.91% | 8
+53.29MiB / 1GiB | 101.27% | 8
+53.5MiB / 1GiB | 101.58% | 8
+47.94MiB / 1GiB | 99.15% | 8
+47.82MiB / 1GiB | 98.88% | 8
+47.68MiB / 1GiB | 98.41% | 8
+47.5MiB / 1GiB | 99.40% | 8
+47.82MiB / 1GiB | 99.04% | 9
+47.2MiB / 1GiB | 99.15% | 9
+48.04MiB / 1GiB | 97.85% | 9
+47.69MiB / 1GiB | 99.50% | 9
+45.14MiB / 1GiB | 98.53% | 9
+45.45MiB / 1GiB | 99.38% | 9
+45.47MiB / 1GiB | 100.11% | 9
+46.47MiB / 1GiB | 98.69% | 9
+46.21MiB / 1GiB | 98.63% | 9
+46.73MiB / 1GiB | 99.33% | 9
+=== RUN   TestResourceSoakR39
+    soak_r39_test.go:84: duration=5m0.059354429s workers=4 conversions=1568927 60000-rule-conversions=4
+--- PASS: TestResourceSoakR39 (300.07s)
+PASS
+exit and OOMKilled 0 false
+
+HTTP 测试运行镜像内的服务，回环随机端口，关闭短链和托管。4 个线程每半秒合计 3 次转换和 1 次诊断，检查响应内容、CORS 和每分钟的就绪状态。
+本项只统计 HTTP 请求。两类测试负载不同，分别计数。
+
+python3 -I scripts/http-gate.py subweb:r43-fixed
+image sha256:1cc91fad55c778909799b7ced67c79c6c5ccd155eecf4faba28c7b99bfec7450
+Warmup and CORS passed, 1 CPU, 1 GiB, 256 PIDs, synthetic inline URI
+elapsed=60.00s readiness OK
+elapsed=120.00s readiness OK
+elapsed=180.00s readiness OK
+elapsed=240.01s readiness OK
+elapsed=300.01s readiness OK
+exit OOMKilled restarts 0 false 0
+HTTP PASS duration=300.01s workers=4 conversions=1800 inspections=600 errors=0
+
+第 44 轮复验单独记录在 r44-soak.txt，内核样本与探针计数见 r44-kernels.md。以上历史数据保持原值。

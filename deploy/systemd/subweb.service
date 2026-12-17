@@ -1,0 +1,24 @@
+[Unit]
+Description=Subweb v4 Single-Container Stack
+Requires=docker.service
+Wants=network-online.target
+After=docker.service network-online.target
+
+[Service]
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/subweb
+ExecStart=/opt/subweb/subweb up --no-pull
+ExecStop=/opt/subweb/subweb down
+TimeoutStartSec=120
+TimeoutStopSec=105
+
+[Install]
+WantedBy=multi-user.target

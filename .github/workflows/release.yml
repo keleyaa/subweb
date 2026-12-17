@@ -1,0 +1,126 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify frontend and Go tests
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+          test -s internal/webui/dist/index.html
+          go vet ./...
+          go vet ./scripts/testdata/redis-verify.go
+          go test -race -count=1 ./...
+
+      - name: Check browser and Redis gates offline
+        run: |
+          node scripts/browser-gate.mjs --self-test
+          python3 -I scripts/redis-gate.py --self-test
+          python3 -I -O scripts/testdata/test_redis_gate.py
+
+      - name: Verify deployment templates
+        run: |
+          bash scripts/verify-deployment.sh
+          bash scripts/verify-deployment-selftest.sh
+
+      - name: Normalize lowercase GHCR repository name
+        id: meta
+        run: echo "repo=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Classify release tag
+        id: tags
+        run: bash scripts/release-tags.sh "$GITHUB_REF_NAME" "${{ steps.meta.outputs.repo }}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Verify the native container before publishing
+        run: |
+          docker buildx build --load --platform linux/amd64 \
+            --build-arg "VERSION=$GITHUB_REF_NAME" -t subweb:release-smoke .
+          bash scripts/smoke-container.sh subweb:release-smoke
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch image
+        id: docker
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ github.ref_name }}
+          tags: ${{ steps.tags.outputs.tags }}
+
+      - name: Build cross-platform binaries and deployment bundles
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+          IMAGE_REPOSITORY: ${{ steps.meta.outputs.repo }}
+          IMAGE_DIGEST: ${{ steps.docker.outputs.digest }}
+        run: |
+          mkdir -p release-assets
+          printf 'SUBWEB_IMAGE=ghcr.io/%s@%s\n' "$IMAGE_REPOSITORY" "$IMAGE_DIGEST" > release-assets/images.env
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
+              -ldflags="-s -w -X main.buildVersion=${RELEASE_VERSION}" \
+              -o "release-assets/subweb-linux-${arch}" ./cmd/subweb
+            bundle_dir="$(mktemp -d "$RUNNER_TEMP/subweb-${arch}.XXXXXXXX")"
+            mkdir -p "$bundle_dir/deploy" "$bundle_dir/docs" "$bundle_dir/scripts"
+            cp "release-assets/subweb-linux-${arch}" "$bundle_dir/subweb"
+            cp compose.yaml .env.example LICENSE "$bundle_dir/"
+            cp scripts/{verify-deployment.sh,verify-deployment-selftest.sh,release-tags.sh} "$bundle_dir/scripts/"
+            cp release-assets/images.env "$bundle_dir/deploy/images.env"
+            cp -R deploy/nginx deploy/systemd "$bundle_dir/deploy/"
+            cp docs/{architecture,configuration,deployment,operations}.md "$bundle_dir/docs/"
+            # The offline README uses the local index and image alt text.
+            sed -E 's|<img .*alt="([^"]*)">|\1|; s|href="docs/README.md"|href="#文档索引"|; /docs\/README\.md/d' README.md > "$bundle_dir/README.md"
+            archive="release-assets/subweb-${RELEASE_VERSION}-linux-${arch}.tar.gz"
+            tar -C "$bundle_dir" -czf "$archive" .
+            tar -tzf "$archive" | grep -Fx './LICENSE'
+            tar -tzf "$archive" | grep -Fx './scripts/verify-deployment.sh'
+            tar -xOzf "$archive" ./LICENSE | cmp - LICENSE
+            check_dir="$(mktemp -d "$RUNNER_TEMP/check-${arch}.XXXXXXXX")"
+            tar -xzf "$archive" -C "$check_dir" ./scripts
+            for script in scripts/{verify-deployment.sh,verify-deployment-selftest.sh,release-tags.sh}; do
+              test -x "$check_dir/$script"
+              cmp "$script" "$check_dir/$script"
+            done
+          done
+          (cd release-assets && sha256sum subweb-linux-* subweb-*.tar.gz images.env > SHA256SUMS.txt)
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ steps.tags.outputs.prerelease }}
+          files: release-assets/*

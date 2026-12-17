@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /sub
+Disallow: /short-api/
+Disallow: /managed-api/
+Disallow: /managed/
+Disallow: /healthz
+Disallow: /readyz
+Disallow: /*?*
+
+Sitemap: __SUBWEB_PUBLIC_ORIGIN__/sitemap.xml

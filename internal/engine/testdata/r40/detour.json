@@ -1,0 +1,13 @@
+{
+  "outbounds": [
+    {"type": "trojan", "tag": "Entry", "server": "entry.example", "server_port": 443, "password": "sample", "tls": {"enabled": true}},
+    {"type": "trojan", "tag": "Exit", "server": "exit.example", "server_port": 443, "password": "sample", "tls": {"enabled": true}, "detour": "Chain"},
+    {"type": "selector", "tag": "Chain", "outbounds": ["Auto", "local"], "default": "Auto"},
+    {"type": "urltest", "tag": "Auto", "outbounds": ["Entry", "local"], "interval": "2m", "tolerance": 17},
+    {"type": "direct", "tag": "local"}
+  ],
+  "dns": {
+    "servers": [{"type": "https", "tag": "main", "server": "192.0.2.53", "path": "/dns-query"}],
+    "final": "main"
+  }
+}

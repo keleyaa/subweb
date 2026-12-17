@@ -1,0 +1,62 @@
+R44 / G-44-11 引擎与 HTTP 长稳记录
+
+基线 3ded038368d109b95b690bd8b75ef764a7f213d9 加第 44 轮修复。
+本机 Docker Desktop，两个独立的 linux/arm64 容器并行运行，每个容器上限为 1 CPU、1 GiB、256 PID。
+使用合成输入，未访问真实订阅。镜像信息依次为 ID、平台、字节数和运行 UID。
+
+docker build --build-arg VERSION=r44-fixed -t subweb:r44-fixed .
+sha256:173300d173f57b65f14e55e2f76769e3020caef17f3a3ea20c05197f97cb1d81 linux/arm64 26095086 65532
+
+引擎在断网容器内运行同源测试二进制。4 个工作协程各先执行一次 59,999 条域名规则加 MATCH 的转换。
+随后在 300 秒测试窗口的剩余时间内循环执行小规则转换。
+conversions 为转换总数，包含 60000-rule-conversions 所列的 4 次大规则转换。
+Docker 采样列依次为内存用量及上限、CPU 使用率和 PID 数。
+共 27 个样本，内存采样最大值 290.3 MiB，瞬时峰值未知。
+
+bash scripts/soak-engine.sh . subweb:r44-fixed
+290.3MiB / 1GiB | 98.69% | 6
+54.46MiB / 1GiB | 100.63% | 8
+52.4MiB / 1GiB | 97.65% | 8
+53.15MiB / 1GiB | 99.60% | 8
+52.94MiB / 1GiB | 99.12% | 8
+49.78MiB / 1GiB | 99.45% | 8
+50.58MiB / 1GiB | 99.79% | 8
+50.49MiB / 1GiB | 99.23% | 8
+52.53MiB / 1GiB | 98.84% | 8
+53.37MiB / 1GiB | 98.28% | 8
+51.11MiB / 1GiB | 99.80% | 8
+54.15MiB / 1GiB | 100.11% | 8
+54.57MiB / 1GiB | 99.23% | 8
+54.13MiB / 1GiB | 99.89% | 8
+52.54MiB / 1GiB | 98.67% | 8
+52.8MiB / 1GiB | 98.51% | 8
+52.48MiB / 1GiB | 98.59% | 8
+50.62MiB / 1GiB | 98.72% | 8
+51.41MiB / 1GiB | 98.81% | 8
+50.89MiB / 1GiB | 98.04% | 8
+50.55MiB / 1GiB | 100.21% | 8
+50.59MiB / 1GiB | 98.85% | 8
+51.25MiB / 1GiB | 98.93% | 8
+52.91MiB / 1GiB | 99.65% | 8
+52.24MiB / 1GiB | 99.28% | 8
+52.54MiB / 1GiB | 99.40% | 8
+52.57MiB / 1GiB | 100.77% | 8
+=== RUN   TestResourceSoakR39
+    soak_r39_test.go:84: duration=5m0.069554929s workers=4 conversions=1294597 60000-rule-conversions=4
+--- PASS: TestResourceSoakR39 (300.09s)
+PASS
+exit and OOMKilled 0 false
+
+HTTP 在回环随机端口访问镜像内的服务，已关闭短链和托管。
+每半秒 4 个线程合计执行 3 次转换与 1 次诊断，每分钟复查就绪状态。HTTP 请求单独计数。
+
+python3 -I scripts/http-gate.py subweb:r44-fixed
+image sha256:173300d173f57b65f14e55e2f76769e3020caef17f3a3ea20c05197f97cb1d81
+Warmup and CORS passed, 1 CPU, 1 GiB, 256 PIDs, synthetic inline URI
+elapsed=60.00s readiness OK
+elapsed=120.00s readiness OK
+elapsed=180.00s readiness OK
+elapsed=240.00s readiness OK
+elapsed=300.01s readiness OK
+exit OOMKilled restarts 0 false 0
+HTTP PASS duration=300.01s workers=4 conversions=1800 inspections=600 errors=0

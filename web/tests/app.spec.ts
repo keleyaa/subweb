@@ -1,0 +1,38 @@
+import { createSSRApp } from 'vue';
+import { renderToString } from '@vue/server-renderer';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import App from '../src/App.vue';
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('Subweb Studio', () => {
+  it('gives advanced filtering and backend controls accessible names', async () => {
+    vi.stubGlobal('window', {});
+    const html = await renderToString(createSSRApp(App));
+    expect(html).toContain('aria-label="包含节点正则表达式"');
+    expect(html).toContain('aria-label="排除节点正则表达式"');
+    expect(html).toContain('aria-label="自定义转换后端地址"');
+  });
+
+  it('explains how to configure a backend when runtime configuration is missing', async () => {
+    vi.stubGlobal('window', {});
+    const html = await renderToString(createSSRApp(App));
+    expect(html).toContain('后端尚未配置');
+    expect(html).toContain('自定义后端地址');
+  });
+});
+
+describe('runtime configuration', () => {
+  it('keeps the app usable when configuration contains invalid types', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('window', { __SUBWEB_CONFIG__: {
+      apiUrl: 42, customBackendEnabled: 'false', menuItem: 'bad',
+      remoteConfigOptions: [null], conversionMaxRequestBytes: -1,
+    } });
+    const html = await renderToString(createSSRApp(App));
+    expect(html).toContain('后端尚未配置');
+    expect(html).toContain('aria-label="自定义转换后端地址"');
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});

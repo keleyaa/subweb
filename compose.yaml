@@ -1,0 +1,64 @@
+services:
+  subweb:
+    image: ${SUBWEB_IMAGE:?SUBWEB_IMAGE must be pinned to repo@sha256:...}
+    restart: unless-stopped
+    stop_grace_period: 90s
+    mem_limit: ${SUBWEB_MEM_LIMIT:-1g}
+    cpus: "${SUBWEB_CPUS:-1}"
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    ports:
+      - "127.0.0.1:${SUBWEB_PORT:-18080}:8080"
+    volumes:
+      - subweb-data:/data
+    environment:
+      - LISTEN_ADDR=0.0.0.0:8080
+      - DATA_DIR=/data
+      - APP_DOMAIN
+      - APP_ORIGIN
+      - API_DOMAIN
+      - API_URL
+      - SUBWEB_PORT
+      - SUBWEB_ALLOW_EMPTY_DB=false
+      - LOG_LEVEL
+      - CUSTOM_BACKEND_ENABLED
+      - SHORT_LINKS_ENABLED
+      - SHORT_DOMAIN
+      - SHORT_ORIGIN
+      - SHORT_LINK_TTL_SECONDS
+      - SHORT_LINK_MAX_ACTIVE
+      - SHORT_LINK_DAILY_LIMIT
+      - SHORT_LINK_DAILY_WINDOW_SECONDS
+      - SHORT_LINK_DAILY_MAX_KEYS
+      - IP_HASH_SECRET
+      - TRUSTED_PROXY_CIDR
+      - TURNSTILE_ENABLED
+      - TURNSTILE_SITE_KEY
+      - TURNSTILE_SECRET_KEY
+      - MANAGED_SUBSCRIPTIONS_ENABLED
+      - MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN
+      - MANAGED_SUBSCRIPTIONS_ALLOW_SNAPSHOTS
+      - CONVERSION_RATE_LIMIT
+      - CONVERSION_RATE_MAX_KEYS
+      - CONVERSION_RATE_WINDOW_SECONDS
+      - CONVERSION_MAX_REQUEST_BYTES
+      - CONVERSION_MAX_RESPONSE_BYTES
+      - CONVERSION_REQUEST_TIMEOUT_MS
+      - CONVERSION_DNS_TIMEOUT_MS
+      - CONVERSION_CONNECT_TIMEOUT_MS
+      - CONVERSION_MAX_CONCURRENCY=${CONVERSION_MAX_CONCURRENCY:-4}
+      - CONVERSION_MAX_CONCURRENCY_PER_IP
+
+volumes:
+  subweb-data:

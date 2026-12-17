@@ -1,0 +1,23 @@
+proxies:
+  - {name: Entry, type: trojan, server: entry.example, port: 443, password: sample}
+  - {name: Exit, type: trojan, server: exit.example, port: 443, password: sample, dialer-proxy: Chain}
+proxy-groups:
+  - name: Chain
+    type: select
+    proxies: [Entry, PASS-RULE]
+    empty-fallback: Entry
+    disable-udp: true
+    expected-status: "204"
+    max-failed-times: 3
+    hidden: false
+    icon: https://assets.example/chain.png
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  nameserver: [192.0.2.53]
+  proxy-server-nameserver: [192.0.2.54]
+  fake-ip-filter: ["+.local.example", "rule-set:missing-fake"]
+  nameserver-policy:
+    "+.a.example,rule-set:missing-main": [192.0.2.55]
+  proxy-server-nameserver-policy:
+    "+.b.example,rule-set:missing-proxy": [192.0.2.56]

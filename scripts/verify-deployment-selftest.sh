@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Verify the verification script and exercise negative fixtures.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+script=${2:-scripts/verify-deployment.sh}
+static_check() {
+  local check=$1
+  [[ -s $check ]] || { echo 'deployment verifier is empty' >&2; return 1; }
+  bash -n "$check" || return 1
+  for pattern in 'https_listener() {' 'port+0>65535' 'print "ipv4"' 'print "ipv6"' \
+    'nginx_directives < deploy/nginx/subweb.conf > "$check_dir/directives.conf" ||' \
+    'listener=$(https_listener < "$check_dir/directives.conf") ||' \
+    'read -r family https_port <<< "$listener"' \
+    '-p "127.0.0.1::$https_port"' 'binding=$(docker port "$container_id" "$https_port/tcp")'; do
+    grep -Fq -- "$pattern" "$check" || { echo "deployment verifier missing required check $pattern" >&2; return 1; }
+  done
+  if grep -Eq '(^|[;[:space:]])https_port=' "$check"; then
+    echo 'deployment verifier missing required check: parsed port must not be overridden' >&2
+    return 1
+  fi
+  for pattern in 'docker compose.*config --quiet' 'nginx.* -t' 'systemd-analyze verify' \
+    'default\[\[:space:\]\]' 'ReadWritePaths' \
+    '^[[:space:]]*known_status=\$\(curl .*--noproxy' '^unknown_status=\$\(curl .*--noproxy' \
+    '^[[:space:]]*--resolve "\$known_host:\$port:127\.0\.0\.1" "https://\$known_host:\$port/"' \
+    '^[[:space:]]*--resolve "\$known_host:\$port:127\.0\.0\.1" -H "Host: \$unknown_host" "https://\$known_host:\$port/".*\|\| unknown_rc=\$\?$' \
+    '^\[\[ \$known_status == 502 \]\] \|\| \{ .*exit 1; \}$' \
+    '^\[\[ \$unknown_rc == 52 && \$unknown_status == 000 \]\] \|\| \{ .*exit 1; \}$'; do
+    grep -Eq "$pattern" "$check" || { echo "deployment verifier missing required check $pattern" >&2; return 1; }
+  done
+}
+static_check "$script"
+# Never execute a caller-supplied static fixture. The repository parser reads
+# only stdin in this mode and requires neither Docker nor a live listener.
+if [[ $# -lt 2 ]]; then
+  listen_fixture() {
+    local expected=$1 got
+    got=$(printf '%b' "$2" | bash scripts/verify-deployment.sh --check-listener)
+    [[ $got == "$expected" ]] || { echo "listener: expected $expected, got $got" >&2; exit 1; }
+  }
+  listen_fixture 'ipv4 443' 'server { listen 443 ssl; }'
+  listen_fixture 'ipv4 8443' 'server\r\n{\r\n location / { }\r\n listen 8443 ssl\r\n;\r\n}\r\n'
+  listen_fixture 'ipv6 8443' 'server{ listen 80; listen [::]:8443 ssl; }'
+  listen_fixture 'ipv4 7443' 'server{ listen [::]:8443 ssl; listen *:7443 ssl; }'
+  listen_fixture 'ipv4 8443' 'server { set $v "a\nlisten 1111 ssl;\n}\nb"; listen 8443 ssl; }'
+  for bad in 'server {}' 'server { listen 80; }' 'server { listen 65536 ssl; }' \
+    'server { listen 8443 ssl;' 'server { listen 8443 ssl; } }' 'server { listen 8443 ssl; set $v "abc'; do
+    rc=0
+    result=$(bash scripts/verify-deployment.sh --check-listener <<< "$bad") || rc=$?
+    [[ $rc == 1 && -z $result ]] || { echo 'invalid listener returned a result' >&2; exit 1; }
+  done
+fi
+if [[ ${1:-} == --static ]]; then exit 0; fi
+[[ $# == 0 ]] || { echo 'usage: verify-deployment-selftest.sh [--static [script]]' >&2; exit 2; }
+for file in scripts/verify-deployment-selftest.sh scripts/release-tags.sh; do bash -n "$file"; done
+base=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/subweb-selftest.XXXXXXXX")
+trap 'rm -rf -- "$base"' EXIT
+mkdir -p "$base/scripts" "$base/deploy"
+cp scripts/verify-deployment.sh "$base/scripts/"
+cp compose.yaml "$base/"
+if [[ -f compose.dev.yaml ]]; then cp compose.dev.yaml "$base/"; fi
+cp -R deploy/nginx deploy/systemd "$base/deploy/"
+(cd "$base" && bash scripts/verify-deployment.sh)
+cp "$base/compose.yaml" "$base/compose.good"
+sed '/^[[:space:]]*image:.*SUBWEB_IMAGE/d' "$base/compose.good" > "$base/compose.yaml"
+if (cd "$base" && bash scripts/verify-deployment.sh); then echo 'broken compose passed' >&2; exit 1; fi
+mv "$base/compose.good" "$base/compose.yaml"
+cp "$base/deploy/nginx/subweb.conf" "$base/nginx.good"
+# Exercise a non-default deployment even when the caller kept the stock port.
+sed -E '/^[[:space:]]*listen[[:space:]].*[[:space:]]ssl[[:space:];]/s/([0-9]+)([[:space:]]+ssl)/8443\2/' "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"
+grep -Eq 'listen[[:space:]]+([^[:space:]]*:)?8443[[:space:]]+ssl' "$base/deploy/nginx/subweb.conf" || { echo 'missing 8443 fixture' >&2; exit 1; }
+(cd "$base" && bash scripts/verify-deployment.sh)
+if grep -Eq 'listen[[:space:]]+\[::\]:8443' "$base/deploy/nginx/subweb.conf"; then
+  sed -E '/^[[:space:]]*listen[[:space:]]+((0\.0\.0\.0|\*):)?8443[[:space:]]+ssl/d' "$base/deploy/nginx/subweb.conf" > "$base/v6"
+  mv "$base/v6" "$base/deploy/nginx/subweb.conf"
+  (cd "$base" && bash scripts/verify-deployment.sh)
+fi
+sed -E '/^[[:space:]]*listen[[:space:]].*[[:space:]]ssl[[:space:];]/d' "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"
+if (cd "$base" && bash scripts/verify-deployment.sh); then echo 'missing HTTPS listener passed' >&2; exit 1; fi
+sed 's/^[[:space:]]*default "";/    default https:\/\/unexpected.example;/' "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"
+if (cd "$base" && bash scripts/verify-deployment.sh); then echo 'broken Host map passed' >&2; exit 1; fi
+cp "$base/nginx.good" "$base/deploy/nginx/subweb.conf"
+printf '\ninvalid_nginx_directive on;\n' >> "$base/deploy/nginx/subweb.conf"
+if (cd "$base" && bash scripts/verify-deployment.sh); then echo 'broken nginx passed' >&2; exit 1; fi
+mv "$base/nginx.good" "$base/deploy/nginx/subweb.conf"
+printf '\nInvalidDirective=yes\n' >> "$base/deploy/systemd/subweb-backup.service"
+if (cd "$base" && bash scripts/verify-deployment.sh); then echo 'broken systemd passed' >&2; exit 1; fi
+# Also verify the static gate itself catches a replaced verifier.
+printf '#!/bin/sh\nexit 0\n' > "$base/empty.sh"
+if static_check "$base/empty.sh"; then echo 'empty verifier passed' >&2; exit 1; fi
+printf 'Deployment negative selftests passed (SUBWEB_IMAGE, nginx, systemd).\n'

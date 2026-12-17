@@ -1,0 +1,39 @@
+R39 / G-39-11  合成引擎长稳回归
+基线 ad3fd09 加本轮修复，macOS arm64 上的 Docker Desktop linux/arm64。
+在修复副本根目录执行下列命令。需要本地 Go 模块和指定摘要的运行镜像。
+容器无网络、1 CPU、1 GiB、256 PID。每个工作协程首次转换 59,999 条域名规则并加上 MATCH，随后重复小样本转换。
+以下为 Docker 定时采样，不能用于推断精确内存峰值。该测试没有启动 HTTP 服务或连接外部节点。
+
+bash scripts/soak-engine.sh . gcr.io/distroless/static-debian12@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+312.3MiB / 1GiB | 98.84% | 6
+56.04MiB / 1GiB | 98.93% | 7
+54.63MiB / 1GiB | 98.83% | 7
+51.7MiB / 1GiB | 102.11% | 7
+47.62MiB / 1GiB | 98.41% | 8
+47.62MiB / 1GiB | 103.54% | 8
+48.86MiB / 1GiB | 99.67% | 8
+51.22MiB / 1GiB | 97.05% | 8
+49.3MiB / 1GiB | 99.45% | 8
+49.5MiB / 1GiB | 98.53% | 8
+49.38MiB / 1GiB | 101.81% | 8
+49.06MiB / 1GiB | 100.50% | 8
+49.61MiB / 1GiB | 100.37% | 8
+50.24MiB / 1GiB | 99.54% | 8
+49.58MiB / 1GiB | 99.77% | 8
+53.7MiB / 1GiB | 98.82% | 8
+51.04MiB / 1GiB | 98.64% | 8
+52.18MiB / 1GiB | 99.56% | 8
+49.72MiB / 1GiB | 99.36% | 8
+49.3MiB / 1GiB | 99.00% | 8
+49.9MiB / 1GiB | 99.21% | 8
+50.58MiB / 1GiB | 100.14% | 8
+49.43MiB / 1GiB | 99.98% | 8
+49.9MiB / 1GiB | 100.12% | 8
+50.02MiB / 1GiB | 99.26% | 8
+50.39MiB / 1GiB | 99.26% | 8
+49.84MiB / 1GiB | 99.08% | 8
+=== RUN   TestResourceSoakR39
+    soak_r39_test.go:84: duration=5m0.040302344s workers=4 conversions=1380761 60000-rule-conversions=4
+--- PASS: TestResourceSoakR39 (300.05s)
+PASS
+exit and OOMKilled 0 false

@@ -1,0 +1,13 @@
+# Synthetic fixture. All credentials and hosts are examples.
+proxies:
+  - {name: Entry39, type: ss, server: entry.example, port: 443, cipher: aes-128-gcm, password: sample}
+  - {name: NodeChain39, type: ss, server: node-chain.example, port: 443, cipher: aes-128-gcm, password: sample, dialer-proxy: Entry39}
+  - {name: GroupChain39, type: ss, server: group-chain.example, port: 443, cipher: aes-128-gcm, password: sample, dialer-proxy: Chain39}
+  - {name: Broken39, type: ss, server: broken.example, port: 443, cipher: aes-128-gcm, password: sample, dialer-proxy: Missing39}
+proxy-groups:
+  - {name: Chain39, type: select, proxies: [Entry39, DIRECT]}
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  nameserver: [223.5.5.5]
+  fake-ip-filter: ['*.lan', 'rule-set:missing39']

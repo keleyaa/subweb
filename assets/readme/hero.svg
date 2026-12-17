@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="328" viewBox="0 0 1200 328" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">Subweb Converter</title>
+  <desc id="hero-desc">同一个 Shadowsocks 示例节点输出到 Mihomo 时类型为 ss，输出到 sing-box 时类型为 shadowsocks。</desc>
+  <rect width="1200" height="328" rx="24" fill="#090a0d"/>
+  <g fill="#f6f7f9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <g id="wordmark" transform="translate(56 50)">
+      <g transform="translate(3 0)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M0 4 18 20 0 36" stroke="#6ea4ff" stroke-width="9"/>
+        <path d="M29 7h13a13 13 0 0 1 0 26H29M26 20h21" stroke="#f6f7f9" stroke-width="6"/>
+      </g>
+      <text x="0" y="128" font-size="86" font-weight="720" letter-spacing="-3">Subweb</text>
+      <text x="0" y="213" font-size="86" font-weight="500" letter-spacing="-3" fill="#6ea4ff">Converter</text>
+    </g>
+    <g id="route" fill="none" stroke="#6ea4ff" stroke-width="3.5" stroke-linecap="round">
+      <path d="M646 164h26q25 0 25-25v-25q0-25 25-25h37M697 139v75q0 25 25 25h37"/>
+      <path d="m750 80 10 9-10 9m0 132 10 9-10 9"/>
+      <circle cx="697" cy="164" r="6" fill="#6ea4ff"/>
+    </g>
+    <g id="sample" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+      <rect x="474" y="122" width="172" height="84" rx="20" fill="#6ea4ff" fill-opacity=".12"/>
+      <text x="560" y="176" fill="#6ea4ff" text-anchor="middle" font-size="40" font-weight="600">ss://</text>
+    </g>
+    <g id="formats" transform="translate(790 0)">
+      <text y="87" font-size="40" font-weight="650">Mihomo</text>
+      <text y="237" font-size="40" font-weight="650">sing-box</text>
+      <g font-size="29" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#aab6ce">
+        <text y="128">type: <tspan fill="#63ddb6">ss</tspan></text>
+        <text y="278">type: <tspan fill="#63ddb6">shadowsocks</tspan></text>
+      </g>
+      <path d="M0 164h352" stroke="#aab6ce" stroke-opacity=".23" stroke-width="2"/>
+    </g>
+  </g>
+</svg>

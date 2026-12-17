@@ -1,0 +1,56 @@
+R40 / G-40-11  合成引擎与 HTTP 长稳复验
+基线 f26f7f4 加本轮修复，macOS arm64 上的 Docker Desktop linux/arm64。
+运行镜像为原版 Dockerfile 构建的 subweb:r40-audit，两个测试均限制 1 CPU、1 GiB 和 256 PID。
+引擎测试关闭网络，使用独立编译的测试程序作为入口。每个工作协程先执行一次 59,999 条域名规则加 MATCH 的转换。
+Docker 定时采样依次为内存用量和上限、CPU 用量、PID 数。采样最大值不代表精确峰值。
+
+bash scripts/soak-engine.sh . subweb:r40-audit
+388.7MiB / 1GiB | 100.05% | 6
+53.25MiB / 1GiB | 100.70% | 8
+52.04MiB / 1GiB | 99.88% | 8
+54.64MiB / 1GiB | 99.11% | 8
+51.92MiB / 1GiB | 99.99% | 8
+51.38MiB / 1GiB | 98.64% | 8
+49.56MiB / 1GiB | 98.62% | 8
+50.28MiB / 1GiB | 99.83% | 8
+50.13MiB / 1GiB | 98.71% | 8
+50.41MiB / 1GiB | 99.25% | 9
+50.48MiB / 1GiB | 99.59% | 9
+49.42MiB / 1GiB | 99.40% | 9
+52.15MiB / 1GiB | 99.55% | 9
+52.05MiB / 1GiB | 100.57% | 9
+51.52MiB / 1GiB | 96.96% | 9
+52.68MiB / 1GiB | 98.76% | 9
+52.26MiB / 1GiB | 99.04% | 9
+52.27MiB / 1GiB | 100.11% | 9
+52.96MiB / 1GiB | 98.74% | 9
+50.44MiB / 1GiB | 97.88% | 9
+49.96MiB / 1GiB | 97.99% | 9
+50.4MiB / 1GiB | 98.75% | 9
+50.95MiB / 1GiB | 98.13% | 9
+50.15MiB / 1GiB | 99.79% | 9
+49.89MiB / 1GiB | 99.52% | 9
+50.62MiB / 1GiB | 99.18% | 9
+50.27MiB / 1GiB | 99.42% | 9
+=== RUN   TestResourceSoakR39
+    soak_r39_test.go:84: duration=5m0.048165135s workers=4 conversions=1343038 60000-rule-conversions=4
+--- PASS: TestResourceSoakR39 (300.06s)
+PASS
+exit and OOMKilled 0 false
+
+HTTP 测试使用镜像内的应用，端口仅映射到本机回环，输入为合成内联 URI。
+每分钟上限 600 次，每客户端并发上限 4，关闭短链和托管。另检 CORS、返回内容及每分钟的就绪状态。
+以下 HTTP 日志为 R40 仓库外验收证据包摘要，原脚本位于该包的 tools 目录。
+自 R41 起，源码仓库提供等价入口 python3 -I scripts/http-gate.py subweb:r41-audit 。
+两种测试的工作负载不同，不能以引擎计数推断 HTTP 吞吐量。
+
+python3 -I tools/http-gate.py subweb:r40-audit
+Warmup and CORS passed; image sha256:0109fb534910b583efd6c934ef6c48ec3e5f99462a240ba14d06c61609d99661
+1 CPU, 1 GiB, 256 PIDs, synthetic inline URI only, 4 workers, rate=600/min, per-IP=4, short/managed disabled
+elapsed 60.011 s readiness OK
+elapsed 120.013 s readiness OK
+elapsed 180.003 s readiness OK
+elapsed 240.003 s readiness OK
+elapsed 300.008 s readiness OK
+HTTP PASS duration=300.01s workers=4 conversions=1800 inspections=600 errors=0
+exit OOMKilled restarts: 0 false 0

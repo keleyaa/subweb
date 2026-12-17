@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+    <title>Subweb Converter — 在线订阅转换 | 支持 Clash / Mihomo、Sing-box、Surge、Shadowrocket</title>
+    <meta
+      name="description"
+      content="免费在线订阅转换工具，支持 Clash / Mihomo、Sing-box、Surge、Stash、Quantumult X、Loon、Shadowrocket、v2rayN 等多客户端订阅链接互转，兼容 VLESS、Hysteria2、TUIC、AnyTLS 协议与私有 DNS / ECH 保留。普通转换不在服务端保存订阅。短链和托管订阅会保存链接参数，托管订阅还可按需保存快照。"
+    />
+    <meta
+      name="keywords"
+      content="订阅转换,在线订阅转换,Subconverter,Clash订阅转换,Mihomo,Sing-box订阅转换,Surge,Stash,Quantumult X,Loon,Shadowrocket,v2rayN,VLESS,Hysteria2,TUIC,代理订阅转换"
+    />
+    <meta name="application-name" content="Subweb Converter" />
+    <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#090a0d" />
+    <link rel="canonical" href="__SUBWEB_PUBLIC_ORIGIN__/" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Subweb Converter" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:url" content="__SUBWEB_PUBLIC_ORIGIN__/" />
+    <meta property="og:title" content="Subweb Converter — 在线订阅转换 | Clash / Mihomo、Sing-box、Surge" />
+    <meta
+      property="og:description"
+      content="支持 Clash / Mihomo、Sing-box、Surge、Stash、Quantumult X、Loon、Shadowrocket 等多客户端格式互转，保留私有 DNS / ECH。普通转换不在服务端保存订阅。短链和托管订阅会保存链接参数，托管订阅还可按需保存快照。"
+    />
+    <meta property="og:image" content="__SUBWEB_PUBLIC_ORIGIN__/icon-512.png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Subweb Converter — 在线订阅转换 | Clash / Mihomo、Sing-box、Surge" />
+    <meta
+      name="twitter:description"
+      content="免费在线订阅转换工具，支持多客户端订阅链接互转与私有 DNS / ECH 翻译。普通转换不在服务端保存订阅。短链和托管订阅会保存链接参数，托管订阅还可按需保存快照。"
+    />
+    <meta name="twitter:image" content="__SUBWEB_PUBLIC_ORIGIN__/icon-512.png" />
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Subweb Converter",
+        "alternateName": ["Subweb", "Subweb 订阅转换", "Subconverter", "订阅转换工具"],
+        "url": "__SUBWEB_PUBLIC_ORIGIN__/",
+        "description": "在线代理订阅链接转换工具，支持 Clash / Mihomo、Sing-box、Surge、Stash、Quantumult X、Loon、Shadowrocket、v2rayN 等多客户端格式互转，支持私有 DNS 与 ECH 跨客户端翻译。",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "All",
+        "inLanguage": "zh-CN",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "featureList": [
+          "支持 Clash / Mihomo、Sing-box、Surge 6、Stash、Quantumult X、Loon、Shadowrocket、v2rayN 等 14 种客户端格式",
+          "支持多订阅合并与正则表达式节点筛选、排序",
+          "跨客户端保留并翻译私有 DNS 与 ECH 配置",
+          "本地生成二维码、一键导入与 X 光诊断报告"
+        ]
+      }
+    </script>
+    <script src="/conf/config.js"></script>
+  </head>
+  <body>
+    <noscript>
+      <main style="max-width:42rem;margin:3rem auto;padding:0 1.25rem;color:#eceef2;font-family:system-ui,-apple-system,sans-serif;line-height:1.6">
+        <h1>Subweb Converter 订阅转换</h1>
+        <p><strong>Subweb Converter 需要启用 JavaScript 才能在本地构建并脱敏订阅转换链接。</strong></p>
+        <p>支持 Clash / Mihomo、Sing-box、Surge、Stash、Quantumult X、Loon、Shadowrocket、v2rayN 等多客户端格式转换。项目源码见 <a href="https://github.com/keleyaa/subweb" style="color:#6ea0ff">GitHub 仓库</a>。</p>
+      </main>
+    </noscript>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

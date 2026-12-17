@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Frontend typecheck, unit tests, and production bundle
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Go vet and race tests
+        run: |
+          go vet ./...
+          go vet ./scripts/testdata/redis-verify.go
+          go test -race -count=1 ./...
+
+      - name: Check browser and Redis gates offline
+        run: |
+          node scripts/browser-gate.mjs --self-test
+          python3 -I scripts/redis-gate.py --self-test
+          python3 -I -O scripts/testdata/test_redis_gate.py
+
+      - name: Verify deployment templates
+        run: |
+          bash scripts/verify-deployment.sh
+          bash scripts/verify-deployment-selftest.sh
+
+      - name: Build static Linux binary
+        run: CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /tmp/subweb ./cmd/subweb
+
+      - name: Build and exercise the local container
+        run: |
+          docker build --build-arg VERSION=ci -t subweb:ci .
+          bash scripts/smoke-container.sh subweb:ci
