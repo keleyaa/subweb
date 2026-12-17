@@ -84,7 +84,7 @@ func TestReleaseTagsR38(t *testing.T) {
 	for _, tc := range []struct {
 		tag         string
 		pre, latest bool
-	}{{"v4.1.0", false, true}, {"v4.1.0-rc1", true, false}, {"v4.1.0-beta.2", true, false}} {
+	}{{"v1.0.0", false, true}, {"v1.0.0-rc1", true, false}, {"v1.0.0-beta.2", true, false}} {
 		t.Run(tc.tag, func(t *testing.T) {
 			out, err := exec.Command("bash", script, tc.tag, "owner/repo").CombinedOutput()
 			if err != nil {

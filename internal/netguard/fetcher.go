@@ -35,8 +35,10 @@ const (
 	// Bound headers independently of the response body, including on redirects.
 	maxResponseHeaderBytes = 64 << 10
 
-	UAMihomo       = "mihomo/1.19.12 (Subweb/4.0; Clash.Meta)"
-	UASingBox      = "sing-box/1.14.7 (Subweb/4.0)"
+	subwebAgent = "Subweb/1.0.0"
+
+	UAMihomo       = "mihomo/1.19.12 (" + subwebAgent + "; Clash.Meta)"
+	UASingBox      = "sing-box/1.14.7 (" + subwebAgent + ")"
 	UASurge        = "Surge/3390 CFNetwork/1568.200.51 Darwin/24.1.0"
 	UAShadowrocket = "Shadowrocket/2450 CFNetwork/1568.200.51 Darwin/24.1.0"
 	UADefault      = UAMihomo

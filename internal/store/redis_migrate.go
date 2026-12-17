@@ -28,7 +28,7 @@ const (
 	MigrationMaxEntries = 100_000
 )
 
-// LegacyLinkEntry represents one short-link record migrated from Redis (v3 Linkvirel).
+// LegacyLinkEntry represents one short-link record migrated from a legacy Linkvirel Redis store.
 type LegacyLinkEntry struct {
 	Code        string
 	URL         string

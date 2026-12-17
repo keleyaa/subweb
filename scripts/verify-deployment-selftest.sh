@@ -11,7 +11,12 @@ static_check() {
     'nginx_directives < deploy/nginx/subweb.conf > "$check_dir/directives.conf" ||' \
     'listener=$(https_listener < "$check_dir/directives.conf") ||' \
     'read -r family https_port <<< "$listener"' \
-    '-p "127.0.0.1::$https_port"' 'binding=$(docker port "$container_id" "$https_port/tcp")'; do
+    '-p "127.0.0.1::$https_port"' 'binding=$(docker port "$container_id" "$https_port/tcp")' \
+    'before=$(docker exec "$container_id" awk' \
+    'docker exec "$container_id" cat "$probe_log" | awk -v before="$before"' \
+    'NR == before + 1 && $2 == "scheme=https" && $3 == "route=other"' \
+    '$4 == "status=444" && $5 == "upstream_status=-"' 'exit !ok' \
+    "|| { echo 'missing fresh nginx 444 without upstream for unknown Host' >&2; exit 1; }"; do
     grep -Fq -- "$pattern" "$check" || { echo "deployment verifier missing required check $pattern" >&2; return 1; }
   done
   if grep -Eq '(^|[;[:space:]])https_port=' "$check"; then
@@ -24,7 +29,7 @@ static_check() {
     '^[[:space:]]*--resolve "\$known_host:\$port:127\.0\.0\.1" "https://\$known_host:\$port/"' \
     '^[[:space:]]*--resolve "\$known_host:\$port:127\.0\.0\.1" -H "Host: \$unknown_host" "https://\$known_host:\$port/".*\|\| unknown_rc=\$\?$' \
     '^\[\[ \$known_status == 502 \]\] \|\| \{ .*exit 1; \}$' \
-    '^\[\[ \$unknown_rc == 52 && \$unknown_status == 000 \]\] \|\| \{ .*exit 1; \}$'; do
+    '^\[\[ \( \$unknown_rc == 52 \|\| \$unknown_rc == 56 \) && \$unknown_status == 000 \]\] \|\| \{ .*exit 1; \}$'; do
     grep -Eq "$pattern" "$check" || { echo "deployment verifier missing required check $pattern" >&2; return 1; }
   done
 }
@@ -78,6 +83,16 @@ sed -E '/^[[:space:]]*listen[[:space:]].*[[:space:]]ssl[[:space:];]/d' "$base/ng
 if (cd "$base" && bash scripts/verify-deployment.sh); then echo 'missing HTTPS listener passed' >&2; exit 1; fi
 sed 's/^[[:space:]]*default "";/    default https:\/\/unexpected.example;/' "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"
 if (cd "$base" && bash scripts/verify-deployment.sh); then echo 'broken Host map passed' >&2; exit 1; fi
+# Keep the 444 close but suppress only its access log. An empty response
+# alone must never count as proof that the unknown Host was rejected.
+sed '/^map \$status \$subweb_log_failure {/a\
+    444 0;
+' "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"
+if (cd "$base" && bash scripts/verify-deployment.sh) > "$base/no-444.log" 2>&1; then
+  echo 'missing 444 evidence passed' >&2
+  exit 1
+fi
+grep -Fq 'missing fresh nginx 444 without upstream' "$base/no-444.log" || { echo 'missing 444 fixture failed at the wrong step' >&2; exit 1; }
 cp "$base/nginx.good" "$base/deploy/nginx/subweb.conf"
 printf '\ninvalid_nginx_directive on;\n' >> "$base/deploy/nginx/subweb.conf"
 if (cd "$base" && bash scripts/verify-deployment.sh); then echo 'broken nginx passed' >&2; exit 1; fi

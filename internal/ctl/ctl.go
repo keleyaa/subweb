@@ -1,5 +1,5 @@
 // Package ctl implements zero-toolchain operational subcommands for the unified
-// single-container Subweb v4 deployment (init, up, down, status, logs, upgrade,
+// single-container Subweb deployment (init, up, down, status, logs, upgrade,
 // backup, restore, migrate-redis, doctor, verify).
 package ctl
 
@@ -577,7 +577,7 @@ func RunInit(ctx context.Context, opts InitOptions) (InitResult, error) {
 	for _, k := range []string{
 		"TRUSTED_PROXY_CIDR",
 		"MANAGED_SUBSCRIPTIONS_ENABLED",
-		// Purge obsolete v3 keys if upgrading from v3
+		// Remove obsolete keys from Redis-based installations.
 		"SUBCONVERTER_IMAGE", "LINKVIREL_IMAGE", "REDIS_IMAGE",
 		"LINKVIREL_API_TOKEN", "LINKVIREL_ENV_FILE", "SHORTLINK_REDIS_PASSWORD",
 	} {

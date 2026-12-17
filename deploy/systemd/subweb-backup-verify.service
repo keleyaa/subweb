@@ -1,5 +1,5 @@
 [Unit]
-Description=Subweb v4 Monthly Backup Verification
+Description=Subweb v1.0.0 Monthly Backup Verification
 Requires=subweb-backup.service
 After=subweb-backup.service
 

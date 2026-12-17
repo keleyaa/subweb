@@ -12,7 +12,7 @@
 
 把多个订阅或节点链接转换成客户端能读的配置。选好目标后，先用 **X 光诊断** 看哪些节点被过滤、哪些 DNS 或 ECH 设置发生了变化，再将链接导入客户端。
 
-**Subweb Converter** 将 Vue 工作台和 Go 转换引擎打包为一个可执行文件。只做转换时无需数据库。短链和托管订阅使用内置的 bbolt 存储。
+**Subweb Converter v1.0.0** 将 Vue 工作台和 Go 转换引擎打包为一个可执行文件。只做转换时无需数据库。短链和托管订阅使用内置的 bbolt 存储。
 
 ## 快速开始
 
@@ -51,7 +51,7 @@ APP_DOMAIN=studio.example.test \
 
 ### 部署到服务器
 
-已有对应版本的 Linux 发行包时，按[安装与迁移指南](docs/deployment.md#1-全新单容器部署)校验并解压。首次部署需要两个不同的域名、HTTPS 反代和固定摘要的镜像。启用短链时再准备第三个域名。
+从 [GitHub Releases](https://github.com/keleyaa/subweb/releases) 下载与服务器架构匹配的 Linux 发行包，按[安装与迁移指南](docs/deployment.md#1-全新单容器部署)校验并解压。首次部署需要两个不同的域名、HTTPS 反代和固定摘要的镜像。启用短链时再准备第三个域名。
 
 只有源码时，可先用上方命令或[开发容器](docs/deployment.md#开发容器)验证。源码目录不含发行包生成的 `deploy/images.env`，示例文件中的全零摘要不能用于部署。
 

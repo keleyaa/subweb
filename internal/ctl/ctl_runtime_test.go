@@ -231,8 +231,8 @@ func TestUpgradePreservesEnvironmentText(t *testing.T) {
 
 func TestUpgradeRejectsConflictingTargetSources(t *testing.T) {
 	for _, opts := range []UpgradeOptions{
-		{Version: "v4.0.0", Image: "example.com/subweb@sha256:" + strings.Repeat("a", 64)},
-		{Version: "v4.0.0", ImagesEnvFile: "images.env"},
+		{Version: "v1.0.0", Image: "example.com/subweb@sha256:" + strings.Repeat("a", 64)},
+		{Version: "v1.0.0", ImagesEnvFile: "images.env"},
 		{Image: "example.com/subweb@sha256:" + strings.Repeat("a", 64), ImagesEnvFile: "images.env"},
 	} {
 		rt := Runtime{WorkDir: t.TempDir(), Stdout: io.Discard, Stderr: io.Discard}

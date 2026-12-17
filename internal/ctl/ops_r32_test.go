@@ -18,37 +18,37 @@ import (
 const imageR32 = "example.com/subweb@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func TestR32GatewayBelongsToSelectedProject(t *testing.T) {
-	for _, owner := range []string{"local", "v3", "ambiguous", "unverified"} {
+	for _, owner := range []string{"local", "legacy", "ambiguous", "unverified"} {
 		t.Run(owner, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: {}\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("COMPOSE_PROJECT_NAME=subweb-v4\n"), 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("COMPOSE_PROJECT_NAME=subweb-new\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			opts := InitOptions{WorkDir: dir, AppDomain: "app.example", APIDomain: "api.example", GatewayImage: imageR32, Stderr: io.Discard}
 			opts.Runner = migrationTestRunner(func(_ context.Context, spec CommandSpec) error {
 				switch spec.Args[0] {
 				case "ps":
-					if !slices.Contains(spec.Args, "label=com.docker.compose.project=subweb-v4") {
+					if !slices.Contains(spec.Args, "label=com.docker.compose.project=subweb-new") {
 						t.Fatalf("wrong project %v", spec.Args)
 					}
 					if owner == "unverified" {
 						return errors.New("inspect failed")
 					}
-					other := filepath.Join(dir, "v3")
-					if owner != "v3" {
+					other := filepath.Join(dir, "legacy")
+					if owner != "legacy" {
 						io.WriteString(spec.Stdout, dir+"\n")
 					}
 					if owner != "local" {
 						io.WriteString(spec.Stdout, other+"\n")
 					}
 				case "network":
-					if spec.Args[len(spec.Args)-1] != "subweb-v4_default" {
+					if spec.Args[len(spec.Args)-1] != "subweb-new_default" {
 						t.Fatalf("wrong network %v", spec.Args)
 					}
-					io.WriteString(spec.Stdout, `bridge subweb-v4 default [{"Gateway":"172.30.0.1","Subnet":"172.30.0.0/16"}]`)
+					io.WriteString(spec.Stdout, `bridge subweb-new default [{"Gateway":"172.30.0.1","Subnet":"172.30.0.0/16"}]`)
 				default:
 					t.Fatalf("unexpected %v", spec.Args)
 				}
@@ -56,7 +56,7 @@ func TestR32GatewayBelongsToSelectedProject(t *testing.T) {
 			})
 			_, err := RunInit(t.Context(), opts)
 			env, readErr := ParseEnvFile(filepath.Join(dir, ".env"))
-			if readErr != nil || env["COMPOSE_PROJECT_NAME"] != "subweb-v4" {
+			if readErr != nil || env["COMPOSE_PROJECT_NAME"] != "subweb-new" {
 				t.Fatal("lost project name", readErr)
 			}
 			if owner == "local" {

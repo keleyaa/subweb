@@ -62,7 +62,7 @@ func TestInitAndBackupRestoreSingleContainer(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	res, err := RunInit(context.Background(), InitOptions{
 		WorkDir:                 dir,
-		GatewayImage:            "ghcr.io/keleyaa/subweb:v4.0.0@sha256:" + digest,
+		GatewayImage:            "ghcr.io/keleyaa/subweb:v1.0.0@sha256:" + digest,
 		AppDomain:               "sub.example.com",
 		APIDomain:               "api.example.com",
 		ShortLinksEnabled:       true,

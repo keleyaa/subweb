@@ -6,8 +6,8 @@
 | --- | --- |
 | 已发布的 Linux 安装包 | 第 1 节。包内有同版本的 CLI、模板和镜像摘要 |
 | 源码 | 从[本地启动](../README.md#快速开始)或[开发容器](#开发容器)开始。源码不含发行包的镜像摘要文件 |
-| 正在运行的 v3 短链站点 | 先读第 2 节。保留旧实例，另建目录、Compose 项目和端口 |
-| 已运行的 v4 站点 | 先做[备份与恢复演练](operations.md#备份与恢复)，再按[升级与回退](operations.md#升级与回退)操作 |
+| 正在运行的 Redis + Linkvirel 短链站点 | 先读第 2 节。保留旧实例，另建目录、Compose 项目和端口 |
+| 已运行的单容器站点 | 先做[备份与恢复演练](operations.md#备份与恢复)，再按[升级与回退](operations.md#升级与回退)操作 |
 
 ## 1. 全新单容器部署
 
@@ -17,14 +17,14 @@
 - 准备两个不同的域名分别提供工作台和转换 API。启用短链时再配置第三个域名。TLS 由宿主机反向代理终止，容器默认只发布到 `127.0.0.1:18080`。
 - 确认安装目录、默认项目名 subweb 和宿主机端口未被其他实例占用。两份 Compose 模板默认限制为 1 GiB、1 CPU、256 PID 和 4 路转换并发。评估[内存与磁盘用量](operations.md#内存与磁盘用量)后再调整。
 
-正式版标签（例如 `v4.1.0`）发布版本镜像并更新 `latest`。带预发布后缀（例如 `v4.1.0-rc1`）时只发布版本镜像，GitHub Release 标为预发布。部署时使用该版本的镜像摘要。文中的版本号仅为命名示例，请以实际存在的发行包为准。
+正式版标签（例如 `v1.0.0`）发布版本镜像并更新 `latest`。带预发布后缀（例如 `v1.0.0-rc1`）时只发布版本镜像，GitHub Release 标为预发布。部署时使用该版本的镜像摘要。本项目从 `v1.0.0` 开始独立发布。安装其他版本时，请同步替换下方示例中的版本号。
 
 1. **校验并解压**。从可信的 GitHub Release 取得同版本的 `subweb-<版本>-linux-<架构>.tar.gz` 和 `SHA256SUMS.txt`。在下载目录执行以下 Bash 示例。先替换版本和架构。目标目录已存在时停止，避免覆盖原部署。
 
    ```bash
    (
      set -euo pipefail
-     version=v4.0.0
+     version=v1.0.0
      arch=amd64
      archive="subweb-${version}-linux-${arch}.tar.gz"
      awk -v file="$archive" '$2 == file { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS.txt |
@@ -81,6 +81,8 @@
    ```
 
    在具备 Docker、Compose、OpenSSL、curl 和 Linux `systemd-analyze` 的隔离环境中运行 `bash scripts/verify-deployment.sh`。脚本使用临时证书、回环端口和固定摘要的 Nginx 镜像，首次运行可能下载镜像。测试容器中没有上游服务，已知主机返回 502、未知主机关闭连接才符合预期。线上已知域名返回 502 仍属故障。
+
+   对未知主机，curl 可能报告空响应（52）或 TLS 读取失败（56）。两种情况都须满足 HTTP 状态为 `000`，且测试容器的 `subweb-http-failures.log` 恰好新增一条 HTTPS 444 记录，未访问上游。请保留用于验证的模板日志路径、字段顺序和 444 记录。
 
    执行 `bash scripts/verify-deployment-selftest.sh` 可验证 8443 监听，并确认损坏的 Compose、Nginx 和 systemd 副本都会被拒绝。以整个自检的退出码和末尾提示为准。只需检查脚本结构与监听解析时，运行 `bash scripts/verify-deployment-selftest.sh --static`，无需启动 Docker。
 
@@ -144,20 +146,20 @@ systemctl list-timers --all 'subweb-backup*'
 
 启用短链或托管订阅后可安装两个定时器。`subweb-backup.timer` 每天 03:15 触发备份，`subweb-backup-verify.timer` 每月首个周日 04:15 触发校验，均按主机本地时间并附加最多 15 分钟的随机延迟。月度校验服务通过 `Requires` 和 `After` 依赖每日备份使用的 `subweb-backup.service`，会先执行备份，再校验最新快照。
 
-## 2. 从 v3（Redis + Linkvirel）迁移短链
+## 2. 从 Redis 和 Linkvirel 迁移短链
 
 ### 迁移前检查
 
 只迁移旧版短链数据。保持原服务可回退，先在独立目录演练。以下操作使用有权限读取配置并运行 Docker 的同一账号，示例路径均需按实际环境替换。
 
-1. **初始化 v4 前**，备份旧 Redis 和 v3 配置。方式 A 需要把 v3 的 `SHORTLINK_REDIS_PASSWORD` 实际密码单独保存到仅迁移用户可读写的 `0600` 文件（示例为 `/path/to/redis-password`），文件只放密码。请直接指定普通文件。组或其他用户有任意权限时会拒绝读取，符号链接、目录和命名管道也会被拒绝。v4 的 `init` 会移除旧键，迁移命令读取 `--redis-password-file` 指定的文件，省略时读取环境变量 `REDIS_PASSWORD`。
-2. 将 v4 解压到独立的新目录（例如 `/opt/subweb-v4`）。**在第一次初始化前**选择一个未被占用的项目名和回环端口。以下示例假设项目名 `subweb-v4`、端口 `18081` 均空闲。v3 和 v4 的默认项目名都是 `subweb`，同名时 `up` 或 `down` 可能通过 `--remove-orphans` 移除旧 Redis 和 Linkvirel 容器。不要复用旧目录、项目名或卷。
+1. **初始化新站点前**，备份旧 Redis 和原有配置。直连 Redis 时需要把原站点的 `SHORTLINK_REDIS_PASSWORD` 实际密码单独保存到仅迁移用户可读写的 `0600` 文件（示例为 `/path/to/redis-password`），文件只放密码。请直接指定普通文件。组或其他用户有任意权限时会拒绝读取，符号链接、目录和命名管道也会被拒绝。新站点的 `init` 会移除旧键，迁移命令读取 `--redis-password-file` 指定的文件，省略时读取环境变量 `REDIS_PASSWORD`。
+2. 将 Subweb 发行包解压到独立的新目录（例如 `/opt/subweb-new`）。**在第一次初始化前**选择一个未被占用的项目名和回环端口。以下示例假设项目名 `subweb-new`、端口 `18081` 均空闲。新旧部署的默认项目名都是 `subweb`，同名时 `up` 或 `down` 可能通过 `--remove-orphans` 移除旧 Redis 和 Linkvirel 容器。不要复用旧目录、项目名或卷。
 
-   在全新 v4 目录中按第 1 节的引导方式初始化。下列命令仅在 `.env` 不存在时创建文件。如果已有配置，先核对并编辑项目名和端口，保留其他配置。新网桥建立前显式留空受信代理，不要开放外部入口。
+   在新安装目录中按第 1 节的引导方式初始化。下列命令仅在 `.env` 不存在时创建文件。如果已有配置，先核对并编辑项目名和端口，保留其他配置。新网桥建立前显式留空受信代理，不要开放外部入口。
 
    ```bash
-   cd /opt/subweb-v4
-   (umask 077 && set -C && printf '%s\n' 'COMPOSE_PROJECT_NAME=subweb-v4' > .env) &&
+   cd /opt/subweb-new
+   (umask 077 && set -C && printf '%s\n' 'COMPOSE_PROJECT_NAME=subweb-new' > .env) &&
      ./subweb init --interactive --port 18081 --trusted-proxy-cidr ''
    ```
 
@@ -165,16 +167,16 @@ systemctl list-timers --all 'subweb-backup*'
 
    非交互初始化时，如果 `.env` 只预置了 `COMPOSE_PROJECT_NAME` 等辅助设置，短链默认关闭。迁移短链时需明确传入 `--short-links=true` 和 `--short-domain`，并配置人机验证。重新初始化已有应用时，显式保存的短链开关会继续生效。
 
-   systemd 服务模板默认使用 `/opt/subweb`。若 v4 保留在 `/opt/subweb-v4`，在安装模板前，将主服务和备份、校验服务的 `WorkingDirectory`、`ExecStart`、主服务的 `ExecStop` 和两个备份单元的 `ReadWritePaths` 同步改为 v4 路径。确认服务使用 v4 目录内的 `.env`，切换流量时将 Nginx 上游端口与该文件的 `SUBWEB_PORT` 对齐。
+   systemd 服务模板默认使用 `/opt/subweb`。若新站点保留在 `/opt/subweb-new`，在安装模板前，将主服务和备份、校验服务的 `WorkingDirectory`、`ExecStart`、主服务的 `ExecStop` 和两个备份单元的 `ReadWritePaths` 同步改为新安装路径。确认服务使用新目录内的 `.env`，切换流量时将 Nginx 上游端口与该文件的 `SUBWEB_PORT` 对齐。
 
-3. 在 v4 目录执行 `docker compose --env-file .env -f compose.yaml pull subweb` 准备镜像。冻结 Linkvirel 对旧 Redis 的写入后，选择直连 Redis 或导出 TSV。容器模式下，`nonroot` 容器在 v4 的 `subweb-data` 卷中事务导入短链。已有记录会保留，短码相同但目标或到期时间不同会令整批导入回滚。
+3. 在新目录执行 `docker compose --env-file .env -f compose.yaml pull subweb` 准备镜像。冻结 Linkvirel 对旧 Redis 的写入后，选择直连 Redis 或导出 TSV。容器模式下，`nonroot` 容器在新项目的 `subweb-data` 卷中事务导入短链。已有记录会保留，短码相同但目标或到期时间不同会令整批导入回滚。
 
 ### 选择一种导入方式
 
 **同机 Redis**。从宿主机连接已授权的回环地址。辅助键 `myurl:`、过期键和无效短码会跳过。保留短码会中止导入，指定 `--strict` 后还会拒绝其他不符合格式的键。
 
 ```bash
-cd /opt/subweb-v4
+cd /opt/subweb-new
 ./subweb migrate-redis --target container --redis-addr 127.0.0.1:6379 \
   --redis-password-file /path/to/redis-password
 ```
@@ -201,11 +203,11 @@ Redis 7 及以上通过 `PEXPIRETIME` 读取绝对过期时间。若 `COMMAND IN
 
 ### 迁移后核对与回退
 
-导入完成后，`migrated N/M short links` 的 `N` 包含目标和到期时间相同的已有记录，跳过已过期记录。原先运行的 v4 服务会在导入前停止，导入后尝试重启。原先停止或尚未启动的服务会保持停止，导入成功后先执行 `./subweb up --no-pull`。两种情况都要在 v4 启动后检查新项目的网桥。仅当核实宿主机反代来源与网关一致时，才回填该单个地址。替换下例的项目名与示例地址，IPv6 地址使用 `/128`。
+导入完成后，`migrated N/M short links` 的 `N` 包含目标和到期时间相同的已有记录，跳过已过期记录。原先运行的新站点服务会在导入前停止，导入后尝试重启。原先停止或尚未启动的服务会保持停止，导入成功后先执行 `./subweb up --no-pull`。两种情况都要在新站点启动后检查新项目的网桥。仅当核实宿主机反代来源与网关一致时，才回填该单个地址。替换下例的项目名与示例地址，IPv6 地址使用 `/128`。
 
 ```bash
-docker network inspect --format '{{json .IPAM.Config}}' subweb-v4_default
-./subweb init --trusted-proxy-cidr 192.0.2.1/32  # 替换为核实后的 v4 来源
+docker network inspect --format '{{json .IPAM.Config}}' subweb-new_default
+./subweb init --trusted-proxy-cidr 192.0.2.1/32  # 替换为新站点核实过的来源地址
 ./subweb up --no-pull
 ./subweb doctor
 ./subweb verify

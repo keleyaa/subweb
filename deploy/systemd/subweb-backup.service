@@ -1,5 +1,5 @@
 [Unit]
-Description=Subweb v4 Daily Embedded Database Backup
+Description=Subweb v1.0.0 Daily Embedded Database Backup
 After=subweb.service
 
 [Service]

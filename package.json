@@ -1,6 +1,6 @@
 {
   "name": "subweb",
-  "version": "4.0.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Single-binary self-hosted subscription converter, DNS/ECH translator, and short-link studio",
   "homepage": "https://github.com/keleyaa/subweb",

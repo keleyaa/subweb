@@ -17,7 +17,7 @@ func TestInitEmptyAndInvalidInstallR33(t *testing.T) {
 		{"missing", "", "127.0.0.1/32", false},
 		{"empty", "", "127.0.0.1/32", false},
 		{"comments", "# only a comment\n\n", "127.0.0.1/32", false},
-		{"mutable", "SUBWEB_IMAGE=subweb:v4.0.0\nSHORT_LINKS_ENABLED=false\n", "127.0.0.1/32", false},
+		{"mutable", "SUBWEB_IMAGE=subweb:v1.0.0\nSHORT_LINKS_ENABLED=false\n", "127.0.0.1/32", false},
 		{"malformed", "SUBWEB_IMAGE=bad@sha256:no\nSHORT_LINKS_ENABLED=false\n", "127.0.0.1/32", false},
 		{"placeholder", "SUBWEB_IMAGE=example.com/subweb@sha256:" + strings.Repeat("0", 64) + "\nSHORT_LINKS_ENABLED=false\n", "127.0.0.1/32", false},
 		{"installed", "SUBWEB_IMAGE=" + pin + "\nSHORT_LINKS_ENABLED=false\n", "", false},

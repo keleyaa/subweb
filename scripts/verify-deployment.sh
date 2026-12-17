@@ -181,12 +181,25 @@ for attempt in {1..30}; do
   sleep 0.2
 done
 [[ $known_status == 502 ]] || { echo "known Host did not reach upstream: $known_status" >&2; exit 1; }
+# This log lives on the test container's private tmpfs. Count existing
+# failures so that an earlier 444 cannot stand in for the next request.
+probe_log=/var/log/nginx/subweb-http-failures.log
+before=$(docker exec "$container_id" awk 'END {print NR}' "$probe_log")
 unknown_host='unmatched.subweb-validation.invalid'
 unknown_status=''
 unknown_rc=0
 unknown_status=$(curl -q --noproxy '*' --http1.1 --insecure --silent --output /dev/null --write-out '%{http_code}' --connect-timeout 1 --max-time 3 \
   --resolve "$known_host:$port:127.0.0.1" -H "Host: $unknown_host" "https://$known_host:$port/" ) || unknown_rc=$?
-[[ $unknown_rc == 52 && $unknown_status == 000 ]] || { echo "unknown Host not rejected: $unknown_status/$unknown_rc" >&2; exit 1; }
+# A deliberate close can surface as an empty reply or a TLS read error.
+# Accept either only with one new HTTPS 444 that never reached an upstream.
+[[ ( $unknown_rc == 52 || $unknown_rc == 56 ) && $unknown_status == 000 ]] || { echo "unknown Host not rejected: $unknown_status/$unknown_rc" >&2; exit 1; }
+docker exec "$container_id" cat "$probe_log" | awk -v before="$before" '
+  END {
+    ok = (NR == before + 1 && $2 == "scheme=https" && $3 == "route=other" &&
+          $4 == "status=444" && $5 == "upstream_status=-")
+    exit !ok
+  }
+' || { echo 'missing fresh nginx 444 without upstream for unknown Host' >&2; exit 1; }
 printf 'nginx HTTPS Host behavior passed (listen=%s %s, known=%s, unknown=444 close, curl=%s HTTP=%s)\n' "$https_port" "$family" "$known_status" "$unknown_rc" "$unknown_status"
 docker rm -f "$container_id" >/dev/null
 container_id=''

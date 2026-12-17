@@ -1,4 +1,4 @@
-// Package config parses and validates the unified Subweb v4 runtime configuration.
+// Package config parses and validates the unified Subweb runtime configuration.
 package config
 
 import (

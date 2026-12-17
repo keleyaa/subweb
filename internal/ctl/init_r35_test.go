@@ -8,7 +8,7 @@ import (
 
 func TestInitR35PreseededComposeName(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("COMPOSE_PROJECT_NAME=subweb-v4\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("COMPOSE_PROJECT_NAME=subweb-new\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(filepath.Join(dir, "deploy"), 0700); err != nil {
@@ -23,7 +23,7 @@ func TestInitR35PreseededComposeName(t *testing.T) {
 		t.Fatal(err)
 	}
 	env, err := ParseEnvFile(res.EnvFile)
-	if err != nil || env["COMPOSE_PROJECT_NAME"] != "subweb-v4" || env["SHORT_LINKS_ENABLED"] != "false" {
+	if err != nil || env["COMPOSE_PROJECT_NAME"] != "subweb-new" || env["SHORT_LINKS_ENABLED"] != "false" {
 		t.Fatalf("env=%v err=%v", env, err)
 	}
 }
@@ -38,7 +38,7 @@ func TestInitR35PreseedDetection(t *testing.T) {
 		existing map[string]string
 		want     bool
 	}{
-		{"compose", map[string]string{"COMPOSE_PROJECT_NAME": "subweb-v4"}, false},
+		{"compose", map[string]string{"COMPOSE_PROJECT_NAME": "subweb-new"}, false},
 		{"unrelated", map[string]string{"SUBWEB_PORT": "9000"}, false},
 		{"bad image", map[string]string{"SUBWEB_IMAGE": "ghcr.io/example:latest"}, false},
 		{"valid image", map[string]string{"SUBWEB_IMAGE": imageR32}, true},
@@ -59,7 +59,7 @@ func TestInitR35PreservesExistingShortLinks(t *testing.T) {
 	for _, value := range []string{"true", "false"} {
 		t.Run(value, func(t *testing.T) {
 			dir := t.TempDir()
-			data := "COMPOSE_PROJECT_NAME=subweb-v4\nAPP_DOMAIN=app.example\nAPI_DOMAIN=api.example\nSHORT_DOMAIN=short.example\nSHORT_LINKS_ENABLED=" + value + "\nTURNSTILE_ENABLED=false\nSUBWEB_IMAGE=" + imageR32 + "\n"
+			data := "COMPOSE_PROJECT_NAME=subweb-new\nAPP_DOMAIN=app.example\nAPI_DOMAIN=api.example\nSHORT_DOMAIN=short.example\nSHORT_LINKS_ENABLED=" + value + "\nTURNSTILE_ENABLED=false\nSUBWEB_IMAGE=" + imageR32 + "\n"
 			if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(data), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -68,7 +68,7 @@ func TestInitR35PreservesExistingShortLinks(t *testing.T) {
 				t.Fatal(err)
 			}
 			env, err := ParseEnvFile(res.EnvFile)
-			if err != nil || env["SHORT_LINKS_ENABLED"] != value || env["COMPOSE_PROJECT_NAME"] != "subweb-v4" {
+			if err != nil || env["SHORT_LINKS_ENABLED"] != value || env["COMPOSE_PROJECT_NAME"] != "subweb-new" {
 				t.Fatalf("short links %q: %v %v", env["SHORT_LINKS_ENABLED"], env, err)
 			}
 		})

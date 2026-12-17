@@ -56,7 +56,7 @@ func (opts *InitOptions) setProxyDefault(ctx context.Context, existing map[strin
 	return nil
 }
 
-// A v3 installation in a different directory can have the very same
+// A legacy installation in a different directory can have the very same
 // project and network labels. Do not infer trust from the name alone.
 func (opts *InitOptions) ownsComposeProject(ctx context.Context, runner Runner, project string) bool {
 	var buf bytes.Buffer

@@ -9,7 +9,7 @@ import (
 )
 
 func TestInitInvalidImageNeedsBridgeR33(t *testing.T) {
-	for _, image := range []string{"subweb:v4.0.0", "bad@sha256:abc", imageR32} {
+	for _, image := range []string{"subweb:v1.0.0", "bad@sha256:abc", imageR32} {
 		dir := t.TempDir()
 		for name, data := range map[string]string{".env": "SUBWEB_IMAGE=" + image + "\nSHORT_LINKS_ENABLED=false\n", "compose.yaml": "services: {}\n"} {
 			if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {

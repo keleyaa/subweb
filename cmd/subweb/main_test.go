@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/keleyaa/subweb/internal/app"
 	"github.com/keleyaa/subweb/internal/config"
 	"github.com/keleyaa/subweb/internal/ctl"
+	"github.com/keleyaa/subweb/internal/netguard"
 	"github.com/keleyaa/subweb/internal/store"
 )
 
@@ -34,13 +36,46 @@ func TestBackupAndRestoreExplicitTargetSelection(t *testing.T) {
 	}
 }
 
+func TestReleaseProductVersions(t *testing.T) {
+	read := func(name string) []byte {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join("..", "..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	type metadata struct {
+		Version string `json:"version"`
+	}
+	var pkg metadata
+	if err := json.Unmarshal(read("package.json"), &pkg); err != nil || pkg.Version == "" {
+		t.Fatalf("missing package version: %v", err)
+	}
+	var lock struct {
+		Version  string              `json:"version"`
+		Packages map[string]metadata `json:"packages"`
+	}
+	if err := json.Unmarshal(read("package-lock.json"), &lock); err != nil {
+		t.Fatal(err)
+	}
+	if lock.Version != pkg.Version || lock.Packages[""].Version != pkg.Version {
+		t.Errorf("lockfile must match package version %s", pkg.Version)
+	}
+	for _, ua := range []string{netguard.UAMihomo, netguard.UASingBox} {
+		if !strings.Contains(ua, "(Subweb/"+pkg.Version+";") && !strings.Contains(ua, "(Subweb/"+pkg.Version+")") {
+			t.Errorf("user agent %q does not identify Subweb %s", ua, pkg.Version)
+		}
+	}
+}
+
 func TestMissingBuiltFrontendFailsReleaseStartup(t *testing.T) {
 	empty := fstest.MapFS{".gitkeep": {}}
-	if err := verifyFrontend(empty, nil, "v4.0.0"); err == nil || !strings.Contains(err.Error(), "run npm run build") || !strings.Contains(err.Error(), "complete release artifact") {
+	if err := verifyFrontend(empty, nil, "v1.0.0"); err == nil || !strings.Contains(err.Error(), "run npm run build") || !strings.Contains(err.Error(), "complete release artifact") {
 		t.Fatalf("release startup did not explain how to restore missing frontend assets: %v", err)
 	}
 	embedErr := errors.New("invalid frontend archive")
-	if err := verifyFrontend(nil, embedErr, "v4.0.0"); !errors.Is(err, embedErr) {
+	if err := verifyFrontend(nil, embedErr, "v1.0.0"); !errors.Is(err, embedErr) {
 		t.Fatalf("release startup lost the embedded frontend error: %v", err)
 	}
 	if err := verifyFrontend(empty, nil, "dev"); err != nil {
