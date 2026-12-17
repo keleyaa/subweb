@@ -8,6 +8,8 @@ static_check() {
   [[ -s $check ]] || { echo 'deployment verifier is empty' >&2; return 1; }
   bash -n "$check" || return 1
   for pattern in 'https_listener() {' 'port+0>65535' 'print "ipv4"' 'print "ipv6"' \
+    'systemd_output=$(SYSTEMD_UNIT_PATH="$check_dir/units"' \
+    'if [[ -n $systemd_output ]]; then printf' \
     'nginx_directives < deploy/nginx/subweb.conf > "$check_dir/directives.conf" ||' \
     'listener=$(https_listener < "$check_dir/directives.conf") ||' \
     'read -r family https_port <<< "$listener"' \
@@ -98,7 +100,11 @@ printf '\ninvalid_nginx_directive on;\n' >> "$base/deploy/nginx/subweb.conf"
 if (cd "$base" && bash scripts/verify-deployment.sh); then echo 'broken nginx passed' >&2; exit 1; fi
 mv "$base/nginx.good" "$base/deploy/nginx/subweb.conf"
 printf '\nInvalidDirective=yes\n' >> "$base/deploy/systemd/subweb-backup.service"
-if (cd "$base" && bash scripts/verify-deployment.sh); then echo 'broken systemd passed' >&2; exit 1; fi
+if (cd "$base" && bash scripts/verify-deployment.sh) > "$base/systemd.log" 2>&1; then
+  echo 'broken systemd passed' >&2
+  exit 1
+fi
+grep -Fq 'InvalidDirective' "$base/systemd.log" || { echo 'broken systemd fixture failed at the wrong step' >&2; exit 1; }
 # Also verify the static gate itself catches a replaced verifier.
 printf '#!/bin/sh\nexit 0\n' > "$base/empty.sh"
 if static_check "$base/empty.sh"; then echo 'empty verifier passed' >&2; exit 1; fi

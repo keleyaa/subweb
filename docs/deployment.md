@@ -84,6 +84,8 @@
 
    对未知主机，curl 可能报告空响应（52）或 TLS 读取失败（56）。两种情况都须满足 HTTP 状态为 `000`，且测试容器的 `subweb-http-failures.log` 恰好新增一条 HTTPS 444 记录，未访问上游。请保留用于验证的模板日志路径、字段顺序和 444 记录。
 
+   脚本在临时目录中校验项目的三个服务和两个定时器，使用临时可执行文件、Docker 服务和基础目标的占位单元，避免加载宿主机的无关服务。校验器输出任何告警都会失败。实际宿主机的依赖与定时任务仍需按[真机验收要求](#5-linux-systemd-验收边界)验证。
+
    执行 `bash scripts/verify-deployment-selftest.sh` 可验证 8443 监听，并确认损坏的 Compose、Nginx 和 systemd 副本都会被拒绝。以整个自检的退出码和末尾提示为准。只需检查脚本结构与监听解析时，运行 `bash scripts/verify-deployment-selftest.sh --static`，无需启动 Docker。
 
    上线前按下方说明设置[反向代理与端口](#反向代理与端口)，校验实际证书与每个入口。模板检查不能代替真实请求。

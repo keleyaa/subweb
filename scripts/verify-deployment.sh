@@ -219,10 +219,16 @@ for service in "$check_dir"/units/*.service; do
 done
 check_unit_paths "$check_dir/units"
 printf '[Unit]\nDescription=Docker verification stub\n[Service]\nType=oneshot\nExecStart=/bin/true\n' > "$check_dir/units/docker.service"
+# Resolve only the external targets needed by the templates and systemd's
+# default dependencies. Loading the host's unit tree can import unrelated
+# warnings from enabled services. Keep all diagnostics fatal in this tree.
+for target in sysinit basic shutdown network-online multi-user timers; do
+  printf '[Unit]\nDescription=Verification target %s\nDefaultDependencies=no\n' "$target" > "$check_dir/units/$target.target"
+done
 # Rewriting services through a temporary file applies the caller's umask.
 # Set permissions after all copies and the verification stub are in place.
-chmod 644 "$check_dir"/units/*.service "$check_dir"/units/*.timer
-systemd_output=$(SYSTEMD_UNIT_PATH="$check_dir/units:/etc/systemd/system:/lib/systemd/system:/usr/lib/systemd/system" \
+chmod 644 "$check_dir"/units/*.service "$check_dir"/units/*.timer "$check_dir"/units/*.target
+systemd_output=$(SYSTEMD_UNIT_PATH="$check_dir/units" \
   systemd-analyze verify "$check_dir"/units/subweb.service "$check_dir"/units/subweb-backup.service \
     "$check_dir"/units/subweb-backup-verify.service "$check_dir"/units/subweb-backup.timer \
     "$check_dir"/units/subweb-backup-verify.timer 2>&1) || { printf '%s\n' "$systemd_output" >&2; exit 1; }

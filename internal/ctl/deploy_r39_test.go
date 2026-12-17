@@ -111,6 +111,9 @@ func TestR39DeploymentSelftest(t *testing.T) {
 		{"no-compose", strings.ReplaceAll(script, "docker compose", "docker disabled-compose"), false},
 		{"no-nginx", strings.ReplaceAll(script, "--entrypoint nginx", "--entrypoint missing"), false},
 		{"no-systemd", strings.ReplaceAll(script, "systemd-analyze verify", "systemd-analyze missing"), false},
+		{"host-units", strings.ReplaceAll(script, `SYSTEMD_UNIT_PATH="$check_dir/units"`, `SYSTEMD_UNIT_PATH="$check_dir/units:/etc/systemd/system"`), false},
+		{"default-unit-fallback", strings.ReplaceAll(script, `SYSTEMD_UNIT_PATH="$check_dir/units"`, `SYSTEMD_UNIT_PATH="$check_dir/units:"`), false},
+		{"ignore-unit-warnings", strings.ReplaceAll(script, `[[ -n $systemd_output ]]`, `[[ -z $systemd_output ]]`), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.WriteFile(fixture, []byte(tc.body), 0600); err != nil {
