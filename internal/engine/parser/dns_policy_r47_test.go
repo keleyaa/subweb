@@ -26,7 +26,7 @@ func TestR47MihomoPolicyKeys(t *testing.T) {
 		{"GeoSite:cn,abc.def,us:ignored,other", []string{"geosite:abc.def", "geosite:cn", "geosite:us"}},
 		{"geosite:cn:trailing", []string{"geosite:cn:trailing"}},
 		{"x,geosite:cn:tail,rule-set:abc:tail,y", []string{"domain:x", "domain:y", "geosite:cn:tail", "rule_set:abc:tail"}},
-		{"full:foo,*.abc,.x,domain:xyz,keyword:word,*bar*", []string{"domain:foo", "domain_suffix:abc", "domain_suffix:xyz", "domain_suffix:x", "domain_keyword:word", "domain_keyword:bar"}},
+		{"full:foo,*.abc,.x,domain:xyz,keyword:word,*bar*", []string{"domain:foo", "domain_suffix:abc", "domain_suffix:xyz", "domain_suffix:x", "domain_keyword:word"}},
 		{"geosite:cn,!,@empty,!@tag", []string{"geosite:cn"}},
 		{"rule-set:,cn,", []string{"rule_set:cn"}},
 	} {

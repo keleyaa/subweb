@@ -281,7 +281,13 @@ func filterDNSRuleSets(d *ir.SemanticDNS, domains map[string]bool, strict bool, 
 		return false
 	}
 	domain := func(field, value string) string {
-		if issue := mihomoDomainIssue(value); issue != "" {
+		var issue string
+		if field == "fake-ip-filter" {
+			issue = ir.MihomoDomainIssue(value)
+		} else {
+			_, _, issue = ir.MihomoPolicyDomain(value)
+		}
+		if issue != "" {
 			drop(DNSRuleSetError{field: field, reason: issue})
 			return ""
 		}
@@ -299,13 +305,21 @@ func filterDNSRuleSets(d *ir.SemanticDNS, domains map[string]bool, strict bool, 
 		var kept []string
 		dropped := false
 		for name := range strings.SplitSeq(names, ",") {
-			if kind == "geosite" {
-				if ir.EmptyGeoSiteName(name) {
-					drop(DNSRuleSetError{field: field, reason: "GEOSITE 名称为空"})
-					dropped = true
-					continue
+			var issue string
+			if field != "fake-ip-filter" {
+				issue = ir.MihomoPolicyReferenceIssue(kind, name)
+			} else if kind == "geosite" && ir.EmptyGeoSiteName(name) {
+				issue = "GEOSITE 名称为空"
+			}
+			if issue != "" {
+				if kind == "rule_set" && name != "" {
+					issue = fmt.Sprintf("规则集 %.80q %s", name, issue)
 				}
-			} else if !check(field, name) {
+				drop(DNSRuleSetError{field: field, reason: issue})
+				dropped = true
+				continue
+			}
+			if kind == "rule_set" && !check(field, name) {
 				dropped = true
 				continue
 			}

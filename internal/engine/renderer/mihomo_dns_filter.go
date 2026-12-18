@@ -7,29 +7,6 @@ import (
 	"github.com/keleyaa/subweb/internal/engine/ir"
 )
 
-// Mihomo's domain trie accepts a leading dot and whole-label wildcards.
-// Spaces within a label and literal prefixes in mixed policy keys are not
-// equivalent to leading or trailing whitespace.
-func mihomoDomainIssue(domain string) string {
-	switch {
-	case domain == "":
-		return "包含空域名"
-	case strings.TrimSpace(domain) != domain:
-		return "域名首尾包含空白"
-	case strings.HasSuffix(domain, ".") || strings.Contains(domain, ".."):
-		return "域名含空标签"
-	}
-	first := true
-	for label := range strings.SplitSeq(domain, ".") {
-		if strings.Contains(label, "+") && (!first || label != "+" || domain == "+") ||
-			strings.Contains(label, "*") && label != "*" {
-			return "域名通配符位置无效"
-		}
-		first = false
-	}
-	return ""
-}
-
 // Return a rule-set dependency or a safe diagnostic. Follow ParseRulePayload:
 // MATCH has no payload, regex payloads can include commas, and ordinary
 // rules can carry parameters after the action. Never evaluate user regexes.

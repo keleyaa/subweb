@@ -426,7 +426,11 @@ Clash、Stash 和 ClashR 的 `fake-ip-filter`、`nameserver-policy` 和 `proxy-s
 
 `geosite:` 的名称不能为空或仅含空白。校验时先去掉一个前导 `!`，再取第一个 `@` 之前的名称。因此 `geosite:!`、`geosite:@foo` 和 `geosite:!@cn` 都是空名。策略键、逗号列表、`fake-ip-filter` 和规则模式的 `GEOSITE` 行会剔除空名并告警，严格模式返回 422。域名开头的混合键只有小写 `geosite:` 表示站点引用。转换器不内置或下载 `GeoSite.dat`，非空名称按原文传递，未知站点可能被目标客户端拒绝，取决于客户端的数据文件。
 
-原生 DNS 校验保留合法的同级策略和过滤项。域名为空、首尾有空白或通配符位置非法时会指出所在字段并移除错误项。规则模式下的 `fake-ip-filter` 只允许域名相关规则和 `MATCH`，动作使用 `fake-ip` 或 `real-ip`。除 `MATCH` 外，移除两端的空格后规则内容必须非空。正则表达式内的逗号属于表达式，最后一段才是动作。规则格式或动作非法时，普通模式提示 `dns_policy_dropped`，严格模式返回 422 `dns_incompatible`。
+`nameserver-policy` 和 `proxy-server-nameserver-policy` 按原文逐项校验。域名、模式值、规则集名和站点名首尾均不能有空白。空项、空模式（如 `+.`、`domain:`、`full:`、`keyword:`）、连续两个点、尾点和非法通配符均会被移除。`*` 必须独占一个标签，`+` 只能用在开头的 `+.` 中。匹配关键词请用 `keyword:bar`，`*bar*` 属于非法通配符。
+
+例如 `a.com, b.com,c.com` 保留 `a.com` 和 `c.com`，`geosite:cn, private` 只保留 `cn`。无效项也占用 4,096 项的共享额度。保留源 DNS 时，普通转换保留目标可用的同级项并告警，诊断显示 `dns_policy_dropped`，严格模式下转换与诊断均返回 HTTP 422 `dns_incompatible`。ClashR 仍会省略不支持的策略，sing-box 的代理域名专用策略只支持域名、后缀和关键词。
+
+原生 DNS 校验保留合法的同级过滤项。规则模式下的 `fake-ip-filter` 只允许域名相关规则和 `MATCH`，动作使用 `fake-ip` 或 `real-ip`。除 `MATCH` 外，移除两端的空格后规则内容必须非空。正则表达式内的逗号属于表达式，最后一段才是动作。规则格式或动作非法时，普通模式提示 `dns_policy_dropped`，严格模式返回 422 `dns_incompatible`。
 
 ### sing-box 默认出站与末尾规则
 

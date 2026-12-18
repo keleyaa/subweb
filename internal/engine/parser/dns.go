@@ -469,39 +469,19 @@ func parseMihomoPolicyPatterns(rawKey string, remaining int) (patterns [][2]stri
 		if group == "" {
 			kind, value = ir.MihomoDNSReference(part, false)
 		}
+		var issue string
 		if kind == "" {
-			kind, value = mihomoDomainPattern(strings.TrimSpace(part))
-		} else if strings.TrimSpace(value) == "" || kind == "geosite" && ir.EmptyGeoSiteName(value) {
+			kind, value, issue = ir.MihomoPolicyDomain(part)
+		} else {
+			issue = ir.MihomoPolicyReferenceIssue(kind, value)
+		}
+		if issue != "" {
 			invalid++
 			continue
 		}
-		if value != "" {
-			patterns = append(patterns, [2]string{kind, value})
-		}
+		patterns = append(patterns, [2]string{kind, value})
 	}
 	return patterns, invalid, nil
-}
-
-func mihomoDomainPattern(p string) (string, string) {
-	switch {
-	case strings.HasPrefix(p, "+."), strings.HasPrefix(p, "*."):
-		return "domain_suffix", p[2:]
-	case strings.HasPrefix(p, "."):
-		return "domain_suffix", p[1:]
-	case strings.HasPrefix(p, "*") && strings.HasSuffix(p, "*") && len(p) > 2:
-		return "domain_keyword", p[1 : len(p)-1]
-	}
-	if prefix, value, ok := strings.Cut(p, ":"); ok {
-		switch strings.ToLower(prefix) {
-		case "domain":
-			return "domain_suffix", strings.TrimSpace(value)
-		case "full":
-			return "domain", strings.TrimSpace(value)
-		case "keyword":
-			return "domain_keyword", strings.TrimSpace(value)
-		}
-	}
-	return "domain", p
 }
 
 // Mark each concrete DNS dependency once per source. A non-system

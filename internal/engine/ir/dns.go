@@ -158,3 +158,75 @@ func EmptyGeoSiteName(value string) bool {
 	name, _, _ := strings.Cut(strings.TrimPrefix(value, "!"), "@")
 	return strings.TrimSpace(name) == ""
 }
+
+// MihomoDomainIssue validates literal domain patterns for policy keys and
+// fake-ip filters. The trie accepts a leading dot and whole-label wildcards.
+// Spaces within a label and literal prefixes in mixed policy keys are not
+// equivalent to leading or trailing whitespace.
+func MihomoDomainIssue(domain string) string {
+	switch {
+	case domain == "":
+		return "包含空域名"
+	case strings.TrimSpace(domain) != domain:
+		return "域名首尾包含空白"
+	case strings.HasSuffix(domain, ".") || strings.Contains(domain, ".."):
+		return "域名含空标签"
+	}
+	first := true
+	for label := range strings.SplitSeq(domain, ".") {
+		if strings.Contains(label, "+") && (!first || label != "+" || domain == "+") ||
+			strings.Contains(label, "*") && label != "*" {
+			return "域名通配符位置无效"
+		}
+		first = false
+	}
+	return ""
+}
+
+// MihomoPolicyDomain converts only a non-reference part of a policy key.
+// Validate before stripping a prefix so a malformed wildcard or whitespace
+// cannot become a valid match during conversion.
+func MihomoPolicyDomain(part string) (kind, value, issue string) {
+	if issue := MihomoDomainIssue(part); issue != "" {
+		return "", "", issue
+	}
+	kind, value = "domain", part
+	switch {
+	case strings.HasPrefix(part, "+."), strings.HasPrefix(part, "*."):
+		kind, value = "domain_suffix", part[2:]
+	case strings.HasPrefix(part, "."):
+		kind, value = "domain_suffix", part[1:]
+	default:
+		if prefix, rest, ok := strings.Cut(part, ":"); ok {
+			switch strings.ToLower(prefix) {
+			case "domain":
+				kind, value = "domain_suffix", rest
+			case "full":
+				value = rest
+			case "keyword":
+				kind, value = "domain_keyword", rest
+			}
+		}
+	}
+	if value == "" {
+		return "", "", "包含空域名"
+	}
+	if strings.TrimSpace(value) != value {
+		return "", "", "域名首尾包含空白"
+	}
+	return kind, value, ""
+}
+
+// MihomoPolicyReferenceIssue checks a single untrimmed policy reference.
+// Whether a valid rule set is available depends on the output target.
+func MihomoPolicyReferenceIssue(kind, name string) string {
+	switch {
+	case kind == "geosite" && EmptyGeoSiteName(name):
+		return "GEOSITE 名称为空"
+	case name == "":
+		return "规则集名称为空"
+	case strings.TrimSpace(name) != name:
+		return "名称首尾包含空白"
+	}
+	return ""
+}
