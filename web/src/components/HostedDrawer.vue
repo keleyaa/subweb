@@ -165,6 +165,11 @@ async function createHosted(): Promise<void> {
   }
 }
 
+function copyOwnerToken(): void {
+  const token = ownerToken.value.trim();
+  if (token) emit('copy', token, 'hosted-token');
+}
+
 async function checkStatus(): Promise<void> {
   if (busy.value) return;
   if (!ownerToken.value.trim()) {
@@ -374,7 +379,7 @@ async function revokeHosted(): Promise<void> {
           <button class="btn" :class="{ copied: copied === 'hosted-link' }" type="button" @click="emit('copy', state.url, 'hosted-link')">
             {{ copied === 'hosted-link' ? '已复制托管链接' : '复制托管链接' }}
           </button>
-          <button v-if="ownerToken" class="btn" :class="{ copied: copied === 'hosted-token' }" type="button" @click="emit('copy', ownerToken.trim(), 'hosted-token')">
+          <button v-if="ownerToken.trim()" class="btn" :class="{ copied: copied === 'hosted-token' }" type="button" @click="copyOwnerToken">
             {{ copied === 'hosted-token' ? '已复制' : '复制' }} Owner Token（请妥善保存）
           </button>
         </div>

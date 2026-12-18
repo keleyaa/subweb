@@ -386,3 +386,23 @@ it('copies the checked token without changing the input or clearing its status',
   expect(host.querySelector('.hosted-state')).toBe(state);
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+it('hides the owner copy action when a creation response contains only whitespace', async () => {
+  const { host, click } = await mountDrawer();
+  const url = 'https://api.example/managed/test';
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ url, ownerToken: ' \t ', expiresAt: 0 })));
+  click('创建托管链接');
+  await vi.waitFor(() => expect(host.querySelector('.hosted-state code')?.textContent).toBe(url));
+  expect(host.querySelectorAll('.hosted-state button')).toHaveLength(1);
+  expect(host.querySelector('.hosted-state')?.textContent).not.toContain('Owner Token');
+});
+
+it('does not copy an empty token between editing it and the next render', async () => {
+  const { host, owner, writeText } = await mountCopyActions();
+  const token = host.querySelector<HTMLInputElement>('#hosted-owner-token')!;
+  token.value = '   ';
+  token.dispatchEvent(new Event('input'));
+  owner.click();
+  await nextTick();
+  expect(writeText).not.toHaveBeenCalled();
+});

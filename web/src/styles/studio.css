@@ -1580,6 +1580,7 @@ textarea:disabled {
 
 .foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
@@ -1590,6 +1591,7 @@ textarea:disabled {
 }
 
 .foot a {
+  overflow-wrap: anywhere;
   color: var(--ink-secondary);
   text-decoration: none;
   transition: color 140ms ease;

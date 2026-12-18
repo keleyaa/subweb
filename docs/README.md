@@ -34,6 +34,8 @@
 
 ### 长稳与验收边界
 
+[R47 审计修复验收](verification/r47-audit.md)记录 DNS 和远程规则集的容器内存实测、Mihomo 策略语义、浏览器与部署门禁，以及升级前需核对的代理地址。
+
 [引擎基线](verification/r39-soak.txt)和引擎、HTTP 联合记录（[R40](verification/r40-soak.txt) · [R41](verification/r41-soak.txt) · [R42](verification/r42-soak.txt) · [R43](verification/r43-soak.txt) · [R44](verification/r44-soak.txt) · [R45](verification/r45-soak.txt) · [R46](verification/r46-soak.txt)）保留当次镜像标识、负载和采样。历史提交号及本地镜像名只标识当时的环境，不保证可从当前仓库或镜像站获取。部分原始记录由回归测试按字节校验，请另存新结果。
 
 发布复核需要检查当前候选版本的功能、打包和部署结果，并确认没有未解决的阻断或高优先级问题。历史验证未覆盖独立 Linux 主机上的 systemd 定时触发、写入权限和恢复闭环。缺少真机证据时，应明确记录未验证项和任何单独的书面豁免。

@@ -30,7 +30,9 @@ function isHttpProxyShare(value: string): boolean {
   return matchesHttpProxyShape(value, true);
 }
 
-export function isValidHttpUrl(value: string): boolean {
+// A source or rule URL is passed through to the selected backend. Its path
+// is checked by allowedSource for the built-in fetcher only.
+function hasAllowedHttpOrigin(value: string): boolean {
   if (typeof value !== 'string' || !rawAuthority(value) || /[\\\s\p{C}]/u.test(value)) {
     return false;
   }
@@ -51,13 +53,17 @@ export function isValidHttpUrl(value: string): boolean {
   }
 }
 
+export function isValidHttpUrl(value: string): boolean {
+  return hasAllowedHttpOrigin(value) && !hasInvalidUrlPathEscape(value);
+}
+
 export type ParsedSourcesResult =
   | { ok: true; joined: string; count: number; hasNonHttpsUrl: boolean }
   | { ok: false; error: string };
 
 function splitSources(raw: string): string[] {
   return raw
-    .split(/\r?\n|\|[^\S\r\n]*(?=(?:https?|ss|ssr|vmess|vless|trojan|hysteria2|hy2|hysteria|hy|tuic|anytls|wireguard|wg|socks5|socks):\/\/)/iu)
+    .split(/\r\n|\r|\n|\|[^\S\r\n]*(?=(?:https?|ss|ssr|vmess|vless|trojan|hysteria2|hy2|hysteria|hy|tuic|anytls|wireguard|wg|socks5|socks):\/\/)/iu)
     .map((entry) => entry.trim())
     .filter(Boolean);
 }
@@ -94,7 +100,7 @@ export function parseSubscriptionSources(raw: string): ParsedSourcesResult {
     if (/^https?:\/\//iu.test(item)) {
       if (/^http:\/\//iu.test(item)) hasNonHttpsUrl = true;
       if (isHttpProxyShare(item)) continue;
-      if (!isValidHttpUrl(item)) {
+      if (!hasAllowedHttpOrigin(item)) {
         if (/^http:\/\//iu.test(item) && matchesHttpProxyShape(item, false)) {
           return {
             ok: false,
@@ -222,7 +228,7 @@ export function buildConversionUrl(params: ConversionParams): ConversionUrlResul
     return {
       ok: false,
       field: 'api',
-      message: '请填写有效的 HTTPS 转换后端地址（不含查询参数、# 标签或账号密码）。',
+      message: '请填写有效的 HTTPS 转换后端地址，检查路径的百分号编码，并移除查询参数、# 标签和账号密码。',
     };
   }
 
@@ -264,7 +270,7 @@ export function buildConversionUrl(params: ConversionParams): ConversionUrlResul
       message: '远程分流规则地址必须是有效的 HTTPS URL，不能包含片段。',
     };
   }
-  if (remoteConfig && !isValidHttpUrl(remoteConfig)) {
+  if (remoteConfig && !hasAllowedHttpOrigin(remoteConfig)) {
     return { ok: false, field: 'config', message: '请填写有效的 HTTPS 远程分流规则地址。' };
   }
   if (usesDefaultApi && remoteConfig && !allowedSource(remoteConfig, false)) {

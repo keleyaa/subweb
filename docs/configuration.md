@@ -554,6 +554,6 @@ Clash 和 Stash 将扩展名为 `.list` 或 `.txt` 的远程规则集标记为 `
 
 站点和托管链接均开启快照时，成功刷新会保存不超过 512 KiB（524288 字节）的正文及对应响应头。结果超限仍可实时交付，保留上一份合规快照。状态接口的 `snapshotAvailable` 表示当前可回退，`snapshotTooLarge` 表示最近一次成功结果超限。首次刷新即超限且无旧快照时，上游失败会直接返回错误。轮换时更改查询会清除旧快照。
 
-新建托管订阅和轮换时提交的新查询字符串，按 `CONVERSION_MAX_REQUEST_BYTES` 和 16 KiB 中较大的值限制。已有托管订阅继续使用保存的查询。
+新建托管订阅和轮换时提交的新查询字符串，按 `CONVERSION_MAX_REQUEST_BYTES` 和 16 KiB 中较大的值限制。托管 JSON 正文最多为 `16 KiB + 6 × 该查询串上限`，默认 112 KiB。[反向代理模板](deployment.md#反向代理与端口)默认限制请求体为 128 KiB，提高查询上限时请同步调整请求体上限和请求行缓冲。已有托管订阅继续使用保存的查询。
 
 严格模式适用于直接转换。托管面板识别 `strict=1` 和大小写不限的 `strict=true`，在发送创建请求前提示关闭严格模式。新建托管订阅和轮换时提交的新查询包含 `strict=1` 或 `strict=true` 会返回 HTTP 400，错误码为 `strict_not_supported_for_managed`。历史托管链接中的严格模式在刷新时降为默认模式。仅当 GET 或 HEAD 成功返回实时订阅或旧快照时，响应才包含 `X-Subweb-Strict-Downgraded: 1`。使用旧快照时还会返回 `X-Subweb-Snapshot: stale` 和 `Warning: 110 subweb "Response is stale"`。

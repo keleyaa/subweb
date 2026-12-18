@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { buildConversionUrl, shortLinkIssue } from '../src/lib/url';
+import { buildConversionUrl, isValidHttpUrl, normalizeBackendOrigin, parseSubscriptionSources, shortLinkIssue } from '../src/lib/url';
 
 const api = 'https://api.example.com';
 const base = { apiUrl: api, defaultApiUrl: api, target: 'clash', rawUrls: 'https://source.example/sub' };
@@ -179,4 +179,56 @@ it('associates filter and direct-fetch mode errors with the relevant controls', 
   }
   expect(buildConversionUrl({ ...base, target: 'singbox', providerMode: true })).toMatchObject({ ok: false, field: 'target' });
   expect(buildConversionUrl({ ...base, list: true, providerMode: true })).toMatchObject({ ok: false, field: 'provider' });
+});
+
+it.each(['/a%zz', '/a%', '/%0', '/prefix%gg/../ok', '/%ff/bad%2G'])('rejects invalid backend path %s before generation', path => {
+  const apiUrl = 'https://custom.example' + path;
+  expect(isValidHttpUrl(apiUrl)).toBe(false);
+  expect(normalizeBackendOrigin(apiUrl)).toBeNull();
+  expect(buildConversionUrl({ ...base, apiUrl })).toMatchObject({ ok: false, field: 'api' });
+});
+
+it.each(['/a%2f', '/a%2Fb', '/%FF', '/%C3%28'])('preserves escaped backend bytes in %s', path => {
+  const apiUrl = 'https://custom.example' + path;
+  expect(isValidHttpUrl(apiUrl)).toBe(true);
+  expect(normalizeBackendOrigin(apiUrl)).toBe(apiUrl);
+  expect(buildConversionUrl({ ...base, apiUrl }).ok).toBe(true);
+});
+
+it.each(['x=%zz', 'x=%', 'x=%0', 'x=1;y=2', ';', 'x=1&%gg=ok', 'x=%20%q0'])('rejects only built-in short query %s', query => {
+  expect(shortLinkIssue(api + '/sub?' + query, api, false)).toBeTruthy();
+  expect(shortLinkIssue(api + '/prefix/sub?' + query, api)).toBe('');
+  expect(shortLinkIssue('https://custom.example/sub?' + query, api)).toBe('');
+});
+
+it('keeps valid encoded built-in short queries and nested query text', () => {
+  for (const query of ['x=%3B', 'x=1%3by%3D2', 'x=%25zz', 'x=%ff', '%26=%00&x=+', '']) {
+    expect(shortLinkIssue(api + '/sub?' + query, api, false)).toBe('');
+  }
+  const rawUrls = base.rawUrls + '?x=%zz;y=2';
+  expect(isValidHttpUrl(rawUrls)).toBe(true);
+  const generated = buildConversionUrl({ ...base, rawUrls, include: 'a;b%' });
+  expect(generated.ok).toBe(true);
+  if (generated.ok) expect(shortLinkIssue(generated.url, api)).toBe('');
+});
+
+it.each(['\r', '\r\n', '\n', '\r\n\r', '| \t'])('splits sources at %j and keeps literal pipes inside a source', separator => {
+  const first = base.rawUrls + '?x=a|b';
+  const second = 'https://other.example/sub';
+  const rawUrls = first + separator + second;
+  const joined = base.rawUrls + '?x=a%7Cb|' + second;
+  expect(parseSubscriptionSources(rawUrls)).toMatchObject({ ok: true, count: 2, joined });
+  const result = buildConversionUrl({ ...base, rawUrls });
+  expect(result.ok).toBe(true);
+  if (result.ok) expect(new URL(result.url).searchParams.get('url')).toBe(joined);
+});
+
+it('leaves source and remote-config path validation to a custom conversion backend', () => {
+  const apiUrl = 'https://custom.example';
+  const rawUrls = 'https://source.example/%zz';
+  const remoteConfig = 'https://rules.example/%zz';
+  expect(buildConversionUrl({ ...base, apiUrl, rawUrls }).ok).toBe(true);
+  expect(buildConversionUrl({ ...base, apiUrl, remoteConfig }).ok).toBe(true);
+  expect(buildConversionUrl({ ...base, rawUrls })).toMatchObject({ ok: false, field: 'url' });
+  expect(buildConversionUrl({ ...base, remoteConfig })).toMatchObject({ ok: false, field: 'config' });
 });

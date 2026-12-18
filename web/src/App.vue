@@ -82,7 +82,7 @@ const excludeHint = computed(() => filterHint(opts.exclude));
 const qrTooLong = computed(() => Boolean(resultUrl.value) && !canEncodeQr(shortUrl.value || resultUrl.value));
 const deepLink = computed(() => (resultUrl.value ? buildClientDeepLink(resultTarget.value, resultUrl.value) : null));
 const safeMenuItems = computed(() =>
-  (cfg.menuItem ?? []).filter((m) => typeof m.link === 'string' && /^https:\/\//iu.test(m.link)).slice(0, 1),
+  (cfg.menuItem ?? []).filter((m) => typeof m.link === 'string' && /^https:\/\//iu.test(m.link)),
 );
 
 const udpOptions: ReadonlyArray<{ value: boolean | null; label: string }> = [
@@ -1060,7 +1060,7 @@ onBeforeUnmount(() => {
 
     <footer class="foot">
       <span>Subweb Converter · 自托管订阅转换</span>
-      <a v-for="m in safeMenuItems" :key="m.link" :href="m.link" target="_blank" rel="noopener noreferrer">{{ m.title }}</a>
+      <a v-for="(m, index) in safeMenuItems" :key="`${index}-${m.link}`" :href="m.link" target="_blank" rel="noopener noreferrer">{{ m.title }}</a>
     </footer>
   </main>
 </template>

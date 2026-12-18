@@ -97,7 +97,8 @@ export function shortLinkIssue(value: string, apiUrl: string, customEnabled = tr
   // Go escapes Unicode whitespace in paths. Keep the raw spelling for its
   // whole-path re-escaping and the stored byte limit.
   if (/[\\\x00-\x1f\x7f]/u.test(rawPath)) return '转换地址路径不能包含反斜杠或控制字符。';
-  if (/[\\\s\p{C}]/u.test(value.slice(authorityEnd + rawPath.length))) return invalid;
+  const query = value.slice(authorityEnd + rawPath.length);
+  if (/[\\\s\p{C}]/u.test(query)) return invalid;
   try {
     const url = new URL(value);
     if (url.port === '0' || url.username || url.password) return invalid;
@@ -110,7 +111,12 @@ export function shortLinkIssue(value: string, apiUrl: string, customEnabled = tr
       return '转换链接超过 8192 字节，无法生成短链。请减少订阅地址或筛选内容后重新生成。';
     }
     if (!pathBytes.endsWith('/sub') || pathBytes.split('/').slice(1).some(part => !part || part === '.' || part === '..')) return dirtyPath;
-    if (apiUrl && pathBytes === '/sub' && url.origin === new URL(apiUrl).origin) return '';
+    if (apiUrl && pathBytes === '/sub' && url.origin === new URL(apiUrl).origin) {
+      // Go's url.ParseQuery rejects unescaped semicolons and malformed escapes.
+      if (/%(?![\da-f]{2})/iu.test(query)) return '转换地址查询串包含无效的百分号编码。';
+      if (query.includes(';')) return '转换地址查询串中的分号需要编码为 %3B。';
+      return '';
+    }
     if (!customEnabled) return '当前服务仅支持为内置后端生成短链。';
     if (url.protocol !== 'https:') return '自定义后端生成短链需要 HTTPS，请更换后端地址后重新生成链接。';
     const hostname = authority.replace(/:\d+$/u, '');

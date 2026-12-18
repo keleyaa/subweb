@@ -18,6 +18,10 @@ static_check() {
     'docker exec "$container_id" cat "$probe_log" | awk -v before="$before"' \
     'NR == before + 1 && $2 == "scheme=https" && $3 == "route=other"' \
     '$4 == "status=444" && $5 == "upstream_status=-"' 'exit !ok' \
+    'probe_managed_body 114688 502 502' 'probe_managed_body 131072 502 502' 'probe_managed_body 131073 413 -' \
+    'NR == rows + 1 && $2 == "scheme=https" && $3 == "route=managed-api"' \
+    '$4 == "status=" status && $5 == "upstream_status=" upstream' \
+    '[[ $status == "$expected" ]] ||' 'https://$known_host:$port/managed-api/links' \
     "|| { echo 'missing fresh nginx 444 without upstream for unknown Host' >&2; exit 1; }"; do
     grep -Fq -- "$pattern" "$check" || { echo "deployment verifier missing required check $pattern" >&2; return 1; }
   done
@@ -72,6 +76,13 @@ sed '/^[[:space:]]*image:.*SUBWEB_IMAGE/d' "$base/compose.good" > "$base/compose
 if (cd "$base" && bash scripts/verify-deployment.sh); then echo 'broken compose passed' >&2; exit 1; fi
 mv "$base/compose.good" "$base/compose.yaml"
 cp "$base/deploy/nginx/subweb.conf" "$base/nginx.good"
+# Reinstating the old body limit must fail at the oversized POST probe.
+sed 's/client_max_body_size 128k;/client_max_body_size 8m;/' "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"
+if (cd "$base" && bash scripts/verify-deployment.sh) > "$base/body.log" 2>&1; then
+  echo 'oversized managed body reached upstream' >&2
+  exit 1
+fi
+grep -Fq 'managed body 131073 bytes: expected 413, got 502' "$base/body.log" || { echo 'body limit fixture failed at the wrong step' >&2; exit 1; }
 # Exercise a non-default deployment even when the caller kept the stock port.
 sed -E '/^[[:space:]]*listen[[:space:]].*[[:space:]]ssl[[:space:];]/s/([0-9]+)([[:space:]]+ssl)/8443\2/' "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"
 grep -Eq 'listen[[:space:]]+([^[:space:]]*:)?8443[[:space:]]+ssl' "$base/deploy/nginx/subweb.conf" || { echo 'missing 8443 fixture' >&2; exit 1; }

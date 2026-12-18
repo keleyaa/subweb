@@ -201,6 +201,29 @@ docker exec "$container_id" cat "$probe_log" | awk -v before="$before" '
   }
 ' || { echo 'missing fresh nginx 444 without upstream for unknown Host' >&2; exit 1; }
 printf 'nginx HTTPS Host behavior passed (listen=%s %s, known=%s, unknown=444 close, curl=%s HTTP=%s)\n' "$https_port" "$family" "$known_status" "$unknown_rc" "$unknown_status"
+# Pad a valid, synthetic managed-link body with JSON whitespace. A 502 from
+# the closed upstream proves forwarding. A local 413 must have no upstream.
+probe_managed_body() {
+  local size=$1 expected=$2 upstream=$3 rows status
+  printf '%-*s' "$size" '{"query":"target=clash&url=https%3A%2F%2Fsource.invalid%2Fsub"}' > "$check_dir/managed.json"
+  rows=$(docker exec "$container_id" awk 'END {print NR}' "$probe_log")
+  status=$(curl -q --noproxy '*' --http1.1 --insecure --silent --show-error --output /dev/null --write-out '%{http_code}' \
+    --connect-timeout 1 --max-time 5 --resolve "$known_host:$port:127.0.0.1" \
+    -H 'Content-Type: application/json' -H 'Expect: 100-continue' --data-binary "@$check_dir/managed.json" \
+    "https://$known_host:$port/managed-api/links")
+  [[ $status == "$expected" ]] || { echo "managed body $size bytes: expected $expected, got $status" >&2; exit 1; }
+  docker exec "$container_id" awk -v rows="$rows" -v status="$expected" -v upstream="$upstream" '
+    END {
+      ok = (NR == rows + 1 && $2 == "scheme=https" && $3 == "route=managed-api" &&
+            $4 == "status=" status && $5 == "upstream_status=" upstream)
+      exit !ok
+    }
+  ' "$probe_log" || { echo "missing fresh nginx evidence for managed body $size bytes" >&2; exit 1; }
+}
+probe_managed_body 114688 502 502
+probe_managed_body 131072 502 502
+probe_managed_body 131073 413 -
+echo 'nginx managed POST body limits passed (112 KiB and 128 KiB forwarded, 128 KiB + 1 rejected locally)'
 docker rm -f "$container_id" >/dev/null
 container_id=''
 # Verify the actual unit syntax with a temporary executable and docker unit,

@@ -36,3 +36,17 @@ describe('runtime configuration', () => {
     warn.mockRestore();
   });
 });
+
+it('renders all HTTPS menu entries in order and skips non-HTTPS links', async () => {
+  vi.stubGlobal('window', { __SUBWEB_CONFIG__: { menuItem: [
+    { title: 'First', link: 'https://one.example/' },
+    { title: 'Insecure', link: 'http://plain.example/' },
+    { title: 'Second', link: 'https://two.example/' },
+    { title: 'Unsafe', link: 'javascript:void(0)' },
+    { title: 'Third', link: 'https://one.example/' },
+  ] } });
+  const html = await renderToString(createSSRApp(App));
+  const footer = html.slice(html.indexOf('<footer'), html.lastIndexOf('</footer>'));
+  expect([...footer.matchAll(/<a [^>]*>([^<]+)<\/a>/gu)].map(match => match[1])).toEqual(['First', 'Second', 'Third']);
+  expect(footer.match(/rel="noopener noreferrer"/gu)).toHaveLength(3);
+});

@@ -84,6 +84,8 @@
 
    在具备 Docker、Compose、OpenSSL、curl 和 Linux `systemd-analyze` 的隔离环境中运行 `bash scripts/verify-deployment.sh`。脚本使用临时证书、回环端口和固定摘要的 Nginx 镜像，首次运行可能下载镜像。测试容器中没有上游服务，已知主机返回 502、未知主机关闭连接才符合预期。线上已知域名返回 502 仍属故障。
 
+   脚本还会针对发行模板的默认请求体上限，向临时环境的 `/managed-api/links` 提交合成 JSON。112 KiB 和 128 KiB 应被转发，128 KiB 加 1 字节必须由 Nginx 返回 413，且新日志必须显示 `upstream_status=-`。对于调高上限的站点，请保留发行模板用于默认门禁，另行按实际限额检查站点副本。
+
    对未知主机，curl 可能报告空响应（52）或 TLS 读取失败（56）。两种情况都须满足 HTTP 状态为 `000`，且测试容器的 `subweb-http-failures.log` 恰好新增一条 HTTPS 444 记录，未访问上游。请保留用于验证的模板日志路径、字段顺序和 444 记录。
 
    脚本在临时目录中校验项目的三个服务和两个定时器，使用临时可执行文件、Docker 服务和基础目标的占位单元，避免加载宿主机的无关服务。校验器输出任何告警都会失败。实际宿主机的依赖与定时任务仍需按[真机验收要求](#5-linux-systemd-验收边界)验证。
@@ -105,6 +107,7 @@
 | `ssl_certificate` 与 `ssl_certificate_key` | 改成实际路径，证书需覆盖全部启用域名。先核实模板中 HSTS 的 `includeSubDomains` 适用范围 |
 | 上游、Host 与来源 | 指向 `127.0.0.1:${SUBWEB_PORT}` 对应的实际数字端口。保留 `Host`，清空外来 `X-Subweb-Proxy-Check`，核实可信对端 |
 | 请求行与超时 | 查询串默认上限 16 KiB。若调大，单个请求行缓冲区要能容纳完整请求行。读超时需覆盖转换总时限 |
+| 请求体缓冲 | `client_max_body_size` 默认 `128k`，覆盖短链 16 KiB 和托管 JSON 默认 112 KiB。若调大 `CONVERSION_MAX_REQUEST_BYTES`，同步调整请求行缓冲和请求体上限，后者应至少为 `16 KiB + 6 × 查询串上限`。Nginx 可以在应用鉴权前缓冲请求体，避免预留过大的上限 |
 | 自定义 HTTPS 端口 | 同步修改 IPv4 和 IPv6 的 `listen`、HTTPS 跳转地址、防火墙，以及相应的 `APP_ORIGIN`、`API_URL`、`SHORT_ORIGIN` |
 
 默认使用 443。变更到 8443 时可参考[公开地址配置](configuration.md#站点地址和代理)。站点各自使用不同端口时，应为实际入口分别配置对应监听和证书，不能只改环境变量。
