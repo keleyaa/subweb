@@ -34,6 +34,8 @@
 
 ### 长稳与验收边界
 
+[R49 审计修复验收](verification/r49-audit.md)记录 YAML 重复键校验、内联和远程来源的 HTTP 错误、规则集内存峰值，以及 R47、R48 资源回归和 300 秒长稳结果。
+
 [R48 审计修复验收](verification/r48-audit.md)记录订阅 JSON 和 YAML 的结构预算、四路并发峰值、DNS 策略一致性与 300 秒长稳结果。升级前请核对[代理来源、Nginx 限制和 Turnstile 配置](operations.md#升级与回退)。
 
 [R47 审计修复验收](verification/r47-audit.md)记录 DNS 和远程规则集的容器内存实测、Mihomo 策略语义、浏览器与部署门禁，以及升级前需核对的代理地址。
