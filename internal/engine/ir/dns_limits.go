@@ -15,6 +15,7 @@ const (
 	// Match the input YAML depth, including legitimate preserved DNS extensions.
 	MaxRawMihomoDNSDepth = 64
 	MaxDNSPolicies       = 4096
+	MaxDNSHostBytes      = 4 << 20
 	MaxDNSHostEntries    = 20000
 	MaxDNSFakeIPFilters  = 20000
 	MaxDNSPolicyTargets  = 4 * MaxDNSPolicies
@@ -60,8 +61,12 @@ func (d *SemanticDNS) CheckLimits() error {
 			}
 		}
 	}
-	hosts := len(d.Hosts)
-	for _, addresses := range d.Hosts {
+	hosts, hostBytes := len(d.Hosts), 0
+	for host, addresses := range d.Hosts {
+		hostBytes += len(host) + len(addresses)
+		if hostBytes > MaxDNSHostBytes {
+			return ErrTooManyDNSHosts
+		}
 		hosts += strings.Count(addresses, ",")
 		if hosts > MaxDNSHostEntries {
 			return ErrTooManyDNSHosts
@@ -75,7 +80,7 @@ func (d *SemanticDNS) CheckLimits() error {
 				return ErrTooManyDNSTargets
 			}
 			for _, server := range policy.Servers {
-				size += len(policy.Pattern) + len(server.Host) + len(server.Path) + len(server.RawQuery) + len(server.DetourTag)
+				size += len(server.Raw) + len(policy.Pattern) + len(server.Host) + len(server.Path) + len(server.RawQuery) + len(server.DetourTag)
 				if size > MaxDNSPolicyBytes {
 					return ErrDNSPolicyBytes
 				}

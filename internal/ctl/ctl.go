@@ -25,6 +25,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
 
@@ -73,10 +74,29 @@ type Runner interface {
 
 type ExecRunner struct{}
 
+func terminalOutput(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	var group int32
+	_, _, err := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&group)))
+	return err == 0
+}
+
 func (ExecRunner) Run(ctx context.Context, spec CommandSpec) error {
 	cmd := exec.CommandContext(ctx, spec.Name, spec.Args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.Cancel = func() error {
+		if terminalOutput(spec.Stdout) || terminalOutput(spec.Stderr) {
+			err := syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)
+			if errors.Is(err, syscall.ESRCH) {
+				return os.ErrProcessDone
+			}
+			return err
+		}
+		return cmd.Process.Signal(os.Interrupt)
+	}
 	cmd.WaitDelay = 10 * time.Second
 	cmd.Dir = spec.Dir
 	if len(spec.Env) > 0 {
@@ -85,7 +105,15 @@ func (ExecRunner) Run(ctx context.Context, spec CommandSpec) error {
 	cmd.Stdin = spec.Stdin
 	cmd.Stdout = spec.Stdout
 	cmd.Stderr = spec.Stderr
-	return cmd.Run()
+	err := cmd.Run()
+	if ctx.Err() != nil && cmd.Process != nil {
+		// The child group was created by this runner. Kill remaining plugins after
+		// WaitDelay or graceful exit, including children holding inherited pipes.
+		if cleanup := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); cleanup != nil && !errors.Is(cleanup, syscall.ESRCH) {
+			return errors.Join(err, cleanup)
+		}
+	}
+	return err
 }
 
 var blockedEnvPrefixes = []string{
@@ -1656,7 +1684,7 @@ func (r *Runtime) BackupContainer(ctx context.Context, outputPath string, retent
 	}
 	return publishBackupContext(ctx, outputPath, retention, minFreeKiB, func(w io.Writer) error {
 		var state bytes.Buffer
-		if err := r.runCompose(ctx, r.EnvFile, &state, r.Stderr, "ps", "--all", "--format", "{{.State}}\t{{.Labels}}", "subweb"); err != nil {
+		if err := r.runCompose(ctx, r.EnvFile, &state, r.Stderr, "ps", "--all", "--format", "{{.State}}\t{{.Label \"com.docker.compose.oneoff\"}}", "subweb"); err != nil {
 			return fmt.Errorf("check backup service state: %w", err)
 		}
 		serviceState, err := maintenanceServiceState(state.String())
@@ -1788,7 +1816,7 @@ func (r *Runtime) updateContainerDB(ctx context.Context, command string, input i
 		return err
 	}
 	var running bytes.Buffer
-	if err := r.runCompose(ctx, r.EnvFile, &running, r.Stderr, "ps", "--all", "--format", "{{.State}}\t{{.Labels}}", "subweb"); err != nil {
+	if err := r.runCompose(ctx, r.EnvFile, &running, r.Stderr, "ps", "--all", "--format", "{{.State}}\t{{.Label \"com.docker.compose.oneoff\"}}", "subweb"); err != nil {
 		return fmt.Errorf("check subweb state before database update: %w", err)
 	}
 	mustStop, shouldRestart := false, false
@@ -1934,13 +1962,8 @@ func maintenanceServiceState(output string) (string, error) {
 			continue
 		}
 		fields := strings.SplitN(line, "\t", 2)
-		if len(fields) == 2 {
-			for _, label := range strings.Split(fields[1], ",") {
-				k, v, _ := strings.Cut(strings.TrimSpace(label), "=")
-				if k == "com.docker.compose.oneoff" && strings.EqualFold(v, "true") {
-					return "", errors.New("cannot run database maintenance while a one-off subweb container exists; inspect and remove it first")
-				}
-			}
+		if len(fields) == 2 && strings.EqualFold(strings.TrimSpace(fields[1]), "true") {
+			return "", errors.New("cannot run database maintenance while a one-off subweb container exists; inspect and remove it first")
 		}
 		if state != "" {
 			return "", errors.New("database maintenance requires one main subweb container")

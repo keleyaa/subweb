@@ -578,5 +578,5 @@ func parseSurgeProxyLine(line string) (ir.ProxyNode, bool, error) {
 	if n.Ports != "" && !ir.ValidPortList(n.Ports) {
 		return n, false, fmt.Errorf("INI 节点的端口范围无效")
 	}
-	return n, false, nil
+	return n, false, n.CheckFieldLimits()
 }

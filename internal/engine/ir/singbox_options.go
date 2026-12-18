@@ -51,8 +51,8 @@ func validSingBoxOption(key string, value any) bool {
 		_, err := ParseSingBoxDuration(raw)
 		return err == nil
 	case "client_metadata":
-		_, ok := value.(string)
-		return ok
+		v, ok := value.(string)
+		return ok && len(v) <= 1024
 	case "cipher_suites", "curve_preferences":
 		valid := func(v any) bool {
 			name, ok := v.(string)
@@ -74,6 +74,9 @@ func validSingBoxOption(key string, value any) bool {
 			return false
 		}
 		if values, ok := value.([]any); ok {
+			if len(values) > 64 {
+				return false
+			}
 			for _, v := range values {
 				if !valid(v) {
 					return false
@@ -221,4 +224,41 @@ func singBoxOmissions(target Target, n ProxyNode) string {
 	}
 	slices.Sort(fields)
 	return string(target) + " 无法原样保留 " + strings.Join(slices.Compact(fields), "、")
+}
+
+func (o *SingBoxOptions) ScalarBytes() int {
+	if o == nil {
+		return 0
+	}
+	return extraScalarBytes(o.outbound, 0) + extraScalarBytes(o.tls, 0) + extraScalarBytes(o.transport, 0) + len(o.invalid) + extraScalarBytes(o.omitted, 0)
+}
+func (o *SingBoxOptions) CheckLimits() error {
+	if o == nil {
+		return nil
+	}
+	if o.ScalarBytes() > MaxNodeExtraBytes {
+		return ErrNodeFieldLimit
+	}
+	for _, m := range []map[string]any{o.outbound, o.tls, o.transport} {
+		for k, v := range m {
+			switch k {
+			case "client_metadata":
+				if s, ok := v.(string); ok && len(s) > 1024 {
+					return ErrNodeFieldLimit
+				}
+			case "cipher_suites", "curve_preferences":
+				switch x := v.(type) {
+				case []any:
+					if len(x) > 64 {
+						return ErrNodeFieldLimit
+					}
+				case []string:
+					if len(x) > 64 {
+						return ErrNodeFieldLimit
+					}
+				}
+			}
+		}
+	}
+	return nil
 }

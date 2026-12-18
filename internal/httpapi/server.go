@@ -59,27 +59,27 @@ type Server struct {
 	verifier Verifier
 	log      *slog.Logger
 
-	hasher                 *ratelimit.IPHasher
-	convLimit              *ratelimit.Limiter
-	convLimitNet           *ratelimit.Limiter
-	managedLimNet          *ratelimit.Limiter
-	managedReadSlots       chan struct{}
-	managedAdminReadSlots  chan struct{}
-	managedDeleteReadSlots chan struct{}
-	managedReadGate        *ratelimit.InFlightGate
-	managedDeleteReadGate  *ratelimit.InFlightGate
-	shortCreate            *ratelimit.Limiter
-	shortDaily             *ratelimit.Limiter
-	shortVerify            *ratelimit.Limiter
-	shortVerifyNet         *ratelimit.Limiter
-	verifyRate             *ratelimit.Limiter
-	verifySlots            chan struct{}
-	shortRes               *ratelimit.Limiter
-	shortCreateNet         *ratelimit.Limiter
-	shortResNet            *ratelimit.Limiter
-	managedLim             *ratelimit.Limiter
-	convGate               *ratelimit.InFlightGate
-	managedFirst           managedFirstCache
+	hasher        *ratelimit.IPHasher
+	convLimit     *ratelimit.Limiter
+	convLimitNet  *ratelimit.Limiter
+	managedLimNet *ratelimit.Limiter
+
+	managedAdminReadSlots chan struct{}
+
+	managedReadGate       *ratelimit.InFlightGate
+	managedDeleteReadGate *ratelimit.InFlightGate
+	shortCreate           *ratelimit.Limiter
+	shortDaily            *ratelimit.Limiter
+	shortVerify           *ratelimit.Limiter
+	shortVerifyNet        *ratelimit.Limiter
+	verifyRate            *ratelimit.Limiter
+	verifySlots           chan struct{}
+	shortRes              *ratelimit.Limiter
+	shortCreateNet        *ratelimit.Limiter
+	shortResNet           *ratelimit.Limiter
+	managedLim            *ratelimit.Limiter
+	convGate              *ratelimit.InFlightGate
+	managedFirst          managedFirstCache
 }
 
 func New(d Deps) *Server {
@@ -95,9 +95,9 @@ func New(d Deps) *Server {
 	s.convLimit = ratelimit.NewLimiter(c.ConversionRateLimit, c.ConversionRateWindow, c.ConversionRateMaxKeys)
 	s.convLimitNet = ratelimit.NewLimiter(2*c.ConversionRateLimit, c.ConversionRateWindow, c.ConversionRateMaxKeys)
 	s.managedLimNet = ratelimit.NewLimiter(60, time.Minute, 0)
-	s.managedReadSlots = make(chan struct{}, 8)
+
 	s.managedAdminReadSlots = make(chan struct{}, 8)
-	s.managedDeleteReadSlots = make(chan struct{}, 8)
+
 	s.managedReadGate = ratelimit.NewInFlightGate(8, 2)
 	s.managedDeleteReadGate = ratelimit.NewInFlightGate(8, 2)
 	s.shortCreate = ratelimit.NewLimiter(c.ShortLinkCreateLimit, c.ShortLinkCreateWindow, 0)
@@ -483,6 +483,7 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
 		w.Header().Set("Access-Control-Max-Age", "600")
 		w.Header().Set("Cache-Control", "no-store")
+		s.managedDeleteReadGate.RecordSuccess(s.clientKey(r))
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -1100,6 +1101,7 @@ func (s *Server) handleManagedAPI(w http.ResponseWriter, r *http.Request) {
 			writeStoreLookupError(w, err)
 			return
 		}
+		s.managedReadGate.RecordSuccess(s.clientKey(r))
 		s.writeManagedStatus(w, rec)
 	case sub == "links/rotate" && r.Method == http.MethodPost:
 		var validated *engine.Output
@@ -1118,12 +1120,14 @@ func (s *Server) handleManagedAPI(w http.ResponseWriter, r *http.Request) {
 		if validated != nil {
 			s.managedFirst.put(rec.AccessToken, *validated)
 		}
+		s.managedReadGate.RecordSuccess(s.clientKey(r))
 		s.writeManagedStatus(w, rec)
 	case sub == "links" && r.Method == http.MethodDelete:
 		if err := s.db.RevokeManagedContext(r.Context(), body.OwnerToken); err != nil {
 			writeStoreLookupError(w, err)
 			return
 		}
+		s.managedDeleteReadGate.RecordSuccess(s.clientKey(r))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -1313,14 +1317,10 @@ func writeStoreLookupError(w http.ResponseWriter, err error) {
 
 // Limit only request decoding. Conversion and database work never retain a slot.
 func (s *Server) readManagedJSON(w http.ResponseWriter, r *http.Request, body any, maxBytes int64, admin bool) bool {
-	slots := s.managedReadSlots
 	var release func()
-	if admin {
-		slots = s.managedAdminReadSlots
-	} else {
+	if !admin {
 		gate := s.managedReadGate
 		if r.Method == http.MethodDelete {
-			slots = s.managedDeleteReadSlots
 			gate = s.managedDeleteReadGate
 		}
 		release, _ = gate.TryAcquireWithNetwork(s.clientKey(r), s.clientNetworkKey(r))
@@ -1331,13 +1331,15 @@ func (s *Server) readManagedJSON(w http.ResponseWriter, r *http.Request, body an
 		}
 		defer release()
 	}
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	default:
-		w.Header().Set("Retry-After", "5")
-		rejectUnreadBody(w, r, http.StatusServiceUnavailable, "busy", "request reader busy")
-		return false
+	if admin {
+		select {
+		case s.managedAdminReadSlots <- struct{}{}:
+			defer func() { <-s.managedAdminReadSlots }()
+		default:
+			w.Header().Set("Retry-After", "5")
+			rejectUnreadBody(w, r, http.StatusServiceUnavailable, "busy", "request reader busy")
+			return false
+		}
 	}
 	return s.readJSON(w, r, body, maxBytes, 5*time.Second)
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"net/netip"
@@ -21,7 +22,17 @@ var singboxProxyTypes = map[string]ir.Protocol{
 	"snell": ir.ProtoSnell, "wireguard": ir.ProtoWireGuard, "socks": ir.ProtoSOCKS5, "http": ir.ProtoHTTP,
 }
 
+var largeSubscriptionJSONSlots = make(chan struct{}, 1)
+
 func parseSingBox(ctx context.Context, data []byte, meta ir.SourceMeta) (ir.Profile, error) {
+	if len(data) >= 128<<10 {
+		select {
+		case largeSubscriptionJSONSlots <- struct{}{}:
+			defer func() { <-largeSubscriptionJSONSlots }()
+		case <-ctx.Done():
+			return ir.Profile{}, ctx.Err()
+		}
+	}
 	ok, err := isSingBoxJSON(ctx, data)
 	if err != nil {
 		return ir.Profile{}, err
@@ -36,7 +47,13 @@ func parseSingBox(ctx context.Context, data []byte, meta ir.SourceMeta) (ir.Prof
 	var doc struct {
 		Outbounds any `json:"outbounds"`
 		Endpoints any `json:"endpoints"`
-		DNS       any `json:"dns"`
+		DNS       *struct {
+			Servers  any                       `json:"servers"`
+			Rules    any                       `json:"rules"`
+			Final    any                       `json:"final"`
+			Strategy any                       `json:"strategy"`
+			Unknown  map[string]jsontext.Value `json:",embed"`
+		} `json:"dns"`
 	}
 	if err := jsonv2.UnmarshalRead(subscriptionReader{ctx, bytes.NewReader(data)}, &doc); err != nil {
 		return ir.Profile{}, fmt.Errorf("invalid sing-box JSON: %w", err)
@@ -144,7 +161,18 @@ func parseSingBox(ctx context.Context, data []byte, meta ir.SourceMeta) (ir.Prof
 		}
 		prof.Nodes = append(prof.Nodes, n)
 	}
-	d := asMap(doc.DNS)
+	var d map[string]any
+	if doc.DNS != nil {
+		d = map[string]any{}
+		for k, v := range map[string]any{"servers": doc.DNS.Servers, "rules": doc.DNS.Rules, "final": doc.DNS.Final, "strategy": doc.DNS.Strategy} {
+			if v != nil {
+				d[k] = v
+			}
+		}
+		for k := range doc.DNS.Unknown {
+			d[k] = nil
+		}
+	}
 	nodeChains := slices.ContainsFunc(prof.Nodes, func(n ir.ProxyNode) bool { return n.DialerProxyNode })
 	dnsTags := make(map[string]bool)
 	if servers, ok := d["servers"].([]any); ok {
@@ -290,6 +318,9 @@ func singboxOutboundToNode(m map[string]any) (ir.ProxyNode, bool) {
 			n.PluginFromSingBox = true
 			n.PluginRawOptions = scalarText(m["plugin_opts"])
 			raw := n.PluginRawOptions
+			if strings.Count(raw, ";") > ir.MaxNodeHeaders {
+				return n, false
+			}
 			if n.Plugin == "v2ray-plugin" {
 				// Some exporters include the plugin name in plugin_opts.
 				raw = strings.TrimPrefix(raw, "v2ray-plugin;")
@@ -318,7 +349,11 @@ func singboxOutboundToNode(m map[string]any) (ir.ProxyNode, bool) {
 			}
 		}
 	}
-	if network := asStrList(m["network"]); len(network) > 0 {
+	network, networkOK := asStrListLimit(m["network"], 4)
+	if !networkOK {
+		return n, false
+	}
+	if len(network) > 0 {
 		var tcp, udp bool
 		for _, name := range network {
 			switch strings.TrimSpace(name) {
@@ -544,7 +579,11 @@ func singboxOutboundToNode(m map[string]any) (ir.ProxyNode, bool) {
 	if t := tlsOptions; n.TLS.Enabled {
 		n.TLS.SNI = scalarText(t["server_name"])
 		n.TLS.ALPN = asStrList(t["alpn"])
-		n.TLS.CertPublicKeySHA256 = asStrList(t["certificate_public_key_sha256"])
+		var pinsOK bool
+		n.TLS.CertPublicKeySHA256, pinsOK = asStrListLimit(t["certificate_public_key_sha256"], ir.MaxNodeCertPins)
+		if !pinsOK {
+			return n, false
+		}
 		if v, ok := flexibleBool(t["insecure"]); ok {
 			n.TLS.SkipCertVerify, n.TLS.SkipCertVerifySet = v, true
 		}
@@ -561,7 +600,11 @@ func singboxOutboundToNode(m map[string]any) (ir.ProxyNode, bool) {
 		}
 		if e := asMap(t["ech"]); e != nil {
 			if v, _ := flexibleBool(e["enabled"]); v {
-				cfg := strings.Join(asStrList(e["config"]), "\n")
+				configs, ok := asStrListLimit(e["config"], 64)
+				if !ok {
+					return n, false
+				}
+				cfg := strings.Join(configs, "\n")
 				if l, ok := e["config"].([]any); ok {
 					var ls []string
 					for _, x := range l {
@@ -612,7 +655,7 @@ func singboxOutboundToNode(m map[string]any) (ir.ProxyNode, bool) {
 		n.InvalidField = "server_port/server_ports"
 		return n, false
 	}
-	return n, true
+	return n, n.CheckFieldLimits() == nil
 }
 
 // Each server_ports element describes exactly one port or inclusive range.
@@ -720,7 +763,7 @@ func promoteSingBoxHosts(ctx context.Context, server map[string]any, out *ir.Sem
 	if out.Hosts == nil {
 		out.Hosts = make(map[string]string, len(entries))
 	}
-	complete := len(asStrList(server["path"])) == 0
+	complete := !hasStrList(server["path"])
 	for name, value := range entries {
 		if err := ctx.Err(); err != nil {
 			return false, err

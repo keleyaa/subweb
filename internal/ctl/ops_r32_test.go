@@ -128,7 +128,7 @@ func TestR32BackupContainerChoosesOneSnapshotSource(t *testing.T) {
 				args := spec.Args[5:]
 				calls = append(calls, args[0])
 				if args[0] == "ps" {
-					if !slices.Equal(args, []string{"ps", "--all", "--format", "{{.State}}\t{{.Labels}}", "subweb"}) {
+					if !slices.Equal(args, []string{"ps", "--all", "--format", "{{.State}}\t{{.Label \"com.docker.compose.oneoff\"}}", "subweb"}) {
 						t.Errorf("bad service query: %v", args)
 					}
 					if tc.state == "error" {

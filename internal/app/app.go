@@ -455,6 +455,11 @@ func installDBContext(ctx context.Context, dbPath string, r io.Reader, syncDir f
 		return err
 	}
 	defer pathLock.Close()
+	if stat, ok := ownerInfo.Sys().(*syscall.Stat_t); ok {
+		if err := preserveOwnership(int(stat.Uid), int(stat.Gid), pathLock.Chown); err != nil {
+			return err
+		}
+	}
 	tmp, err := os.CreateTemp(dataDir, ".restore-subweb-*")
 	if err != nil {
 		return err

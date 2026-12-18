@@ -7,13 +7,18 @@ import (
 )
 
 const (
-	MaxNodeALPN       = 32
-	MaxNodeHeaders    = 64
-	MaxNodeHTTPPaths  = 64
-	MaxNodeAddresses  = 16
-	MaxNodePeers      = 256
-	MaxNodeExtraNodes = 512
-	MaxNodeExtraBytes = 64 << 10
+	MaxNodeALPN             = 32
+	MaxNodeHeaders          = 64
+	MaxNodeHTTPPaths        = 64
+	MaxNodeAddresses        = 16
+	MaxNodePeers            = 256
+	MaxNodeExtraNodes       = 512
+	MaxNodeExtraBytes       = 64 << 10
+	MaxNodeCertPins         = 32
+	MaxNodePeerAllowedIPs   = 1024
+	MaxNodeHTTPHeaderValues = 256
+	MaxConversionNodeBytes  = 16 << 20
+	MaxConversionNodeItems  = 200000
 )
 
 var ErrNodeFieldLimit = errors.New("node field collection limit exceeded")
@@ -78,6 +83,16 @@ func CheckExtraLimits(value any) error {
 }
 func (n ProxyNode) CheckFieldLimits() error {
 	tr := n.Transport
+	if n.AnyTLSIdle.ScalarBytes() > MaxNodeExtraBytes {
+		return ErrNodeFieldLimit
+	}
+	if err := n.SingBox.CheckLimits(); err != nil {
+		return err
+	}
+	if len(n.TLS.CertPublicKeySHA256) > MaxNodeCertPins {
+		return ErrNodeFieldLimit
+	}
+	values, ips := 0, 0
 	if len(n.TLS.ALPN) > MaxNodeALPN || len(tr.Headers) > MaxNodeHeaders || len(tr.HTTPHeaders) > MaxNodeHeaders || len(tr.HTTPPaths) > MaxNodeHTTPPaths || len(n.PluginOpts) > MaxNodeHeaders || len(n.LocalAddresses) > MaxNodeAddresses || len(n.Peers) > MaxNodePeers || len(n.FlatAllowedIPs) > MaxNodePeers {
 		return ErrNodeFieldLimit
 	}
@@ -85,11 +100,19 @@ func (n ProxyNode) CheckFieldLimits() error {
 		return ErrNodeFieldLimit
 	}
 	for _, v := range tr.HTTPHeaders {
+		values += len(v)
+		if values > MaxNodeHTTPHeaderValues {
+			return ErrNodeFieldLimit
+		}
 		if len(v) > MaxNodeALPN {
 			return ErrNodeFieldLimit
 		}
 	}
 	for _, p := range n.Peers {
+		ips += len(p.AllowedIPs)
+		if ips > MaxNodePeerAllowedIPs {
+			return ErrNodeFieldLimit
+		}
 		if len(p.AllowedIPs) > MaxNodePeers {
 			return ErrNodeFieldLimit
 		}
@@ -151,4 +174,80 @@ func CheckNodeExtras(nodes []ProxyNode) error {
 		}
 	}
 	return nil
+}
+
+// CheckNodesBudget charges repeated strings and nested collection elements
+// before constructing target trees. It includes private sing-box options.
+func CheckNodesBudget(nodes []ProxyNode) error {
+	size, items := 0, 0
+	for i := range nodes {
+		n := &nodes[i]
+		size += NodeScalarBytes(*n)
+		items += NodeCollectionItems(*n)
+		if size > MaxConversionNodeBytes || items > MaxConversionNodeItems {
+			return ErrNodeFieldLimit
+		}
+	}
+	return CheckNodeExtras(nodes)
+}
+
+// NodeCollectionItems charges every repeated collection value before target
+// DOM construction, including nested extra data and private source options.
+func NodeCollectionItems(n ProxyNode) int {
+	items := len(n.TLS.ALPN) + len(n.TLS.CertPublicKeySHA256) + len(n.LocalAddresses) + len(n.FlatAllowedIPs) + len(n.Reserved) + len(n.Peers) + len(n.Transport.Headers) + len(n.Transport.HTTPPaths)
+	for _, v := range n.Transport.HTTPHeaders {
+		items += 1 + len(v)
+	}
+	for _, p := range n.Peers {
+		items += len(p.AllowedIPs) + len(p.Reserved)
+	}
+	items += extraCollectionItems(reflect.ValueOf(n.PluginOpts), 0)
+	items += extraCollectionItems(reflect.ValueOf(n.Transport.XHTTPExtra), 0)
+	items += extraCollectionItems(reflect.ValueOf(n.ExtraMihomo), 0)
+	if o := n.SingBox; o != nil {
+		items += extraCollectionItems(reflect.ValueOf(o.outbound), 0) + extraCollectionItems(reflect.ValueOf(o.tls), 0) + extraCollectionItems(reflect.ValueOf(o.transport), 0) + len(o.omitted)
+	}
+	if o := n.AnyTLSIdle; o != nil {
+		items += extraCollectionItems(reflect.ValueOf(o.values), 0)
+	}
+	return items
+}
+func extraCollectionItems(v reflect.Value, depth int) int {
+	if !v.IsValid() {
+		return 0
+	}
+	if depth > 32 {
+		return MaxConversionNodeItems + 1
+	}
+	items := 0
+	switch v.Kind() {
+	case reflect.Interface, reflect.Pointer:
+		if !v.IsNil() {
+			return extraCollectionItems(v.Elem(), depth+1)
+		}
+	case reflect.Map:
+		items = v.Len()
+		if items > MaxConversionNodeItems {
+			return items
+		}
+		it := v.MapRange()
+		for it.Next() {
+			items += extraCollectionItems(it.Value(), depth+1)
+			if items > MaxConversionNodeItems {
+				return items
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		items = v.Len()
+		if items > MaxConversionNodeItems {
+			return items
+		}
+		for i := 0; i < v.Len(); i++ {
+			items += extraCollectionItems(v.Index(i), depth+1)
+			if items > MaxConversionNodeItems {
+				return items
+			}
+		}
+	}
+	return items
 }

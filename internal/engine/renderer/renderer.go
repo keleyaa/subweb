@@ -64,7 +64,7 @@ func RenderContext(ctx context.Context, source *ir.CompiledPlan, opts ir.Convers
 	if err := checkRenderBudget(ctx, source); err != nil {
 		return nil, "", err
 	}
-	if err := ir.CheckNodeExtras(source.Nodes); err != nil {
+	if err := ir.CheckNodesBudget(source.Nodes); err != nil {
 		return nil, "", ErrRenderLimit
 	}
 	for _, n := range source.Nodes {
@@ -150,7 +150,7 @@ func RenderContext(ctx context.Context, source *ir.CompiledPlan, opts ir.Convers
 	}
 	// ClashR emits no rule providers, so its domain set is always empty.
 	if !opts.NodeListOnly && UsesNativeMihomoDNS(plan, opts) {
-		if err := filterDNSRuleSets(&plan.DNS, domains, opts.StrictDNS, &source.Meta); err != nil {
+		if err := filterDNSRuleSetsContext(ctx, &plan.DNS, domains, opts.StrictDNS, &source.Meta); err != nil {
 			return nil, "", err
 		}
 		// Keep diagnostics and the response header in sync with the actual
@@ -197,7 +197,11 @@ func RenderContext(ctx context.Context, source *ir.CompiledPlan, opts ir.Convers
 		return nil, "", fmt.Errorf("%w: target cannot preserve empty DNS policies", ErrDNSIncompatible)
 	}
 	if ir.IsTextTarget(target) {
-		plan = normalizeTextNames(plan)
+		var err error
+		plan, err = normalizeTextNamesContext(ctx, plan)
+		if err != nil {
+			return nil, "", err
+		}
 		if !opts.NodeListOnly {
 			if err := checkTextPolicies(plan, &source.Meta, opts.StrictDNS); err != nil {
 				return nil, contentTypeText, err

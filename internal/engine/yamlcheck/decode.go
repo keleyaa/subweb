@@ -13,6 +13,7 @@ var ErrComplexity = errors.New("invalid YAML: expansion too complex")
 var ErrValue = errors.New("invalid YAML: unsupported value")
 
 type Limits struct {
+	MaxMergeCopies                                                int
 	MaxExpandedNodes, MaxExpandedBytes, MaxDepth                  int
 	MaxExpandedContainers, MaxAliasExpansions, MaxAliasContainers int
 }
@@ -25,13 +26,16 @@ func (l Limits) defaults() Limits {
 		l.MaxExpandedBytes = 16 << 20
 	}
 	if l.MaxExpandedContainers <= 0 {
-		l.MaxExpandedContainers = 25000
+		l.MaxExpandedContainers = 35000
 	}
 	if l.MaxAliasExpansions <= 0 {
 		l.MaxAliasExpansions = 16000
 	}
 	if l.MaxAliasContainers <= 0 {
 		l.MaxAliasContainers = 4000
+	}
+	if l.MaxMergeCopies <= 0 {
+		l.MaxMergeCopies = 50000
 	}
 	if l.MaxDepth <= 0 {
 		l.MaxDepth = 64
@@ -46,6 +50,7 @@ type decoder struct {
 	containers, aliasNodes, aliasContainers, aliasDepth int
 	stack                                               map[*yaml.Node]bool
 	scalars                                             map[*yaml.Node]any
+	mergeCopies                                         int
 	build                                               bool
 }
 
@@ -59,6 +64,7 @@ func Decode(ctx context.Context, root *yaml.Node, limits Limits) (any, error) {
 	}
 	d.nodes, d.bytes, d.build = 0, 0, true
 	d.containers, d.aliasNodes, d.aliasContainers, d.aliasDepth = 0, 0, 0, 0
+	d.mergeCopies = 0
 	d.scalars = make(map[*yaml.Node]any)
 	return d.value(root, 0)
 }
@@ -187,6 +193,11 @@ func (d *decoder) value(n *yaml.Node, depth int) (any, error) {
 			explicit[k] = struct{}{}
 			if k == "<<" && n.Content[i].ShortTag() == "!!merge" {
 				merge = n.Content[i+1]
+				copies, err := mergeKeyCount(d.ctx, merge, 0, d.limits.MaxMergeCopies-d.mergeCopies)
+				if err != nil {
+					return nil, err
+				}
+				d.mergeCopies += copies
 				continue
 			}
 			if _, err = d.value(n.Content[i], depth+1); err != nil {
@@ -207,6 +218,9 @@ func (d *decoder) value(n *yaml.Node, depth int) (any, error) {
 			}
 			for _, m := range defaults {
 				for k, v := range m {
+					if err := d.ctx.Err(); err != nil {
+						return nil, err
+					}
 					if _, ok := out[k]; !ok {
 						out[k] = v
 					}
@@ -292,4 +306,55 @@ func CheckAST(ctx context.Context, root *yaml.Node, maxNodes, maxDepth, maxAlias
 		return nil
 	}
 	return walk(root, 0)
+}
+
+// Count merge contributions without constructing maps. Duplicate keys are
+// conservatively charged because considering them is still work.
+func mergeKeyCount(ctx context.Context, n *yaml.Node, depth, remaining int) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if n == nil || depth > 64 || remaining < 0 {
+		return 0, ErrComplexity
+	}
+	if n.Kind == yaml.AliasNode {
+		return mergeKeyCount(ctx, n.Alias, depth+1, remaining)
+	}
+	count := 0
+	switch n.Kind {
+	case yaml.MappingNode:
+		count = len(n.Content) / 2
+		if count > remaining {
+			return 0, ErrComplexity
+		}
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if i%512 == 0 {
+				if err := ctx.Err(); err != nil {
+					return 0, err
+				}
+			}
+			if n.Content[i].Value == "<<" && n.Content[i].ShortTag() == "!!merge" {
+				count--
+				c, err := mergeKeyCount(ctx, n.Content[i+1], depth+1, remaining-count)
+				if err != nil {
+					return 0, err
+				}
+				count += c
+			}
+		}
+	case yaml.SequenceNode:
+		for _, c := range n.Content {
+			keys, err := mergeKeyCount(ctx, c, depth+1, remaining-count)
+			if err != nil {
+				return 0, err
+			}
+			count += keys
+		}
+	default:
+		return 0, ErrValue
+	}
+	if count > remaining {
+		return 0, ErrComplexity
+	}
+	return count, nil
 }

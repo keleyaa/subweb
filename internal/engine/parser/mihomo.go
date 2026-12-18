@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 
@@ -267,8 +268,50 @@ func asMap(v any) map[string]any {
 	return nil
 }
 
-func asStrList(v any) []string {
-	return slices.Collect(strList(v))
+func asStrList(v any) []string { result, _ := asStrListLimit(v, 50000); return result }
+func asStrListLimit(v any, maxItems int) ([]string, bool) {
+	if s, ok := v.(string); ok && strings.Count(s, ",") >= maxItems {
+		return nil, false
+	}
+	if a, ok := v.([]any); ok && len(a) > maxItems {
+		return nil, false
+	}
+	var out []string
+	for s := range strList(v) {
+		if len(out) >= maxItems {
+			return nil, false
+		}
+		out = append(out, s)
+	}
+	return out, true
+}
+func hasStrList(v any) bool {
+	for range strList(v) {
+		return true
+	}
+	return false
+}
+func checkMihomoGroups(raw []any) error {
+	if len(raw) > 1024 {
+		return errNodeFields
+	}
+	count, size := 0, 0
+	for _, item := range raw {
+		m := asMap(item)
+		members, ok := asStrListLimit(m["proxies"], 50000-count)
+		if !ok {
+			return errNodeFields
+		}
+		count += len(members)
+		size += len(scalarText(m["name"]))
+		for _, v := range members {
+			size += len(v)
+		}
+		if size > 4<<20 {
+			return errNodeFields
+		}
+	}
+	return nil
 }
 
 // Stream comma-separated scalars as well as arrays so callers with a budget
@@ -359,7 +402,8 @@ func mihomoSourceGroups(rawGroups []any) []ir.ProxyGroup {
 }
 
 func parseMihomoYAML(ctx context.Context, root *yaml.Node, meta ir.SourceMeta) (ir.Profile, error) {
-	if err := checkYAMLNodeFields(ctx, root); err != nil {
+	rejected, err := filterYAMLNodeFields(ctx, root)
+	if err != nil {
 		return ir.Profile{}, err
 	}
 	doc, err := yamlcheck.DecodeMap(ctx, root, yamlcheck.Limits{MaxExpandedNodes: maxYAMLNodes, MaxExpandedBytes: 16 << 20, MaxDepth: maxYAMLDepth})
@@ -368,12 +412,18 @@ func parseMihomoYAML(ctx context.Context, root *yaml.Node, meta ir.SourceMeta) (
 	}
 	meta.Format = "mihomo"
 	prof := ir.Profile{Meta: meta}
+	for _, name := range rejected {
+		prof.RejectNode(name, "", errNodeFields.Error())
+	}
 	for _, key := range []string{"tun", "sniffer", "listeners", "experimental", "sub-rules", "profile"} {
 		if _, present := doc[key]; present {
 			prof.Meta.AddWarning("已省略完整配置中的客户端段落 " + key)
 		}
 	}
 	rawGroups, _ := doc["proxy-groups"].([]any)
+	if err := checkMihomoGroups(rawGroups); err != nil {
+		return ir.Profile{}, err
+	}
 	if slices.ContainsFunc(rawGroups, func(item any) bool {
 		return scalarText(asMap(item)["exclude-type"]) != ""
 	}) {
@@ -493,7 +543,7 @@ func mihomoProxyToNode(m map[string]any) (ir.ProxyNode, error) {
 		}
 		n.Port = port
 	}
-	if n.Name == "" {
+	if n.Name == "" || !utf8.ValidString(n.Name) {
 		return n, invalidMihomoField("name")
 	}
 	if n.Server == "" && typ != "wireguard" {
@@ -824,7 +874,7 @@ func mihomoProxyToNode(m map[string]any) (ir.ProxyNode, error) {
 			return n, invalidMihomoField("port")
 		}
 	}
-	return n, nil
+	return n, n.CheckFieldLimits()
 }
 
 // A null YAML key supplies no entries. Inside an explicit list, keep null
@@ -912,7 +962,20 @@ func parseMihomoDNS(ctx context.Context, d map[string]any, nodes []ir.ProxyNode,
 	if err := ir.CheckRawMihomoDNS(rawBudget); err != nil {
 		return ir.SemanticDNS{}, err
 	}
-	d = cloneAnyMap(d)
+	rawHosts := d["hosts"]
+	if rawHosts != nil {
+		if h, ok := rawHosts.(map[string]any); ok {
+			if err := addMihomoHosts(&out, h); err != nil {
+				return ir.SemanticDNS{}, err
+			}
+		} else {
+			return ir.SemanticDNS{}, ir.ErrRawMihomoDNSLimit
+		}
+	}
+	if err := out.CheckLimits(); err != nil {
+		return ir.SemanticDNS{}, err
+	}
+	d = cloneAnyMap(rawBudget)
 	out.IPv6, out.IPv6Set = flexibleBool(d["ipv6"])
 	out.EnhancedMode = scalarText(d["enhanced-mode"])
 	out.FakeIPRange6 = scalarText(d["fake-ip-range6"])
@@ -1120,6 +1183,7 @@ func parseMihomoDNS(ctx context.Context, d map[string]any, nodes []ir.ProxyNode,
 		// The renderer writes the merged mappings at the top level.
 		delete(d, "hosts")
 	}
+	out.RawMihomoDNS = d
 	if err := out.CheckLimits(); err != nil {
 		return ir.SemanticDNS{}, err
 	}
@@ -1187,7 +1251,7 @@ func retainMihomoDNSGroups(dns *ir.SemanticDNS, rawGroups []any, directTags map[
 					// output provider. A static proxy list can be expanded locally.
 					all, _ := mihomoBool(raw["include-all"])
 					allProviders, _ := mihomoBool(raw["include-all-providers"])
-					if len(asStrList(raw["use"])) != 0 || providers && (all || allProviders) {
+					if hasStrList(raw["use"]) || providers && (all || allProviders) {
 						group.CustomSelection = true
 					}
 					group.UseProvider = false

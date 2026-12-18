@@ -1,0 +1,30 @@
+Actual OS stdin
+warm executable subweb dev
+__import-legacy-links SIGINT elapsed_ms 4.629 exit 1 error: context canceled
+__write-db SIGINT elapsed_ms 8.711 exit 1 error: context canceled
+
+Docker Compose PTY
+^D=== RUN   TestR52DockerComposeTTY
+    resource_r52_test.go:175: terminal cancellation elapsed=1.052290917s err=exit status 130 no remaining observer
+--- PASS: TestR52DockerComposeTTY (1.11s)
+PASS
+
+Linux ownership
+=== RUN   TestR51PreserveOwnership
+--- PASS: TestR51PreserveOwnership (0.00s)
+=== RUN   TestR51RestoreOwnership
+=== RUN   TestR51RestoreOwnership/missing
+=== RUN   TestR51RestoreOwnership/existing
+--- PASS: TestR51RestoreOwnership (0.00s)
+    --- PASS: TestR51RestoreOwnership/missing (0.00s)
+    --- PASS: TestR51RestoreOwnership/existing (0.00s)
+=== RUN   TestR52FailedRestoreLockOwnership
+=== RUN   TestR52FailedRestoreLockOwnership/invalid
+=== RUN   TestR52FailedRestoreLockOwnership/cancelled
+--- PASS: TestR52FailedRestoreLockOwnership (0.00s)
+    --- PASS: TestR52FailedRestoreLockOwnership/invalid (0.00s)
+    --- PASS: TestR52FailedRestoreLockOwnership/cancelled (0.00s)
+PASS
+
+Source manifest SHA256
+9ca6884bdd274fe2a9e823cbf8382c19d28f2662c5f79801da3811fce2ac5d9c

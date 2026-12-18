@@ -101,30 +101,66 @@ func validateTextFields(plan ir.CompiledPlan, opts ir.ConversionOptions) error {
 // done once for the whole plan: sanitizing independently can merge distinct
 // policies and silently route a rule to the wrong proxy.
 func normalizeTextNames(plan ir.CompiledPlan) ir.CompiledPlan {
+	result, _ := normalizeTextNamesContext(context.Background(), plan)
+	return result
+}
+func normalizeTextNamesContext(ctx context.Context, plan ir.CompiledPlan) (ir.CompiledPlan, error) {
+	if err := ctx.Err(); err != nil {
+		return ir.CompiledPlan{}, err
+	}
 	plan.Nodes = append([]ir.ProxyNode(nil), plan.Nodes...)
 	plan.Groups = append([]ir.ProxyGroup(nil), plan.Groups...)
 	plan.Rules = append([]ir.Rule(nil), plan.Rules...)
-	used := map[string]bool{"REJECT-IMG": plan.Target == ir.TargetLoon}
-	groups := map[string]string{}
-	nodes := map[string]string{}
+	used := make(map[string]bool, len(plan.Nodes)+len(plan.Groups)+1)
+	used["REJECT-IMG"] = plan.Target == ir.TargetLoon
+	groups := make(map[string]string, len(plan.Groups))
+	nodes := make(map[string]string, len(plan.Nodes))
+	nextIdx := make(map[string]int)
+	canonical := make(map[string]string)
 	allocate := func(original string) string {
+		// Removing suffix delimiters first avoids retaining a new copy of a
+		// long unchanged base for every collision.
+		original = strings.TrimRightFunc(original, func(r rune) bool {
+			return unicode.IsSpace(r) || ir.InvalidTextRune(r) || strings.ContainsRune(",#;[]\"\\", r)
+		})
 		base := strings.TrimSpace(cleanName(original))
 		if base == "" {
 			base = "Proxy"
 		}
-		candidate := base
-		for i := 2; ir.ReservedPolicyName(candidate) || used[strings.ToUpper(candidate)]; i++ {
-			candidate = fmt.Sprintf("%s %d", base, i)
+		key, ok := canonical[base]
+		if !ok {
+			key = strings.ToUpper(base)
+			canonical[base] = key
 		}
-		used[strings.ToUpper(candidate)] = true
+		candidate, candidateKey := base, key
+		i := max(2, nextIdx[key])
+		if ir.ReservedPolicyName(key) || used[candidateKey] {
+			for {
+				suffix := " " + strconv.Itoa(i)
+				i++
+				candidateKey = key + suffix
+				if !used[candidateKey] {
+					candidate = base + suffix
+					break
+				}
+			}
+		}
+		nextIdx[key] = i
+		used[candidateKey] = true
 		return candidate
 	}
 	for i, group := range plan.Groups {
+		if err := ctx.Err(); err != nil {
+			return ir.CompiledPlan{}, err
+		}
 		name := allocate(group.Name)
 		groups[group.Name] = name
 		plan.Groups[i].Name = name
 	}
 	for i, node := range plan.Nodes {
+		if err := ctx.Err(); err != nil {
+			return ir.CompiledPlan{}, err
+		}
 		name := allocate(node.Name)
 		nodes[node.Name] = name
 		plan.Nodes[i].Name = name
@@ -146,16 +182,25 @@ func normalizeTextNames(plan ir.CompiledPlan) ir.CompiledPlan {
 		return cleanName(name)
 	}
 	for i := range plan.Groups {
+		if err := ctx.Err(); err != nil {
+			return ir.CompiledPlan{}, err
+		}
 		plan.Groups[i].Proxies = append([]string(nil), plan.Groups[i].Proxies...)
 		for j, member := range plan.Groups[i].Proxies {
+			if err := ctx.Err(); err != nil {
+				return ir.CompiledPlan{}, err
+			}
 			plan.Groups[i].Proxies[j] = lookup(member)
 		}
 	}
 	for i := range plan.Rules {
+		if err := ctx.Err(); err != nil {
+			return ir.CompiledPlan{}, err
+		}
 		plan.Rules[i].Target = lookup(plan.Rules[i].Target)
 	}
 	plan.PrimaryGroup = lookup(plan.PrimaryGroup)
-	return plan
+	return plan, ctx.Err()
 }
 
 func policyTarget(name string, target ir.Target) string {
@@ -726,7 +771,7 @@ func writePolicies(w *renderWriter, plan ir.CompiledPlan, typeMap func(string) s
 	}
 }
 
-func writeProxyLines(w *renderWriter, nodes []ir.ProxyNode, line func(ir.ProxyNode) (string, bool)) {
+func writeProxyLines(w *renderWriter, nodes []ir.ProxyNode, line func(ir.ProxyNode) (string, bool), accepted ...func(string)) {
 	first := true
 	for _, n := range nodes {
 		if w.check(0) != nil {
@@ -738,6 +783,12 @@ func writeProxyLines(w *renderWriter, nodes []ir.ProxyNode, line func(ir.ProxyNo
 			}
 			first = false
 			w.WriteString(text)
+			if w.err != nil {
+				return
+			}
+			for _, record := range accepted {
+				record(n.Name)
+			}
 		}
 	}
 }
@@ -826,14 +877,6 @@ func renderSurgeFamilyContext(ctx context.Context, plan ir.CompiledPlan, opts ir
 	}
 	target := plan.Target
 	okNodes := map[string]bool{}
-	for _, n := range plan.Nodes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if _, ok := surgeProxyLine(n, target); ok {
-			okNodes[n.Name] = true
-		}
-	}
 	sb := renderWriter{ctx: ctx}
 	if !opts.NodeListOnly {
 		sb.WriteString(header(plan, "Surge"))
@@ -856,7 +899,7 @@ func renderSurgeFamilyContext(ctx context.Context, plan ir.CompiledPlan, opts ir
 		}
 	}
 	sb.WriteString("\n[Proxy]\nDIRECT = direct\n")
-	writeProxyLines(&sb, plan.Nodes, func(n ir.ProxyNode) (string, bool) { return surgeProxyLine(n, target) })
+	writeProxyLines(&sb, plan.Nodes, func(n ir.ProxyNode) (string, bool) { return surgeProxyLine(n, target) }, func(name string) { okNodes[name] = true })
 	sb.WriteString("\n\n[Proxy Group]\n")
 	valid := map[string]bool{}
 	for k := range okNodes {
@@ -1072,14 +1115,6 @@ func renderLoonContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conver
 		return nil, err
 	}
 	valid := map[string]bool{}
-	for _, n := range plan.Nodes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if _, ok := loonProxyLine(n); ok {
-			valid[n.Name] = true
-		}
-	}
 	if opts.NodeListOnly {
 		sb := renderWriter{ctx: ctx}
 		writeProxyLines(&sb, plan.Nodes, loonProxyLine)
@@ -1122,7 +1157,7 @@ func renderLoonContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conver
 		}
 	}
 	sb.WriteString("\n[Proxy]\n")
-	writeProxyLines(&sb, plan.Nodes, loonProxyLine)
+	writeProxyLines(&sb, plan.Nodes, loonProxyLine, func(name string) { valid[name] = true })
 	sb.WriteString("\n\n[Proxy Group]\n")
 	writePolicies(&sb, plan, func(t string) string {
 		if t == "url-test" || t == "fallback" {
@@ -1248,19 +1283,19 @@ func renderQuanXContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conve
 		return nil, err
 	}
 	valid := map[string]bool{}
-	for _, n := range plan.Nodes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if _, ok := quanxProxyLine(n); ok {
-			valid[n.Name] = true
-		}
-	}
 	if opts.NodeListOnly {
 		sb := renderWriter{ctx: ctx}
 		writeProxyLines(&sb, plan.Nodes, quanxProxyLine)
 		sb.WriteByte('\n')
 		return sb.result()
+	}
+	for _, n := range plan.Nodes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if quanxSupportsNode(n) {
+			valid[n.Name] = true
+		}
 	}
 	for _, g := range plan.Groups {
 		if err := ctx.Err(); err != nil {
@@ -1723,12 +1758,13 @@ func EncodeShareURI(n ir.ProxyNode) (string, bool) {
 	return "", false
 }
 
-func scalarNodeBytes(n ir.ProxyNode) int {
-	// Field collections are already bounded. The shared walker limits scalar bytes.
-	w := renderWriter{ctx: context.Background(), limit: 1 << 20}
-	enc := json.NewEncoder(&w)
-	if enc.Encode(n) != nil {
-		return 1<<20 + 1
+func scalarNodeBytes(n ir.ProxyNode) int { return ir.NodeScalarBytes(n) }
+
+// This mirrors the protocol switch in quanxProxyLine without serializing fields.
+func quanxSupportsNode(n ir.ProxyNode) bool {
+	switch n.Protocol {
+	case ir.ProtoSS, ir.ProtoSSR, ir.ProtoVMess, ir.ProtoVLESS, ir.ProtoTrojan, ir.ProtoSOCKS5, ir.ProtoHTTP:
+		return true
 	}
-	return w.buf.Len()
+	return false
 }

@@ -70,12 +70,12 @@ alias 解码单测记录耗时 972.958 微秒、分配 520 字节。六组转换
 
 ## 安全与运维专项
 
-- HTTP 回归覆盖八路慢转换读后释放，以及同 IP 慢速未认证请求超过配额后的拒绝。独立管理员创建、持有者状态与删除继续可用，另测 IPv6 `/48` 读配额。
+- HTTP 回归覆盖八路慢转换读后释放，以及同 IP 慢速未认证请求超过配额后的拒绝。独立管理员创建、持有者状态与删除继续可用。R51 当时未独立覆盖 IPv6 `/48` 跨 `/64` 的托管 JSON 读槽，该缺口由 R52 的 `TestR52ManagedIPv6Readers` 补齐。
 - `TestR50NetworkIsolation` 现实际调用 `GET /managed/<token>`，覆盖同 `/48`、其他 IPv6 `/48` 和 IPv4。`TestR51ManagedBoundary` 覆盖 4,096 字节成功与 4,097 字节 413。
 - ctl 自动删除竞态、取消清理与 oneoff 拒绝通过可控 Runner 验证命令序列。`ExecRunner` 另外启动真实子进程，检查 PGID 等于子进程 PID 且不同于父进程组，并验证仅收到一次 SIGINT。未将 Runner 测试描述为真实 Docker 生产备份恢复演练。
 - `TestR51RestoreOwnership` 另在 Linux root 隔离容器内运行，验证缺失数据库继承目录 `65532:65532`、已有数据库保留 `65533:65533`，两种情形均检查数据库与 `.lock`。容器无网络、只读根文件系统，仅给合成临时目录和 `CHOWN`、`DAC_OVERRIDE` 能力。正常 UID 65532 资源门禁会跳过此 root 专用测试。
 - `TestR51PreserveOwnership` 检查相同属主不调用 chown，`EPERM`、`ENOTSUP`、`EOPNOTSUPP`、`ENOSYS`、`EINVAL` 容错，`EIO` 继续失败。特殊文件系统降级后实际服务能否读取仍需在相应宿主机核对。
-- 迁移 reader 覆盖预取消和管道阻塞期间取消。生产 stdin 的取消关闭行为与同一 helper 一致。
+- 迁移 reader 覆盖预取消和内存 `io.Pipe` 阻塞期间取消。R51 未验证真实阻塞 fd 0，不能据此推断生产 `os.Stdin.Close()` 可以中断读取。R52 增加可取消输入适配器、真实 OS 管道和二进制 SIGINT 验证。
 
 ## 发行包和 Nginx 实测
 

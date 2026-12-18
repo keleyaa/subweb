@@ -27,7 +27,7 @@ var (
 // Never skip a subtree: a single DNS array element can itself be very large.
 func scanJSON(ctx context.Context, r io.Reader, probe *singBoxProbe) error {
 	dec := jsontext.NewDecoder(subscriptionReader{ctx, r}, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
-	containers := 0
+	containers, decodedContainers := 0, 0
 	var fields jsonFieldCheck
 	for tokens := 1; ; tokens++ {
 		if tokens%1024 == 1 {
@@ -47,7 +47,15 @@ func scanJSON(ctx context.Context, r io.Reader, probe *singBoxProbe) error {
 		if kind == '{' || kind == '[' || probe != nil && probe.inNodes && parent == 2 && kind != ']' {
 			containers++
 		}
-		if containers > maxJSONContainers || tokens > maxJSONTokens {
+		if kind == '{' || kind == '[' {
+			if probe == nil || probe.inNodes || probe.inDNS {
+				decodedContainers++
+			}
+		}
+		if probe == nil && (containers > 64 || tokens > 512 || dec.StackDepth() > 8) {
+			return errJSONStructure
+		}
+		if containers > maxJSONContainers || decodedContainers > 35000 || dec.StackDepth() > 64 || tokens > maxJSONTokens {
 			return errJSONStructure
 		}
 		if probe != nil {

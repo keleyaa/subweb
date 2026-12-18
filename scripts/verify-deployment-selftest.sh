@@ -76,13 +76,41 @@ sed '/^[[:space:]]*image:.*SUBWEB_IMAGE/d' "$base/compose.good" > "$base/compose
 if (cd "$base" && bash scripts/verify-deployment.sh); then echo 'broken compose passed' >&2; exit 1; fi
 mv "$base/compose.good" "$base/compose.yaml"
 cp "$base/deploy/nginx/subweb.conf" "$base/nginx.good"
+# Native Linux ownership must remain visible to a container without DAC
+# override. macOS shared-file UID translation cannot prove this property.
+if [[ $(uname -s) == Linux && $(id -u) != 0 ]]; then
+  mkdir "$base/permissions"
+  cat > "$base/permissions/nginx.conf" <<CONF
+user root;
+pid /tmp/r52-nginx.pid;
+error_log stderr;
+events {}
+http { client_body_temp_path /tmp/body; proxy_temp_path /tmp/proxy; }
+CONF
+  chmod 644 "$base/permissions/nginx.conf"
+  chmod 700 "$base/permissions"
+  permission_probe=(docker run --rm --pull never --network none --read-only --user 0:0
+    --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges
+    --tmpfs /tmp:mode=1777 -v "$base/permissions:/check:ro" --entrypoint nginx
+    nginx@sha256:4870c12cd2ca986de501a804b4f506ad3875a0b1874940ba0a2c7f763f1855b2
+    -t -c /check/nginx.conf)
+  if "${permission_probe[@]}" > "$base/permissions.log" 2>&1; then
+    echo "non-owner 0700 permission fixture passed" >&2; exit 1
+  fi
+  grep -Fq "Permission denied" "$base/permissions.log" || {
+    cat "$base/permissions.log" >&2; echo "permission fixture failed at the wrong step" >&2; exit 1
+  }
+  chmod 755 "$base/permissions"
+  "${permission_probe[@]}"
+  echo "Native Linux non-owner 0700 rejection and 0755 traversal passed"
+fi
 for directive in 'keepalive_timeout 50s;' 'client_body_buffer_size 128k;' 'proxy_buffer_size 24k;' 'proxy_buffering on;' 'proxy_max_temp_file_size 0;' 'proxy_buffers 64 128k;' 'proxy_busy_buffers_size 256k;'; do
   grep -Fv "$directive" "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"
   if (cd "$base" && bash scripts/verify-nginx-r50.sh) > "$base/r50.log" 2>&1; then
     echo "missing R50 Nginx directive passed $directive" >&2
     exit 1
   fi
-  grep -Fq "missing $directive" "$base/r50.log" || { echo 'R50 Nginx fixture failed at the wrong step' >&2; exit 1; }
+  grep -Fq "missing $directive" "$base/r50.log" || { cat "$base/r50.log" >&2; echo 'R50 Nginx fixture failed at the wrong step' >&2; exit 1; }
 done
 # Check both the normalized static gate and the actual runtime probe.
 for setting in body buffering; do
@@ -103,6 +131,10 @@ for setting in body buffering; do
   grep -Fq "$expected" "$base/negative.log" || { cat "$base/negative.log"; exit 1; }
   echo "Rejected static and runtime $setting regressions"
 done
+cp "$base/nginx.good" "$base/deploy/nginx/subweb.conf"
+# Listener parameters following ssl remain valid for the runtime probe.
+sed 's/listen 443 ssl;/listen 443 ssl default_server;/' "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"
+(cd "$base" && bash scripts/verify-nginx-r50.sh)
 cp "$base/nginx.good" "$base/deploy/nginx/subweb.conf"
 # Reinstating the old body limit must fail at the oversized POST probe.
 sed 's/client_max_body_size 128k;/client_max_body_size 8m;/' "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"

@@ -269,6 +269,9 @@ func validExpectedStatus(value string) bool {
 	if s == "*" || s == "" {
 		return true
 	}
+	if strings.Count(s, ",")+strings.Count(s, "/") >= 28 {
+		return false
+	}
 	parts := strings.Split(strings.ReplaceAll(s, ",", "/"), "/")
 	if len(parts) > 28 {
 		return false
@@ -277,7 +280,7 @@ func validExpectedStatus(value string) bool {
 		if strings.TrimSpace(part) == "" {
 			continue
 		}
-		bounds := strings.Split(strings.TrimSpace(part), "-")
+		bounds := strings.SplitN(strings.TrimSpace(part), "-", 3)
 		if len(bounds) > 2 {
 			return false
 		}

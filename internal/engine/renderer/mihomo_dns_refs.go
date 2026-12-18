@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"net/url"
@@ -254,6 +255,9 @@ func (e DNSRuleSetError) Unwrap() error { return ErrDNSIncompatible }
 // filterDNSRuleSets keeps the raw input immutable. A filter may name several
 // providers; retain any valid siblings even if another name is unavailable.
 func filterDNSRuleSets(d *ir.SemanticDNS, domains map[string]bool, strict bool, meta *ir.SourceMeta) error {
+	return filterDNSRuleSetsContext(context.Background(), d, domains, strict, meta)
+}
+func filterDNSRuleSetsContext(ctx context.Context, d *ir.SemanticDNS, domains map[string]bool, strict bool, meta *ir.SourceMeta) error {
 	var first *DNSRuleSetError
 	changed := false
 	drop := func(issue DNSRuleSetError) {
@@ -367,7 +371,19 @@ func filterDNSRuleSets(d *ir.SemanticDNS, domains map[string]bool, strict bool, 
 	if strings.EqualFold(strings.TrimSpace(d.EnhancedMode), "fake-ip") {
 		const field = "fake-ip-filter"
 		entries := make([]string, 0, len(d.FakeIPFilter))
+		regexes := 0
 		for _, entry := range d.FakeIPFilter {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			kind, _, _ := strings.Cut(entry, ",")
+			if strings.EqualFold(strings.TrimSpace(kind), "DOMAIN-REGEX") {
+				regexes++
+				if regexes > 2048 {
+					drop(DNSRuleSetError{field: field, reason: "正则表达式数量超过上限"})
+					continue
+				}
+			}
 			if strings.EqualFold(d.FakeIPFilterMode, "rule") {
 				name, issue := fakeIPRule(entry)
 				if issue != "" {

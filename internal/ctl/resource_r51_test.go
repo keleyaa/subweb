@@ -28,7 +28,7 @@ func TestR51CleanupAutoRemoveRace(t *testing.T) {
 	rt := r51Runtime(t, func(_ context.Context, s CommandSpec) error {
 		switch {
 		case slices.Contains(s.Args, "ps"):
-			io.WriteString(s.Stdout, "running\tcom.docker.compose.oneoff=False\n")
+			io.WriteString(s.Stdout, "running\tFalse\n")
 		case slices.Contains(s.Args, "run"):
 			cancel()
 			return context.Canceled
@@ -56,7 +56,7 @@ func TestR51OneOffMaintenanceRejected(t *testing.T) {
 			calls := 0
 			rt := r51Runtime(t, func(_ context.Context, s CommandSpec) error {
 				if slices.Contains(s.Args, "ps") {
-					io.WriteString(s.Stdout, "running\tcom.docker.compose.oneoff=True\n")
+					io.WriteString(s.Stdout, "running\tTrue\n")
 					return nil
 				}
 				calls++

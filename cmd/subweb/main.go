@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -93,8 +94,10 @@ func run(cmd string, args []string) error {
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		unregister := context.AfterFunc(ctx, stop)
-		defer unregister()
+		if cmd == "serve" {
+			unregister := context.AfterFunc(ctx, stop)
+			defer unregister()
+		}
 	}
 	wd, _ := os.Getwd()
 	rt := &ctl.Runtime{WorkDir: wd}
@@ -201,9 +204,9 @@ func run(cmd string, args []string) error {
 	case "__dump-db":
 		return app.DumpDBContext(ctx, envOr("DATA_DIR", config.DefaultDataDir), os.Stdout)
 	case "__write-db":
-		return app.InstallDBContext(ctx, app.DBPath(envOr("DATA_DIR", config.DefaultDataDir)), os.Stdin)
+		return app.InstallDBContext(ctx, app.DBPath(envOr("DATA_DIR", config.DefaultDataDir)), cancellableInput(ctx, os.Stdin))
 	case "__import-legacy-links":
-		entries, err := readMigrationEntriesWithLimitsContext(ctx, os.Stdin, store.MigrationMaxInputBytes, store.MigrationMaxEntries)
+		entries, err := readMigrationEntriesWithLimitsContext(ctx, cancellableInput(ctx, os.Stdin), store.MigrationMaxInputBytes, store.MigrationMaxEntries)
 		if err != nil {
 			return err
 		}
@@ -555,4 +558,64 @@ func (r migrationContextReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return r.r.Read(p)
+}
+
+// cancellableInput is used only by process-lifetime CLI input commands. A
+// blocking read from fd 0 may outlive cancellation until this process exits.
+// The worker owns its buffers and never shares mutable bytes with the reader.
+func cancellableInput(ctx context.Context, r io.Reader) io.Reader {
+	return &cancelInput{ctx: ctx, r: r}
+}
+
+type inputChunk struct {
+	data []byte
+	err  error
+}
+type cancelInput struct {
+	ctx     context.Context
+	r       io.Reader
+	once    sync.Once
+	chunks  chan inputChunk
+	pending []byte
+	err     error
+}
+
+func (r *cancelInput) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	r.once.Do(func() {
+		r.chunks = make(chan inputChunk)
+		go func() {
+			for {
+				buf := make([]byte, 32<<10)
+				n, err := r.r.Read(buf)
+				select {
+				case r.chunks <- inputChunk{buf[:n], err}:
+				case <-r.ctx.Done():
+					return
+				}
+				if err != nil {
+					return
+				}
+			}
+		}()
+	})
+	for len(r.pending) == 0 {
+		if r.err != nil {
+			return 0, r.err
+		}
+		select {
+		case <-r.ctx.Done():
+			return 0, r.ctx.Err()
+		case c := <-r.chunks:
+			r.pending, r.err = c.data, c.err
+		}
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	return n, nil
 }

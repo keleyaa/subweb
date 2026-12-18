@@ -2,10 +2,13 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -71,3 +74,38 @@ func TestR51RestoreOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestR52FailedRestoreLockOwnership(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+		t.Skip("Linux root required")
+	}
+	for _, cancelled := range []bool{false, true} {
+		t.Run(map[bool]string{false: "invalid", true: "cancelled"}[cancelled], func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Chown(dir, 65532, 65532); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			input := io.Reader(strings.NewReader("invalid snapshot"))
+			if cancelled {
+				input = cancelRestoreReader{cancel}
+			}
+			if err := InstallDBContext(ctx, DBPath(dir), input); err == nil {
+				t.Fatal("invalid snapshot accepted")
+			}
+			info, err := os.Stat(DBPath(dir) + ".lock")
+			if err != nil {
+				t.Fatal(err)
+			}
+			stat := info.Sys().(*syscall.Stat_t)
+			if stat.Uid != 65532 || stat.Gid != 65532 {
+				t.Fatalf("owner=%d:%d", stat.Uid, stat.Gid)
+			}
+		})
+	}
+}
+
+type cancelRestoreReader struct{ cancel context.CancelFunc }
+
+func (r cancelRestoreReader) Read([]byte) (int, error) { r.cancel(); return 0, context.Canceled }

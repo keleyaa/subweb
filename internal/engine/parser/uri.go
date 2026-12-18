@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/keleyaa/subweb/internal/engine/ir"
 )
@@ -398,7 +399,17 @@ func parseSSR(raw string) (ir.ProxyNode, error) {
 		return ir.ProxyNode{}, fmt.Errorf("invalid ssr link")
 	}
 	main, query, _ := strings.Cut(d, "/?")
-	parts := strings.Split(uriText(main), ":")
+	parts := make([]string, 6)
+	rest := uriText(main)
+	for i := 5; i > 0; i-- {
+		idx := strings.LastIndexByte(rest, ':')
+		if idx < 0 {
+			return ir.ProxyNode{}, fmt.Errorf("invalid ssr fields")
+		}
+		parts[i] = rest[idx+1:]
+		rest = rest[:idx]
+	}
+	parts[0] = rest
 	if len(parts) < 6 {
 		return ir.ProxyNode{}, fmt.Errorf("invalid ssr fields")
 	}
@@ -444,11 +455,39 @@ func parseSSR(raw string) (ir.ProxyNode, error) {
 }
 
 func parseVMess(ctx context.Context, raw string) (ir.ProxyNode, error) {
+	if err := ctx.Err(); err != nil {
+		return ir.ProxyNode{}, err
+	}
+	payload := raw[len("vmess://"):]
+	// Reject before allocating the decoded bytes. Plain Shadowrocket URIs
+	// continue through their existing generic parser.
+	if limit := base64.StdEncoding.EncodedLen(64 << 10); len(payload) > limit {
+		if strings.Contains(payload, "@") {
+			return parseGenericURIContext(ctx, "vmess", raw)
+		}
+		encoded := 0
+		for i, r := range payload {
+			if i%4096 == 0 {
+				if err := ctx.Err(); err != nil {
+					return ir.ProxyNode{}, err
+				}
+			}
+			if !unicode.IsSpace(r) {
+				encoded++
+			}
+			if encoded > limit {
+				return ir.ProxyNode{}, errJSONStructure
+			}
+		}
+	}
 	d, ok := tryDecodeBase64String(raw[len("vmess://"):])
 	if !ok {
 		return parseGenericURIContext(ctx, "vmess", raw) // Shadowrocket-style plain URI
 	}
 	d = uriText(d)
+	if len(d) > 64<<10 {
+		return ir.ProxyNode{}, errJSONStructure
+	}
 	// Each container and token consumes at least one byte.
 	if len(d) > 0 {
 		if err := scanJSON(ctx, strings.NewReader(d), nil); err != nil {

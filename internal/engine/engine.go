@@ -170,8 +170,33 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 	}
 	opts.NodeListOnly = opts.NodeListOnly || ir.IsURIListTarget(opts.Target)
 	profiles := make([]ir.Profile, len(opts.SourceURLs))
-	var combinedNodes, combinedPolicies atomic.Int64
+	var combinedNodes, combinedPolicies, combinedDialerMembers, combinedDialerBytes, combinedNodeBytes, combinedNodeItems atomic.Int64
 	accept := func(i int, p ir.Profile) error {
+		sizeNodes, nodeItems := 0, 0
+		for _, n := range p.Nodes {
+			sizeNodes += ir.NodeScalarBytes(n)
+			nodeItems += ir.NodeCollectionItems(n)
+			if sizeNodes > ir.MaxConversionNodeBytes {
+				return Error{422, "config_invalid", "node scalar budget exceeded"}
+			}
+		}
+		if combinedNodeBytes.Add(int64(sizeNodes)) > ir.MaxConversionNodeBytes || combinedNodeItems.Add(int64(nodeItems)) > ir.MaxConversionNodeItems {
+			return Error{422, "config_invalid", "node scalar budget exceeded"}
+		}
+		if err := ir.CheckNodesBudget(p.Nodes); err != nil {
+			return Error{422, "config_invalid", "node collection budget exceeded"}
+		}
+		members, size := 0, 0
+		for _, g := range p.DialerGroups {
+			members += len(g.Proxies)
+			size += len(g.Name)
+			for _, m := range g.Proxies {
+				size += len(m)
+			}
+		}
+		if combinedDialerMembers.Add(int64(members)) > 50000 || combinedDialerBytes.Add(int64(size)) > 4<<20 {
+			return Error{422, "config_invalid", "dialer groups exceed size or complexity limit"}
+		}
 		if combinedNodes.Add(int64(len(p.Nodes))) > maxCombinedNodes {
 			return Error{http.StatusUnprocessableEntity, "too_many_nodes", fmt.Sprintf("合并后的节点数超过上限 %d", maxCombinedNodes)}
 		}
@@ -180,7 +205,7 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 		if combinedPolicies.Add(int64(len(p.DNS.Policies)+len(p.DNS.ProxyPolicies))) > ir.MaxDNSPolicies {
 			return dnsLimitError(ir.ErrTooManyDNSPolicies)
 		}
-		if !opts.Preserve {
+		if !opts.Preserve || opts.NodeListOnly {
 			p.DNS.RawMihomoDNS = nil
 		}
 		profiles[i] = p
@@ -269,7 +294,7 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 	var prof ir.Profile
 	if !opts.ProviderMode {
 		prof = parser.MergeProfiles(profiles)
-		if err := ir.CheckNodeExtras(prof.Nodes); err != nil {
+		if err := ir.CheckNodesBudget(prof.Nodes); err != nil {
 			return ir.CompiledPlan{}, 0, 0, renderError(renderer.ErrRenderLimit)
 		}
 		if err := prof.DNS.CheckLimits(); err != nil {
@@ -642,12 +667,9 @@ func (e *Engine) Convert(ctx context.Context, opts ir.ConversionOptions) (Output
 	if err != nil {
 		return Output{}, err
 	}
-	body, ct, err := renderer.RenderContext(ctx, &plan, opts)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return Output{}, ctxErr
-	}
+	body, ct, err := renderPlan(ctx, &plan, opts)
 	if err != nil {
-		return Output{}, renderError(err)
+		return Output{}, err
 	}
 	plan.Meta.FinalizeWarnings()
 	return Output{
@@ -669,8 +691,8 @@ func (e *Engine) Inspect(ctx context.Context, opts ir.ConversionOptions) (Output
 		}
 		plan.Meta.Warnings = append(plan.Meta.Warnings, renderer.UnrenderedDNSWarnings(plan, opts)...)
 		plan.Meta.Warnings = append(plan.Meta.Warnings, "没有可用于目标客户端的节点，无法生成订阅配置")
-	} else if _, _, err := renderer.RenderContext(ctx, &plan, opts); err != nil {
-		return Output{}, renderError(err)
+	} else if _, _, err := renderPlan(ctx, &plan, opts); err != nil {
+		return Output{}, err
 	}
 	if omitted := parsed - len(plan.Nodes) - inspect.MaxFilteredNodes; omitted > 0 {
 		plan.Meta.AddEngineWarning(fmt.Sprintf("另有 %d 个节点被过滤", omitted))
@@ -734,7 +756,7 @@ func dnsLimitError(err error) Error {
 }
 
 func renderError(err error) Error {
-	if errors.Is(err, renderer.ErrRenderLimit) {
+	if errors.Is(err, renderer.ErrRenderLimit) || errors.Is(err, ir.ErrNodeFieldLimit) {
 		return Error{http.StatusUnprocessableEntity, "config_invalid", "rendered configuration exceeds size or complexity limit"}
 	}
 	var limit ir.DNSLimitError
@@ -795,4 +817,17 @@ func validateProviderURL(raw string) error {
 		}
 	}
 	return nil
+}
+
+// renderPlan is shared by Convert and Inspect so cancellation and writer
+// failures have the same public classification in both workflows.
+func renderPlan(ctx context.Context, plan *ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, string, error) {
+	body, ct, err := renderer.RenderContext(ctx, plan, opts)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, "", ctxErr
+	}
+	if err != nil {
+		return nil, "", renderError(err)
+	}
+	return body, ct, nil
 }

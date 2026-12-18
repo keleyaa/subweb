@@ -891,7 +891,7 @@ func parseClassicRuleLine(line, group string, addRule func(ir.Rule) error) error
 		}
 		afterSpace = unicode.IsSpace(ch)
 	}
-	p := strings.Split(line, ",")
+	p := strings.SplitN(line, ",", 6)
 	if strings.EqualFold(strings.TrimSpace(p[0]), "MATCH") || strings.EqualFold(strings.TrimSpace(p[0]), "FINAL") {
 		return addRule(ir.Rule{Type: "MATCH", Target: group})
 	}

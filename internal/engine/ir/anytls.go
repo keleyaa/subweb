@@ -146,3 +146,15 @@ func idleCount(raw any) (int64, bool) {
 	}
 	return 0, false
 }
+
+// ScalarBytes includes native round-trip values hidden from reflection.
+func (o *AnyTLSIdleOptions) ScalarBytes() int {
+	if o == nil {
+		return 0
+	}
+	size := len(o.source) + len(o.invalid)
+	for _, v := range o.values {
+		size += extraScalarBytes(v, 0)
+	}
+	return size
+}

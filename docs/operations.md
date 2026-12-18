@@ -97,7 +97,7 @@ restore_dir=$(mktemp -d) &&
 
 容器备份、恢复与 Redis 迁移仍要求 `.env` 为受保护文件，并校验不可变 `SUBWEB_IMAGE`、Compose 项目名和固定 `compose.yaml`。这些维护入口不再被旧版宽 `TRUSTED_PROXY_CIDR` 等无关运行参数阻塞。正常启动、升级、`doctor` 和 `verify` 继续完整校验运行配置，恢复数据后仍需修正旧设置再启动。
 
-恢复或迁移被 SIGINT / SIGTERM 取消时，先以独立超时清理有唯一名称的一次性写容器，确认退出后才恢复原先运行的服务。清理失败时保持服务停止并报错，避免数据库并发写入。外部命令先收到 SIGINT，10 秒后仍未退出才强制终止。检查 CLI 退出码，取消可能发生在数据已经替换之后。
+恢复或迁移被 SIGINT / SIGTERM 取消时，先以独立超时清理有唯一名称的一次性写容器，确认退出后才恢复原先运行的服务。清理失败时保持服务停止并报错，避免数据库并发写入。交互终端下外部命令的独立进程组收到 SIGINT，管道模式仅通知 Docker 包装进程，由其向 Compose 转发一次。10 秒后仍未退出会强制终止，并清理剩余子进程。维护清理期间继续接收取消信号。检查 CLI 退出码，取消可能发生在数据已经替换之后。
 
 本地备份、恢复、校验及迁移在复制和数据库事务中响应取消，清理本次暂存的明文数据库。已有目标数据库的 UID/GID 会尽力保留，权限不足时无法保证跨 UID 恢复后的服务可访问性。启用 `PrivateTmp=yes` 的独立 systemd 服务与宿主 CLI 不共享 `/tmp`，本地热备应在可访问同一 socket 的命名空间及兼容 UID 下执行。否则先停止服务并离线维护。
 
@@ -111,9 +111,9 @@ Redis 7 的 `PEXPIRETIME` 与显式导入时间保持精确比较。旧 Redis �
 2. 宿主机 Nginx 的 `client_max_body_size` 模板已从 `8m` 收紧为 `128k`。默认查询串上限 16,384 字节，托管 JSON 最多 112 KiB。若提高 `CONVERSION_MAX_REQUEST_BYTES`，请调整 `large_client_header_buffers`，使单个缓冲区能容纳完整请求行（含路径和 HTTP 版本），并将 `client_max_body_size` 与 `client_body_buffer_size` 同步设为至少 `16 KiB + 6 × 查询串上限`。否则托管创建或轮换可能在到达应用前收到 HTTP 413。
 3. 重新执行 `init --turnstile=true` 时，即使短链关闭，也需有一对匹配的 Turnstile 密钥。确认可复用已保存的配置，或用 `--turnstile-site-key` 和 `--turnstile-secret-stdin` 同时提供新值，通过受保护的标准输入传入服务端密钥。缺少任一项会终止初始化。
 
-### 香港线上 R50 必须同步宿主机配置
+### 香港线上宿主机配置同步
 
-R50 与 R51 的镜像升级须配套同步宿主机 Nginx 配置与三个 systemd 服务单元。`upgrade` 不会替换宿主机模板，仅更新镜像无法应用这些修复。保留当前站点域名、证书、上游端口及本机安装路径，对照新发行包合并配置。
+R50、R51 与 R52 的镜像升级须配套同步宿主机 Nginx 配置与三个 systemd 服务单元。`upgrade` 不会替换宿主机模板，仅更新镜像无法应用这些修复。保留当前站点域名、证书、上游端口及本机安装路径，对照新发行包合并配置。
 
 - 将 `deploy/nginx/subweb.conf` 的改动同步到宿主机已启用的 Subweb Nginx 配置。确认 `keepalive_timeout 50s`、`client_body_buffer_size 128k`、`proxy_buffer_size 24k`、`proxy_buffering on`、`proxy_max_temp_file_size 0`、`proxy_buffers 64 128k`、`proxy_busy_buffers_size 256k` 均已生效。随后执行 `nginx -t && systemctl reload nginx`。
 - 同步 `deploy/systemd/subweb.service`、`deploy/systemd/subweb-backup.service` 和 `deploy/systemd/subweb-backup-verify.service` 到宿主机对应的 `/etc/systemd/system/` 路径，保留本机安装路径。三个单元均须设置 `KillMode=mixed`。备份单元还须保留 `Requires=docker.service` 与 `After=docker.service subweb.service`。执行 `systemctl daemon-reload`，核对服务和 timer 状态。
@@ -147,6 +147,20 @@ Nginx 纯内存响应缓冲每请求最多约 8 MiB。超过缓冲的响应仍�
 `compose.yaml` 和 `compose.dev.yaml` 均默认限制每个 Subweb 容器使用 1 GiB 内存、1 个 CPU 的算力和 256 个 PID（含线程），`/tmp` 为最大 64 MiB 的内存文件系统。转换和托管刷新共用 4 个并发槽位。独立运行二进制时默认仍为 8。
 
 可在部署目录的 `.env` 中用 `SUBWEB_MEM_LIMIT`、`SUBWEB_CPUS`、`CONVERSION_MAX_CONCURRENCY` 覆盖默认值，前两项仅用于 Compose。变量留空时使用模板默认值。升级前请检查已有配置，显式设置的总并发仍然生效，`CONVERSION_MAX_CONCURRENCY_PER_IP` 不能超过总并发。例如原来只设置单来源上限为 5，升级时应调低至 4 或以下，或在核实资源余量后显式设置足够的总并发。
+
+R52 评估后保留 Compose 的可变硬内存上限，未固定 `GOMEMLIMIT`。Go 的软限制主要约束运行时管理的内存，无法覆盖全部进程 RSS 或取代容器硬限制。固定 768 MiB 也不适用于所有 `SUBWEB_MEM_LIMIT` 配置。
+
+对于默认 1 GiB 容器，可按实际负载试用 768 MiB 软限制。在独立的 Compose 覆盖文件中显式传入，并为应用缓存、bbolt 映射、线程栈和容器临时文件留出余量。下面的可选配置不会由项目 `.env` 自动透传。
+
+```yaml
+# compose.memory.yaml
+services:
+  subweb:
+    environment:
+      GOMEMLIMIT: "768MiB"
+```
+
+将该文件加入实际 Compose 命令的 `-f` 参数，先运行 `config --quiet`，再按既有维护流程重建容器。调整时同时观察 GC CPU、延迟、`memory.peak` 和 OOM 计数。调低限制可能增加 GC 工作量。
 
 历史测试中，8 路并发处理 4 MiB 请求时峰值约 1 GB。内存还受到规则展开、缓存、数据库映射和临时文件的影响。并发减半不保证内存峰值减半。按实际订阅规模观察 `docker stats`、重启次数和内存不足终止记录，再调整并发和内存上限。配置变更在容器重建后生效。
 

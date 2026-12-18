@@ -1461,9 +1461,15 @@ func encodeYAMLDocumentContext(ctx context.Context, root *yaml.Node) ([]byte, er
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(root); err != nil {
+		if buf.err != nil {
+			return nil, buf.err
+		}
 		return nil, fmt.Errorf("%w: encode yaml: %w", ErrTextField, err)
 	}
 	if err := enc.Close(); err != nil {
+		if buf.err != nil {
+			return nil, buf.err
+		}
 		return nil, fmt.Errorf("%w: close yaml encoder: %w", ErrTextField, err)
 	}
 	return buf.buf.Bytes(), nil

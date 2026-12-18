@@ -48,6 +48,9 @@ func fakeIPRule(entry string) (set, issue string) {
 	case "RULE-SET":
 		return payload, ""
 	case "DOMAIN-REGEX":
+		if len(payload) > 4096 {
+			return "", "正则表达式超过长度上限"
+		}
 		if strings.Contains(payload, ",") {
 			// Mihomo trims ASCII spaces on each comma-delimited segment.
 			parts := strings.Split(payload, ",")

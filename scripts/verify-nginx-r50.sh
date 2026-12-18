@@ -10,6 +10,7 @@ elif [[ $# != 0 ]]; then
 fi
 image='nginx@sha256:4870c12cd2ca986de501a804b4f506ad3875a0b1874940ba0a2c7f763f1855b2'
 work=$(mktemp -d "${TMPDIR:-/tmp}/subweb-nginx-r51.XXXXXXXX")
+chmod 755 "$work"
 id=''
 cleanup(){ if [[ -n $id ]]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi; rm -rf -- "$work"; }
 trap cleanup EXIT
@@ -20,7 +21,7 @@ if ! $runtime_only; then
  done
 fi
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=subweb-validation.invalid' -keyout "$work/key.pem" -out "$work/cert.pem" >/dev/null 2>&1
-sed -E 's|^([[:space:]]*ssl_certificate[[:space:]]+).*;|\1/check/cert.pem;|;s|^([[:space:]]*ssl_certificate_key[[:space:]]+).*;|\1/check/key.pem;|;s|(error_log[^;]*) crit;|\1 warn;|; /listen .*ssl;/s/;/ sndbuf=16k;/' "$work/directives.conf" > "$work/cert-path.conf"
+sed -E 's|^([[:space:]]*ssl_certificate[[:space:]]+).*;|\1/check/cert.pem;|;s|^([[:space:]]*ssl_certificate_key[[:space:]]+).*;|\1/check/key.pem;|;s|(error_log[^;]*) crit;|\1 warn;|; /^[[:space:]]*listen[[:space:]].*[[:space:]]ssl([[:space:]]|;)/s/;/ sndbuf=16k;/' "$work/directives.conf" > "$work/cert-path.conf"
 awk '/^upstream subweb_upstream[[:space:]]*\{/ {inside=1} inside && /^[[:space:]]*server[[:space:]]+/ {$0="    server 127.0.0.1:18080;"; n++} {print} inside && /^}/ {inside=0} END {if(n!=1)exit 1}' "$work/cert-path.conf" > "$work/subweb.conf"
 listener=$(bash scripts/verify-deployment.sh --check-listener < "$work/subweb.conf")
 read -r family https_port <<< "$listener"
@@ -56,12 +57,12 @@ http {
  }
 }
 EOF
-mkdir "$work/empty"
-chmod 700 "$work/empty"
 chmod 644 "$work"/*.pem "$work"/*.conf "$work/2m.bin"
 # Bound the loopback receive window before either TCP handshake. Otherwise
 # autotuning can absorb the whole response even with proxy buffering disabled.
-id=$(docker run -d --pull never --memory 1g --memory-swap 1g --cpus 1 --pids-limit 256 --read-only --cap-drop ALL --security-opt no-new-privileges --sysctl 'net.ipv4.tcp_rmem=4096 16384 65536' --tmpfs /var/cache/nginx --tmpfs /var/run --tmpfs /var/log/nginx -p "127.0.0.1::$https_port" -v "$work:/check:ro" --mount "type=bind,src=$work/empty,dst=/var/cache/nginx/client_temp,readonly" --mount "type=bind,src=$work/empty,dst=/var/cache/nginx/proxy_temp,readonly" --entrypoint nginx "$image" -c /check/nginx.conf -g 'daemon off;')
+# Root-owned readonly tmpfs directories avoid ownership repair against a
+# non-root host bind. The root master retains only NET_BIND_SERVICE.
+id=$(docker run -d --pull never --memory 1g --memory-swap 1g --cpus 1 --pids-limit 256 --read-only --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges --sysctl 'net.ipv4.tcp_rmem=4096 16384 65536' --sysctl 'net.ipv4.ip_unprivileged_port_start=1024' --tmpfs /var/cache/nginx:mode=1777 --tmpfs /var/run:mode=1777 --tmpfs /var/log/nginx:mode=1777 -p "127.0.0.1::$https_port" -v "$work:/check:ro" --tmpfs /var/cache/nginx/client_temp:ro,size=64k,mode=0755,uid=0,gid=0 --tmpfs /var/cache/nginx/proxy_temp:ro,size=64k,mode=0755,uid=0,gid=0 --entrypoint nginx "$image" -c /check/nginx.conf -g 'daemon off;')
 known_host=$(awk '/^map \$host \$subweb_https_origin[[:space:]]*\{/ {inside=1;next} inside && /^[[:space:]]*}/ {exit} inside && $1 !~ /^(#|default)/ && NF>=2 {print $1;exit}' "$work/directives.conf")
 [[ $known_host =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || exit 1
 port=$(docker port "$id" "$https_port/tcp") || { docker logs "$id"; exit 1; }; port=${port##*:}

@@ -1,9 +1,9 @@
 package renderer
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -31,7 +31,7 @@ func renderSingBox(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, err
 }
 
 func renderSingBoxContext(ctx context.Context, plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
-	cfg, err := buildSingBoxConfig(plan, opts)
+	cfg, err := buildSingBoxConfigContext(ctx, plan, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -137,6 +137,12 @@ func singBoxRejectFallback(plan ir.CompiledPlan, primary string, valid map[strin
 }
 
 func buildSingBoxConfig(plan ir.CompiledPlan, opts ir.ConversionOptions) (jm, error) {
+	return buildSingBoxConfigContext(context.Background(), plan, opts)
+}
+func buildSingBoxConfigContext(ctx context.Context, plan ir.CompiledPlan, opts ir.ConversionOptions) (jm, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	proxyPolicies := plan.DNS.ProxyPolicies
 	proxyResolver := ""
 	if opts.Preserve && !opts.NodeListOnly && plan.DNSPreserved && !MihomoDNSDisabled(plan.DNS) && len(plan.DNS.ProxyServers) > 0 && !singBoxUsesSystemProxyDNS(plan.DNS) {
@@ -149,6 +155,9 @@ func buildSingBoxConfig(plan ir.CompiledPlan, opts ir.ConversionOptions) (jm, er
 	var endpoints []jm
 	var names []string
 	for _, n := range plan.Nodes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if n.TLS.Enabled && !ir.SingBoxSupportsTLS(n.Protocol) {
 			return nil, fmt.Errorf("%w: sing-box %s cannot use TLS", ErrNodeIncompatible, n.Protocol)
 		}
@@ -165,6 +174,9 @@ func buildSingBoxConfig(plan ir.CompiledPlan, opts ir.ConversionOptions) (jm, er
 				var resolver string
 				assigned := false
 				for _, peer := range peers {
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
 					host, _ := peer["address"].(string)
 					if isIPLiteral(host) {
 						continue
@@ -211,10 +223,16 @@ func buildSingBoxConfig(plan ir.CompiledPlan, opts ir.ConversionOptions) (jm, er
 
 	valid := map[string]bool{sbDirectTag: true}
 	for _, n := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		valid[n] = true
 	}
 	pure, _ := singBoxRejectGroups(plan)
 	for _, g := range plan.Groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !pure[g.Name] {
 			valid[g.Name] = true
 		}
@@ -223,6 +241,9 @@ func buildSingBoxConfig(plan ir.CompiledPlan, opts ir.ConversionOptions) (jm, er
 	var groups, dialerServers []jm
 	dialerTags := make(map[ir.DNSServer]string)
 	for _, g := range plan.Groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if pure[g.Name] {
 			continue
 		}
@@ -269,6 +290,9 @@ func buildSingBoxConfig(plan ir.CompiledPlan, opts ir.ConversionOptions) (jm, er
 		}
 		var members []string
 		for _, p := range g.Proxies {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			switch {
 			case valid[p]:
 				members = append(members, p)
@@ -323,6 +347,9 @@ func buildSingBoxConfig(plan ir.CompiledPlan, opts ir.ConversionOptions) (jm, er
 	// The compiled default may have changed while resolving source DNS.
 	// Migrate deprecated direct strategies only after its tag is final.
 	for _, group := range groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if strategy, ok := group["domain_strategy"].(string); ok && group["type"] == "direct" {
 			delete(group, "domain_strategy")
 			resolver, _ := group["domain_resolver"].(jm)
@@ -365,17 +392,6 @@ func buildSingBoxConfig(plan ir.CompiledPlan, opts ir.ConversionOptions) (jm, er
 		cfg["endpoints"] = endpoints
 	}
 	return cfg, nil
-}
-
-func marshalIndent(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
 
 func firstStr(vs ...string) string {
@@ -1646,11 +1662,13 @@ func proxyPolicyResolver(policies []ir.DNSPolicyRule, host string) string {
 
 func marshalIndentContext(ctx context.Context, v any) ([]byte, error) {
 	w := renderWriter{ctx: ctx}
-	e := json.NewEncoder(&w)
-	e.SetIndent("", "  ")
-	e.SetEscapeHTML(false)
-	if err := e.Encode(v); err != nil {
+	err := jsonv2.MarshalWrite(&w, v, jsonv2.Deterministic(true), jsontext.WithIndent("  "), jsontext.EscapeForHTML(false))
+	if w.err != nil {
+		return nil, w.err
+	}
+	if err != nil {
 		return nil, err
 	}
-	return w.buf.Bytes(), nil
+	w.WriteByte('\n')
+	return w.result()
 }

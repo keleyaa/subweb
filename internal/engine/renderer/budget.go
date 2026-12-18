@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/keleyaa/subweb/internal/engine/ir"
 	"reflect"
 )
 
@@ -23,10 +24,18 @@ func checkRenderBudget(ctx context.Context, value any) error {
 				return err
 			}
 		}
-		if nodes > 4_000_000 || size > maxRenderBytes || depth > 160 {
+		if nodes > 2_000_000 || size > maxRenderBytes || depth > 160 {
 			return ErrRenderLimit
 		}
 		if !v.IsValid() {
+			return nil
+		}
+		if v.IsValid() && v.Type() == reflect.TypeFor[*ir.SingBoxOptions]() && !v.IsNil() {
+			o := v.Interface().(*ir.SingBoxOptions)
+			if err := o.CheckLimits(); err != nil {
+				return ErrRenderLimit
+			}
+			size += o.ScalarBytes()
 			return nil
 		}
 		switch v.Kind() {

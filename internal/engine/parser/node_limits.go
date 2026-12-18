@@ -13,6 +13,8 @@ var errNodeFields = errors.New("node field collection limit exceeded")
 
 func nodeFieldLimit(key string) int {
 	switch strings.ToLower(key) {
+	case "certificate_public_key_sha256":
+		return ir.MaxNodeCertPins
 	case "alpn", "header-values":
 		return ir.MaxNodeALPN
 	case "headers", "ws-headers", "http-headers", "http_headers", "plugin-opts", "plugin_opts":
@@ -30,7 +32,7 @@ func nodeFieldLimit(key string) int {
 // Count scalar comma lists before constructing a potentially huge slice.
 func checkNodeScalar(key, value string) error {
 	limit := nodeFieldLimit(key)
-	if key != "alpn" && key != "host" && key != "allowed-ips" && key != "allowed_ips" && key != "local-address" && key != "local_address" && key != "address" && key != "ip" {
+	if key != "certificate_public_key_sha256" && key != "alpn" && key != "host" && key != "allowed-ips" && key != "allowed_ips" && key != "local-address" && key != "local_address" && key != "address" && key != "ip" {
 		return nil
 	}
 	if limit > 0 && strings.Count(value, ",") >= limit {
@@ -96,7 +98,7 @@ func checkYAMLNodeFields(ctx context.Context, root *yaml.Node) error {
 					}
 				}
 				child := n.Content[i+1]
-				if nodes == nil && (k == "extra" || k == "plugin-opts" || k == "plugin_opts") {
+				if nodes == nil && (k == "obfs-opts" || k == "extra" || k == "plugin-opts" || k == "plugin_opts") {
 					count, size := 0, 0
 					if err := walk(child, k, 0, &count, &size); err != nil {
 						return err
@@ -168,4 +170,68 @@ func yamlcheckKey(n *yaml.Node) (string, error) {
 		return "", errNodeFields
 	}
 	return n.Value, nil
+}
+
+func filterYAMLNodeFields(ctx context.Context, root *yaml.Node) ([]string, error) {
+	var rejected []string
+	var walk func(*yaml.Node, int) error
+	walk = func(n *yaml.Node, depth int) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if n == nil || depth > 64 {
+			return errNodeFields
+		}
+		if n.Kind == yaml.DocumentNode || n.Kind == yaml.SequenceNode {
+			for _, c := range n.Content {
+				if err := walk(c, depth+1); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if n.Kind == yaml.AliasNode {
+			return walk(n.Alias, depth+1)
+		}
+		if n.Kind != yaml.MappingNode {
+			return nil
+		}
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			key, err := yamlcheckKey(n.Content[i])
+			if err != nil {
+				return err
+			}
+			if key == "<<" {
+				if err := walk(n.Content[i+1], depth+1); err != nil {
+					return err
+				}
+			}
+			if key != "proxies" {
+				continue
+			}
+			seq := n.Content[i+1]
+			if seq.Kind == yaml.AliasNode {
+				seq = seq.Alias
+			}
+			if seq == nil || seq.Kind != yaml.SequenceNode {
+				continue
+			}
+			for j, c := range seq.Content {
+				wrapper := &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
+					{Kind: yaml.ScalarNode, Tag: "!!str", Value: "proxies"},
+					{Kind: yaml.SequenceNode, Content: []*yaml.Node{c}},
+				}}
+				if err := checkYAMLNodeFields(ctx, wrapper); err != nil {
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					rejected = append(rejected, "")
+					seq.Content[j] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}
+				}
+			}
+		}
+		return nil
+	}
+	err := walk(root, 0)
+	return rejected, err
 }

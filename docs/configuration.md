@@ -604,3 +604,12 @@ Clash 和 Stash 将扩展名为 `.list` 或 `.txt` 的远程规则集标记为 `
 新建托管订阅和轮换时提交的新查询字符串，严格按 `CONVERSION_MAX_REQUEST_BYTES` 限制，低于 16 KiB 的配置也生效。托管 JSON 正文最多为 `16 KiB + 6 × 该查询串上限`，默认 112 KiB。[反向代理模板](deployment.md#反向代理与端口)默认限制请求体为 128 KiB，提高查询上限时请同步调整请求体上限、请求体内存缓冲和请求行缓冲。已有托管订阅继续使用保存的查询。
 
 严格模式适用于直接转换。托管面板识别 `strict=1` 和大小写不限的 `strict=true`，在发送创建请求前提示关闭严格模式。新建托管订阅和轮换时提交的新查询包含 `strict=1` 或 `strict=true` 会返回 HTTP 400，错误码为 `strict_not_supported_for_managed`。历史托管链接中的严格模式在刷新时降为默认模式。仅当 GET 或 HEAD 成功返回实时订阅或旧快照时，响应才包含 `X-Subweb-Strict-Downgraded: 1`。使用旧快照时还会返回 `X-Subweb-Snapshot: stale` 和 `Warning: 110 subweb "Response is stale"`。
+
+
+### 转换资源边界
+
+R52 在解析和渲染之前对所有源合计计费，节点字符串最多 16 MiB、集合元素最多 200,000 项，保留 XHTTP extra 与插件参数的 8 MiB 专项预算。超限会返回 `422 config_invalid`。字符串通过 YAML 别名重复使用时，每次引用都计入预算。
+
+单节点最多 32 个证书公钥指纹，全部 WireGuard peer 的 AllowedIPs 合计最多 1,024 项，HTTP header 值合计最多 256 项。单条异常节点会被跳过并记录有界诊断。DNS hosts 合计最多 4 MiB。源 JSON 和 YAML 的结构、解码容器、merge 工作量均有独立上限，结构超限仍按既有订阅解析错误处理。
+
+按内存上限选择可选 Go 软限制的方法见[运维手册](operations.md#内存与磁盘用量)。
