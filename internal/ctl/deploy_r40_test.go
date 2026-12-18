@@ -29,7 +29,7 @@ var releaseInventory = []string{
 	"subweb", "compose.yaml", ".env.example", "LICENSE", "README.md",
 	"docs/architecture.md", "docs/configuration.md", "docs/deployment.md", "docs/operations.md",
 	"deploy/images.env", "deploy/nginx", "deploy/systemd",
-	"scripts/verify-deployment.sh", "scripts/verify-deployment-selftest.sh", "scripts/release-tags.sh",
+	"scripts/verify-deployment.sh", "scripts/verify-deployment-selftest.sh", "scripts/verify-nginx-r50.sh", "scripts/release-tags.sh",
 }
 
 func releaseScripts40(workflow, manual string) bool {

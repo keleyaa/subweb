@@ -203,7 +203,7 @@ func run(cmd string, args []string) error {
 	case "__write-db":
 		return app.InstallDBContext(ctx, app.DBPath(envOr("DATA_DIR", config.DefaultDataDir)), os.Stdin)
 	case "__import-legacy-links":
-		entries, err := readMigrationEntries(os.Stdin)
+		entries, err := readMigrationEntriesWithLimitsContext(ctx, os.Stdin, store.MigrationMaxInputBytes, store.MigrationMaxEntries)
 		if err != nil {
 			return err
 		}
@@ -407,14 +407,37 @@ func readMigrationEntries(r io.Reader) ([]store.LegacyLinkEntry, error) {
 }
 
 func readMigrationEntriesWithLimits(r io.Reader, maxBytes int64, maxEntries int) ([]store.LegacyLinkEntry, error) {
-	limited := &io.LimitedReader{R: r, N: maxBytes + 1}
+	return readMigrationEntriesWithLimitsContext(context.Background(), r, maxBytes, maxEntries)
+}
+func readMigrationEntriesWithLimitsContext(ctx context.Context, r io.Reader, maxBytes int64, maxEntries int) (entries []store.LegacyLinkEntry, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if closer, ok := r.(io.Closer); ok {
+		done := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() { defer close(done); closer.Close() })
+		defer func() {
+			if !stop() {
+				<-done
+			}
+		}()
+	}
+	defer func() {
+		if ctx.Err() != nil {
+			entries = nil
+			err = ctx.Err()
+		}
+	}()
+	limited := &io.LimitedReader{R: migrationContextReader{ctx, r}, N: maxBytes + 1}
 	decoder := jsontext.NewDecoder(limited)
 	start, err := decoder.ReadToken()
 	if err != nil || start.Kind() != '[' {
 		return nil, errors.New("migration input must be a JSON array")
 	}
-	var entries []store.LegacyLinkEntry
 	for decoder.PeekKind() != ']' {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if len(entries) >= maxEntries {
 			return nil, errors.New("migration input exceeds the supported record count")
 		}
@@ -520,4 +543,16 @@ func backupTarget(wd, explicit, dataDir string) (string, error) {
 	default:
 		return "", errors.New("--target must be container or local")
 	}
+}
+
+type migrationContextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r migrationContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
 }

@@ -75,6 +75,7 @@ type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, spec CommandSpec) error {
 	cmd := exec.CommandContext(ctx, spec.Name, spec.Args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 10 * time.Second
 	cmd.Dir = spec.Dir
@@ -1655,17 +1656,31 @@ func (r *Runtime) BackupContainer(ctx context.Context, outputPath string, retent
 	}
 	return publishBackupContext(ctx, outputPath, retention, minFreeKiB, func(w io.Writer) error {
 		var state bytes.Buffer
-		if err := r.runCompose(ctx, r.EnvFile, &state, r.Stderr, "ps", "--all", "--format", "{{.State}}", "subweb"); err != nil {
+		if err := r.runCompose(ctx, r.EnvFile, &state, r.Stderr, "ps", "--all", "--format", "{{.State}}\t{{.Labels}}", "subweb"); err != nil {
 			return fmt.Errorf("check backup service state: %w", err)
 		}
-		switch strings.TrimSpace(state.String()) {
+		serviceState, err := maintenanceServiceState(state.String())
+		if err != nil {
+			return err
+		}
+		switch serviceState {
 		case "running":
 			if err := r.runCompose(ctx, r.EnvFile, w, r.Stderr, "exec", "-T", "subweb", "/subweb", "__dump-db"); err != nil {
 				return fmt.Errorf("container hot backup failed: %w", err)
 			}
+
 		case "", "exited", "created":
-			if err := r.runCompose(ctx, r.EnvFile, w, r.Stderr, "run", "--rm", "--no-deps", "-T", "--pull", "never", "--entrypoint", "/subweb", "subweb", "__dump-db"); err != nil {
-				return fmt.Errorf("container offline backup failed: %w", err)
+			var random [12]byte
+			if _, err := rand.Read(random[:]); err != nil {
+				return err
+			}
+			name := "subweb-bkop-" + hex.EncodeToString(random[:])
+			runErr := r.runCompose(ctx, r.EnvFile, w, r.Stderr, "run", "--name", name, "--rm", "--no-deps", "-T", "--pull", "never", "--entrypoint", "/subweb", "subweb", "__dump-db")
+			if ctx.Err() != nil {
+				runErr = errors.Join(runErr, ctx.Err(), r.cleanupOneOff(ctx, name))
+			}
+			if runErr != nil {
+				return fmt.Errorf("container offline backup failed: %w", runErr)
 			}
 		default:
 			return errors.New("backup requires one running subweb service or a stopped service")
@@ -1773,11 +1788,15 @@ func (r *Runtime) updateContainerDB(ctx context.Context, command string, input i
 		return err
 	}
 	var running bytes.Buffer
-	if err := r.runCompose(ctx, r.EnvFile, &running, r.Stderr, "ps", "--all", "--format", "{{.State}}", "subweb"); err != nil {
+	if err := r.runCompose(ctx, r.EnvFile, &running, r.Stderr, "ps", "--all", "--format", "{{.State}}\t{{.Labels}}", "subweb"); err != nil {
 		return fmt.Errorf("check subweb state before database update: %w", err)
 	}
 	mustStop, shouldRestart := false, false
-	switch strings.TrimSpace(running.String()) {
+	serviceState, err := maintenanceServiceState(running.String())
+	if err != nil {
+		return err
+	}
+	switch serviceState {
 	case "", "exited", "created", "dead":
 	case "running", "restarting":
 		mustStop, shouldRestart = true, true
@@ -1819,11 +1838,7 @@ func (r *Runtime) updateContainerDB(ctx context.Context, command string, input i
 		Stderr: r.Stderr,
 	})
 	if ctx.Err() != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		var diagnostics bytes.Buffer
-		cleanupErr := r.Runner.Run(cleanupCtx, CommandSpec{Dir: r.WorkDir, Name: "docker", Args: []string{"rm", "-f", oneOffName}, Env: sanitizedEnv(), Stdout: io.Discard, Stderr: &diagnostics})
-		cancel()
-		if cleanupErr != nil && !strings.Contains(diagnostics.String(), "No such container") {
+		if cleanupErr := r.cleanupOneOff(ctx, oneOffName); cleanupErr != nil {
 			return errors.Join(writeErr, ctx.Err(), fmt.Errorf("one-off cleanup failed, service left stopped: %w", cleanupErr))
 		}
 		writeErr = errors.Join(writeErr, ctx.Err())
@@ -1910,4 +1925,49 @@ func verifyBackupFileContext(ctx context.Context, snapshotPath string) error {
 		cleanup()
 	}
 	return err
+}
+
+func maintenanceServiceState(output string) (string, error) {
+	state := ""
+	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.SplitN(line, "\t", 2)
+		if len(fields) == 2 {
+			for _, label := range strings.Split(fields[1], ",") {
+				k, v, _ := strings.Cut(strings.TrimSpace(label), "=")
+				if k == "com.docker.compose.oneoff" && strings.EqualFold(v, "true") {
+					return "", errors.New("cannot run database maintenance while a one-off subweb container exists; inspect and remove it first")
+				}
+			}
+		}
+		if state != "" {
+			return "", errors.New("database maintenance requires one main subweb container")
+		}
+		state = strings.TrimSpace(fields[0])
+	}
+	return state, nil
+}
+func (r *Runtime) cleanupOneOff(ctx context.Context, name string) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	for {
+		var diagnostics bytes.Buffer
+		err := r.Runner.Run(cleanupCtx, CommandSpec{Dir: r.WorkDir, Name: "docker", Args: []string{"rm", "-f", name}, Env: sanitizedEnv(), Stdout: io.Discard, Stderr: &diagnostics})
+		message := strings.ToLower(diagnostics.String())
+		if err == nil || strings.Contains(message, "no such container") {
+			return nil
+		}
+		if !strings.Contains(message, "already in progress") {
+			return fmt.Errorf("remove maintenance container %s manually: %w", name, err)
+		}
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-cleanupCtx.Done():
+			timer.Stop()
+			return fmt.Errorf("cleanup timed out for %s: %w", name, cleanupCtx.Err())
+		case <-timer.C:
+		}
+	}
 }

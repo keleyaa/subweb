@@ -180,6 +180,9 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 		if combinedPolicies.Add(int64(len(p.DNS.Policies)+len(p.DNS.ProxyPolicies))) > ir.MaxDNSPolicies {
 			return dnsLimitError(ir.ErrTooManyDNSPolicies)
 		}
+		if !opts.Preserve {
+			p.DNS.RawMihomoDNS = nil
+		}
 		profiles[i] = p
 		return nil
 	}
@@ -266,6 +269,9 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 	var prof ir.Profile
 	if !opts.ProviderMode {
 		prof = parser.MergeProfiles(profiles)
+		if err := ir.CheckNodeExtras(prof.Nodes); err != nil {
+			return ir.CompiledPlan{}, 0, 0, renderError(renderer.ErrRenderLimit)
+		}
 		if err := prof.DNS.CheckLimits(); err != nil {
 			return ir.CompiledPlan{}, 0, 0, dnsLimitError(err)
 		}
@@ -728,6 +734,9 @@ func dnsLimitError(err error) Error {
 }
 
 func renderError(err error) Error {
+	if errors.Is(err, renderer.ErrRenderLimit) {
+		return Error{http.StatusUnprocessableEntity, "config_invalid", "rendered configuration exceeds size or complexity limit"}
+	}
 	var limit ir.DNSLimitError
 	if errors.As(err, &limit) {
 		return dnsLimitError(limit)

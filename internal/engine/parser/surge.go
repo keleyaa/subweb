@@ -317,6 +317,9 @@ func parseSurgeProxyLine(line string) (ir.ProxyNode, bool, error) {
 			}
 			kv[k] = unquoteProxyField(v)
 			if k == "xhttp-header" {
+				if len(xhttpHeaders) >= ir.MaxNodeHeaders {
+					return n, false, errNodeFields
+				}
 				xhttpHeaders = append(xhttpHeaders, kv[k])
 			}
 		} else {

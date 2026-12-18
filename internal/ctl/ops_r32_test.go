@@ -128,7 +128,7 @@ func TestR32BackupContainerChoosesOneSnapshotSource(t *testing.T) {
 				args := spec.Args[5:]
 				calls = append(calls, args[0])
 				if args[0] == "ps" {
-					if !slices.Equal(args, []string{"ps", "--all", "--format", "{{.State}}", "subweb"}) {
+					if !slices.Equal(args, []string{"ps", "--all", "--format", "{{.State}}\t{{.Labels}}", "subweb"}) {
 						t.Errorf("bad service query: %v", args)
 					}
 					if tc.state == "error" {
@@ -139,6 +139,10 @@ func TestR32BackupContainerChoosesOneSnapshotSource(t *testing.T) {
 				}
 				want := "exec -T subweb /subweb __dump-db"
 				if tc.source == "run" {
+					if len(args) < 3 || args[1] != "--name" || !strings.HasPrefix(args[2], "subweb-bkop-") {
+						t.Fatalf("backup container must have a unique cleanup name: %v", args)
+					}
+					args = append([]string{args[0]}, args[3:]...)
 					want = "run --rm --no-deps -T --pull never --entrypoint /subweb subweb __dump-db"
 				}
 				if strings.Join(args, " ") != want {

@@ -9,7 +9,11 @@ import (
 
 func TestR50NetworkIsolation(t *testing.T) {
 	s := newTestServer(t)
-	for _, route := range []struct{ method, host, path string }{{"GET", "api.example.com", "/sub"}, {"POST", "app.example.com", "/managed-api/links"}} {
+	_, rec, err := s.db.CreateManaged("target=clash&url=https://a.example.com/sub", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []struct{ method, host, path string }{{"GET", "api.example.com", "/sub"}, {"POST", "app.example.com", "/managed-api/links"}, {"GET", "api.example.com", "/managed/" + rec.AccessToken}} {
 		for i := range 2500 {
 			r := httptest.NewRequest(route.method, route.path, nil)
 			r.Host = route.host

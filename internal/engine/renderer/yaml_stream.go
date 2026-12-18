@@ -3,6 +3,7 @@ package renderer
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"strconv"
@@ -26,11 +27,17 @@ func encodeLargeYAML(ctx context.Context, root *yaml.Node) ([]byte, error) {
 		return err
 	}
 	scalar := func(n *yaml.Node) error {
-		if n == nil || n.Kind != yaml.ScalarNode || n.Anchor != "" || !utf8.ValidString(n.Value) {
+		if n == nil || n.Kind != yaml.ScalarNode || n.Anchor != "" {
 			return ErrTextField
 		}
 		switch n.ShortTag() {
 		case "!!str":
+			if !utf8.ValidString(n.Value) {
+				if err := write("!!binary "); err != nil {
+					return err
+				}
+				return quote(base64.StdEncoding.EncodeToString([]byte(n.Value)))
+			}
 			return quote(n.Value)
 		case "!!int", "!!float", "!!bool", "!!null":
 			return write(n.Value)
@@ -49,7 +56,10 @@ func encodeLargeYAML(ctx context.Context, root *yaml.Node) ([]byte, error) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if n == nil || indent > 128 || n.Anchor != "" {
+		if indent > 160 {
+			return ErrRenderLimit
+		}
+		if n == nil || n.Anchor != "" {
 			return ErrTextField
 		}
 		switch n.Kind {
@@ -135,7 +145,7 @@ func encodeLargeYAML(ctx context.Context, root *yaml.Node) ([]byte, error) {
 }
 
 func largeYAML(root *yaml.Node) bool {
-	remaining := 100000
+	remaining := 20000
 	var walk func(*yaml.Node) bool
 	walk = func(n *yaml.Node) bool {
 		remaining--

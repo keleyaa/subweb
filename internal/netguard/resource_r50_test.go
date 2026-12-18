@@ -20,7 +20,7 @@ func (r *r50Resolver) LookupNetIP(context.Context, string, string) ([]netip.Addr
 func TestR50InternalNames(t *testing.T) {
 	r := new(r50Resolver)
 	f := NewFetcher(Options{Resolver: r})
-	for _, host := range []string{"redis", "localhost", "db.internal", "db.local", "db.localhost", "db.home.arpa"} {
+	for _, host := range []string{"redis", "localhost", "db.internal", "db.local", "db.localhost", "db.home.arpa", "home.arpa"} {
 		_, _, _, err := f.ValidateURL(t.Context(), "https://"+host+"/sub")
 		var e Error
 		if !errors.As(err, &e) || e.Code != "url_not_allowed" {
@@ -46,7 +46,7 @@ func TestR50Gzip(t *testing.T) {
 		name string
 		data []byte
 		code string
-	}{{"valid", valid.Bytes(), ""}, {"bomb", bomb.Bytes(), "response_too_large"}, {"stored", stored, "response_too_large"}, {"extra", extra, "response_too_large"}, {"bad", []byte("invalid"), "upstream_error"}} {
+	}{{"valid", valid.Bytes(), ""}, {"bomb", bomb.Bytes(), "response_too_large"}, {"stored", stored, "response_too_large"}, {"extra", extra, "response_too_large"}, {"bad", []byte("invalid"), "upstream_error"}, {"members", append(append([]byte{}, valid.Bytes()...), valid.Bytes()...), "upstream_error"}, {"trailing", append(append([]byte{}, valid.Bytes()...), 1), "upstream_error"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Encoding", "gzip")

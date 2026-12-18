@@ -30,14 +30,21 @@ func parseSingBox(ctx context.Context, data []byte, meta ir.SourceMeta) (ir.Prof
 		return ir.Profile{}, errNotSingBoxJSON
 	}
 	data = validUTF8Bytes(data)
-	var doc map[string]any
+	// Route and other unsupported top-level sections are structurally checked
+	// by isSingBoxJSON. Decode only the sections consumed below so a large
+	// ignored route cannot retain tens of thousands of generic maps.
+	var doc struct {
+		Outbounds any `json:"outbounds"`
+		Endpoints any `json:"endpoints"`
+		DNS       any `json:"dns"`
+	}
 	if err := jsonv2.UnmarshalRead(subscriptionReader{ctx, bytes.NewReader(data)}, &doc); err != nil {
 		return ir.Profile{}, fmt.Errorf("invalid sing-box JSON: %w", err)
 	}
 	meta.Format = "singbox"
 	prof := ir.Profile{Meta: meta}
-	outbounds, _ := doc["outbounds"].([]any)
-	endpoints, _ := doc["endpoints"].([]any)
+	outbounds, _ := doc.Outbounds.([]any)
+	endpoints, _ := doc.Endpoints.([]any)
 	items := slices.Concat(outbounds, endpoints)
 	// Explicit tags win, even when declared later. Count duplicate explicit
 	// names so an ambiguous detour cannot be resolved by traversal order.
@@ -137,7 +144,7 @@ func parseSingBox(ctx context.Context, data []byte, meta ir.SourceMeta) (ir.Prof
 		}
 		prof.Nodes = append(prof.Nodes, n)
 	}
-	d := asMap(doc["dns"])
+	d := asMap(doc.DNS)
 	nodeChains := slices.ContainsFunc(prof.Nodes, func(n ir.ProxyNode) bool { return n.DialerProxyNode })
 	dnsTags := make(map[string]bool)
 	if servers, ok := d["servers"].([]any); ok {

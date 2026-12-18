@@ -56,7 +56,6 @@ func TestR50LargeYAMLGuards(t *testing.T) {
 	for _, node := range []*yaml.Node{
 		nil,
 		{Kind: yaml.AliasNode},
-		{Kind: yaml.ScalarNode, Tag: "!!str", Value: string([]byte{0xff})},
 		{Kind: yaml.ScalarNode, Tag: "!!str", Anchor: "anchor", Value: "x"},
 		{Kind: yaml.MappingNode, Content: []*yaml.Node{anyToYAMLNode("key"), nil}},
 	} {

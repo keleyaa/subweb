@@ -98,7 +98,7 @@ jobs:
             mkdir -p "$bundle_dir/deploy" "$bundle_dir/docs" "$bundle_dir/scripts"
             cp "release-assets/subweb-linux-${arch}" "$bundle_dir/subweb"
             cp compose.yaml .env.example LICENSE "$bundle_dir/"
-            cp scripts/{verify-deployment.sh,verify-deployment-selftest.sh,release-tags.sh} "$bundle_dir/scripts/"
+            cp scripts/{verify-deployment.sh,verify-deployment-selftest.sh,verify-nginx-r50.sh,release-tags.sh} "$bundle_dir/scripts/"
             cp release-assets/images.env "$bundle_dir/deploy/images.env"
             cp -R deploy/nginx deploy/systemd "$bundle_dir/deploy/"
             cp docs/{architecture,configuration,deployment,operations}.md "$bundle_dir/docs/"
@@ -111,7 +111,7 @@ jobs:
             tar -xOzf "$archive" ./LICENSE | cmp - LICENSE
             check_dir="$(mktemp -d "$RUNNER_TEMP/check-${arch}.XXXXXXXX")"
             tar -xzf "$archive" -C "$check_dir" ./scripts
-            for script in scripts/{verify-deployment.sh,verify-deployment-selftest.sh,release-tags.sh}; do
+            for script in scripts/{verify-deployment.sh,verify-deployment-selftest.sh,verify-nginx-r50.sh,release-tags.sh}; do
               test -x "$check_dir/$script"
               cmp "$script" "$check_dir/$script"
             done

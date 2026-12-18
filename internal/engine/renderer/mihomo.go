@@ -2,6 +2,7 @@ package renderer
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/keleyaa/subweb/internal/engine/ir"
 	"go.yaml.in/yaml/v3"
@@ -502,6 +504,10 @@ func collectMihomoDNSList(servers []ir.DNSServer, target ir.Target) []string {
 }
 
 func serializeMihomoNode(node ir.ProxyNode, target ir.Target, opts ir.ConversionOptions) (*yaml.Node, error) {
+	// Proxy labels remain text even when native DNS includes binary scalars.
+	if !utf8.ValidString(node.Name) {
+		return nil, ErrTextField
+	}
 	var pairs []kvPair
 	added := make(map[string]bool)
 	add := func(k string, v any) {
@@ -1465,9 +1471,16 @@ func encodeYAMLDocumentContext(ctx context.Context, root *yaml.Node) ([]byte, er
 
 func appendYAMLNode(mapping *yaml.Node, key string, val *yaml.Node) {
 	mapping.Content = append(mapping.Content,
-		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
+		stringYAMLNode(key),
 		val,
 	)
+}
+
+func stringYAMLNode(value string) *yaml.Node {
+	if !utf8.ValidString(value) {
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!binary", Value: base64.StdEncoding.EncodeToString([]byte(value))}
+	}
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value}
 }
 
 func appendYAMLScalar(mapping *yaml.Node, key string, val any) {
@@ -1535,7 +1548,7 @@ func anyToYAMLNode(v any) *yaml.Node {
 	case time.Time:
 		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!timestamp", Value: val.Format(time.RFC3339Nano)}
 	case string:
-		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: val}
+		return stringYAMLNode(val)
 	case bool:
 		if val {
 			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"}
@@ -1548,7 +1561,7 @@ func anyToYAMLNode(v any) *yaml.Node {
 	case []string:
 		seq := &yaml.Node{Kind: yaml.SequenceNode}
 		for _, s := range val {
-			seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s})
+			seq.Content = append(seq.Content, stringYAMLNode(s))
 		}
 		return seq
 	case []int:

@@ -62,14 +62,11 @@ if [[ $# -lt 2 ]]; then
 fi
 if [[ ${1:-} == --static ]]; then exit 0; fi
 [[ $# == 0 ]] || { echo 'usage: verify-deployment-selftest.sh [--static [script]]' >&2; exit 2; }
-for file in scripts/verify-deployment-selftest.sh scripts/release-tags.sh; do bash -n "$file"; done
+for file in scripts/verify-deployment-selftest.sh scripts/verify-nginx-r50.sh scripts/release-tags.sh; do bash -n "$file"; done
 base=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/subweb-selftest.XXXXXXXX")
 trap 'rm -rf -- "$base"' EXIT
 mkdir -p "$base/scripts" "$base/deploy"
 cp scripts/verify-deployment.sh scripts/verify-nginx-r50.sh "$base/scripts/"
-mkdir -p "$base/scripts/fixtures"
-cp -R scripts/fixtures/r50-nginx "$base/scripts/fixtures/"
-cp go.mod go.sum "$base/"
 cp compose.yaml "$base/"
 if [[ -f compose.dev.yaml ]]; then cp compose.dev.yaml "$base/"; fi
 cp -R deploy/nginx deploy/systemd "$base/deploy/"
@@ -86,6 +83,25 @@ for directive in 'keepalive_timeout 50s;' 'client_body_buffer_size 128k;' 'proxy
     exit 1
   fi
   grep -Fq "missing $directive" "$base/r50.log" || { echo 'R50 Nginx fixture failed at the wrong step' >&2; exit 1; }
+done
+# Check both the normalized static gate and the actual runtime probe.
+for setting in body buffering; do
+  if [[ $setting == body ]]; then
+    sed 's/client_body_buffer_size 128k;/client_body_buffer_size 8k; # client_body_buffer_size 128k;/' "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"
+    expected='POST probe failed'
+  else
+    sed 's/proxy_buffering on;/proxy_buffering off; # proxy_buffering on;/' "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"
+    expected='upstream was held by slow client'
+  fi
+  if (cd "$base" && bash scripts/verify-nginx-r50.sh) > "$base/negative.log" 2>&1; then
+    echo "commented $setting directive passed" >&2; exit 1
+  fi
+  grep -Fq 'missing ' "$base/negative.log" || { cat "$base/negative.log"; exit 1; }
+  if (cd "$base" && bash scripts/verify-nginx-r50.sh --runtime-only) > "$base/negative.log" 2>&1; then
+    echo "runtime $setting regression passed" >&2; exit 1
+  fi
+  grep -Fq "$expected" "$base/negative.log" || { cat "$base/negative.log"; exit 1; }
+  echo "Rejected static and runtime $setting regressions"
 done
 cp "$base/nginx.good" "$base/deploy/nginx/subweb.conf"
 # Reinstating the old body limit must fail at the oversized POST probe.

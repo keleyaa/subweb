@@ -23,7 +23,7 @@ func checkRenderBudget(ctx context.Context, value any) error {
 				return err
 			}
 		}
-		if nodes > 4_000_000 || size > 32<<20 || depth > 64 {
+		if nodes > 4_000_000 || size > maxRenderBytes || depth > 160 {
 			return ErrRenderLimit
 		}
 		if !v.IsValid() {
@@ -72,23 +72,69 @@ func checkRenderBudget(ctx context.Context, value any) error {
 	if err := walk(reflect.ValueOf(value), 0); err != nil {
 		return err
 	}
-	if size > 32<<20 {
+	if size > maxRenderBytes {
 		return ErrRenderLimit
 	}
 	return ctx.Err()
 }
 
 type renderWriter struct {
-	ctx context.Context
-	buf bytes.Buffer
+	ctx   context.Context
+	buf   bytes.Buffer
+	limit int
+	err   error
 }
 
-func (w *renderWriter) Write(p []byte) (int, error) {
+func (w *renderWriter) check(size int) error {
+	if w.err != nil {
+		return w.err
+	}
 	if err := w.ctx.Err(); err != nil {
+		w.err = err
+		return err
+	}
+	limit := w.limit
+	if limit <= 0 {
+		limit = maxRenderBytes
+	}
+	if size > limit-w.buf.Len() {
+		w.err = ErrRenderLimit
+		return w.err
+	}
+	return nil
+}
+func (w *renderWriter) Write(p []byte) (int, error) {
+	if err := w.check(len(p)); err != nil {
 		return 0, err
 	}
-	if len(p) > maxRenderBytes-w.buf.Len() {
-		return 0, ErrRenderLimit
-	}
 	return w.buf.Write(p)
+}
+func (w *renderWriter) WriteString(s string) (int, error) {
+	if err := w.check(len(s)); err != nil {
+		return 0, err
+	}
+	return w.buf.WriteString(s)
+}
+func (w *renderWriter) WriteByte(b byte) error {
+	if err := w.check(1); err != nil {
+		return err
+	}
+	return w.buf.WriteByte(b)
+}
+func (w *renderWriter) lines(lines []string, sep string) {
+	for i, s := range lines {
+		if i > 0 {
+			w.WriteString(sep)
+		}
+		w.WriteString(s)
+		if w.err != nil {
+			return
+		}
+	}
+}
+func (w *renderWriter) result() ([]byte, error) {
+	if err := w.check(0); err != nil {
+		return nil, err
+	}
+	return w.buf.Bytes(), nil
 }

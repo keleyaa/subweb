@@ -449,6 +449,7 @@ func installDBContext(ctx context.Context, dbPath string, r io.Reader, syncDir f
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return errors.New("database directory must be a non-symlink directory")
 	}
+	ownerInfo := info
 	pathLock, err := store.LockDatabasePath(dbPath, 0)
 	if err != nil {
 		return err
@@ -491,15 +492,17 @@ func installDBContext(ctx context.Context, dbPath string, r io.Reader, syncDir f
 			return fmt.Errorf("database is in use, stop all database writers before restoring: %w", err)
 		}
 		defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-			// A non-root operator may lack chown permission. Preserve ownership
-			// wherever the filesystem and current credentials permit it.
-			if err := os.Chown(tmpName, int(stat.Uid), int(stat.Gid)); err != nil && !errors.Is(err, syscall.EPERM) {
-				return err
-			}
-		}
+		ownerInfo = info
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	if stat, ok := ownerInfo.Sys().(*syscall.Stat_t); ok {
+		if err := preserveOwnership(int(stat.Uid), int(stat.Gid), func(uid, gid int) error { return os.Chown(tmpName, uid, gid) }); err != nil {
+			return err
+		}
+		if err := preserveOwnership(int(stat.Uid), int(stat.Gid), pathLock.Chown); err != nil {
+			return err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -583,4 +586,17 @@ func Healthcheck() error {
 		}
 	}
 	return nil
+}
+
+func preserveOwnership(uid, gid int, chown func(int, int) error) error {
+	if uid == os.Geteuid() && gid == os.Getegid() {
+		return nil
+	}
+	err := chown(uid, gid)
+	for _, allowed := range []error{syscall.EPERM, syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.ENOSYS, syscall.EINVAL} {
+		if errors.Is(err, allowed) {
+			return nil
+		}
+	}
+	return err
 }

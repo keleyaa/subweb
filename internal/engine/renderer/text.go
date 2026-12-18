@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"math"
 	"net/url"
 	"slices"
@@ -683,29 +684,62 @@ func asString(v any) string {
 	return fmt.Sprint(v)
 }
 
-func policyLines(plan ir.CompiledPlan, typeMap func(string) string, valid map[string]bool, extra func(g ir.ProxyGroup) []string) []string {
-	var lines []string
-	for _, g := range plan.Groups {
-		var members []string
+func writePolicies(w *renderWriter, plan ir.CompiledPlan, typeMap func(string) string, valid map[string]bool, extra func(g ir.ProxyGroup) []string) {
+	for i, g := range plan.Groups {
+		if w.check(0) != nil {
+			return
+		}
+		if i > 0 {
+			w.WriteByte('\n')
+		}
+		w.WriteString(cleanName(g.Name))
+		w.WriteString(" = ")
+		w.WriteString(typeMap(g.Type))
+		members := 0
 		for _, p := range g.Proxies {
+			var name string
 			if isRejectTarget(p) {
-				members = append(members, policyTarget(p, plan.Target))
+				name = policyTarget(p, plan.Target)
 			} else if isDirectTarget(p) {
-				members = append(members, "DIRECT")
+				name = "DIRECT"
 			} else if valid[p] {
-				members = append(members, cleanName(p))
+				name = cleanName(p)
+			} else {
+				continue
+			}
+			if w.check(0) != nil {
+				return
+			}
+			w.WriteString(", ")
+			w.WriteString(name)
+			members++
+		}
+		if members == 0 && !(plan.ProviderMode && len(plan.ProviderURLs) > 0 && g.UseProvider) {
+			w.WriteString(", REJECT")
+		}
+		if extra != nil {
+			for _, field := range extra(g) {
+				w.WriteString(", ")
+				w.WriteString(field)
 			}
 		}
-		if len(members) == 0 && !(plan.ProviderMode && len(plan.ProviderURLs) > 0 && g.UseProvider) {
-			members = []string{"REJECT"}
-		}
-		fields := append([]string{typeMap(g.Type)}, members...)
-		if extra != nil {
-			fields = append(fields, extra(g)...)
-		}
-		lines = append(lines, cleanName(g.Name)+" = "+strings.Join(fields, ", "))
 	}
-	return lines
+}
+
+func writeProxyLines(w *renderWriter, nodes []ir.ProxyNode, line func(ir.ProxyNode) (string, bool)) {
+	first := true
+	for _, n := range nodes {
+		if w.check(0) != nil {
+			return
+		}
+		if text, ok := line(n); ok {
+			if !first {
+				w.WriteByte('\n')
+			}
+			first = false
+			w.WriteString(text)
+		}
+	}
 }
 
 func validNames(plan ir.CompiledPlan, okFn func(ir.ProxyNode) bool) map[string]bool {
@@ -724,50 +758,62 @@ func validNames(plan ir.CompiledPlan, okFn func(ir.ProxyNode) bool) map[string]b
 var privateLANIPv6CIDRs = []string{"fc00::/7", "fe80::/10", "::1/128"}
 var privateLANIPv4CIDRs = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "100.64.0.0/10"}
 
-func surgeRules(plan ir.CompiledPlan, ruleSetURL func(ir.RemoteRuleSet) string) []string {
-	var out []string
-	for _, r := range plan.Rules {
-		tgt := policyTarget(r.Target, plan.Target)
-		rt := strings.ToUpper(r.Type)
-		switch rt {
-		case "MATCH", "FINAL":
-			out = append(out, "FINAL,"+tgt)
-		case "RULE-SET":
-			for _, rs := range plan.RemoteRuleSets {
-				if rs.Tag == r.Payload {
-					if u := ruleSetURL(rs); u != "" {
-						out = append(out, "RULE-SET,"+u+","+tgt)
+func surgeRules(plan ir.CompiledPlan, ruleSetURL func(ir.RemoteRuleSet) string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, r := range plan.Rules {
+			tgt := policyTarget(r.Target, plan.Target)
+			rt := strings.ToUpper(r.Type)
+			switch rt {
+			case "MATCH", "FINAL":
+				if !yield("FINAL," + tgt) {
+					return
+				}
+			case "RULE-SET":
+				for _, rs := range plan.RemoteRuleSets {
+					if rs.Tag == r.Payload {
+						if u := ruleSetURL(rs); u != "" {
+							if !yield("RULE-SET," + u + "," + tgt) {
+								return
+							}
+						}
 					}
 				}
-			}
-		case "GEOIP":
-			p := strings.ToUpper(strings.TrimSpace(r.Payload))
-			if p == "LAN" || p == "PRIVATE" {
-				for _, cidr := range privateLANIPv4CIDRs {
-					out = append(out, "IP-CIDR,"+cidr+","+tgt+",no-resolve")
+			case "GEOIP":
+				p := strings.ToUpper(strings.TrimSpace(r.Payload))
+				if p == "LAN" || p == "PRIVATE" {
+					for _, cidr := range privateLANIPv4CIDRs {
+						if !yield("IP-CIDR," + cidr + "," + tgt + ",no-resolve") {
+							return
+						}
+					}
+					for _, cidr := range privateLANIPv6CIDRs {
+						if !yield("IP-CIDR6," + cidr + "," + tgt + ",no-resolve") {
+							return
+						}
+					}
+				} else {
+					line := "GEOIP," + p + "," + tgt
+					if r.NoResolve {
+						line += ",no-resolve"
+					}
+					if !yield(line) {
+						return
+					}
 				}
-				for _, cidr := range privateLANIPv6CIDRs {
-					out = append(out, "IP-CIDR6,"+cidr+","+tgt+",no-resolve")
+			default:
+				if rt == "DST-PORT" {
+					rt = "DEST-PORT"
 				}
-			} else {
-				line := "GEOIP," + p + "," + tgt
-				if r.NoResolve {
+				line := rt + "," + r.Payload + "," + tgt
+				if r.NoResolve && strings.HasPrefix(rt, "IP-CIDR") {
 					line += ",no-resolve"
 				}
-				out = append(out, line)
+				if !yield(line) {
+					return
+				}
 			}
-		default:
-			if rt == "DST-PORT" {
-				rt = "DEST-PORT"
-			}
-			line := rt + "," + r.Payload + "," + tgt
-			if r.NoResolve && strings.HasPrefix(rt, "IP-CIDR") {
-				line += ",no-resolve"
-			}
-			out = append(out, line)
 		}
 	}
-	return out
 }
 
 func renderSurgeFamily(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
@@ -779,21 +825,23 @@ func renderSurgeFamilyContext(ctx context.Context, plan ir.CompiledPlan, opts ir
 		return nil, err
 	}
 	target := plan.Target
-	var proxyLines []string
 	okNodes := map[string]bool{}
 	for _, n := range plan.Nodes {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if l, ok := surgeProxyLine(n, target); ok {
-			proxyLines = append(proxyLines, l)
+		if _, ok := surgeProxyLine(n, target); ok {
 			okNodes[n.Name] = true
 		}
 	}
-	var sb strings.Builder
+	sb := renderWriter{ctx: ctx}
+	if !opts.NodeListOnly {
+		sb.WriteString(header(plan, "Surge"))
+	}
 	if opts.NodeListOnly {
-		sb.WriteString(strings.Join(proxyLines, "\n") + "\n")
-		return []byte(sb.String()), nil
+		writeProxyLines(&sb, plan.Nodes, func(n ir.ProxyNode) (string, bool) { return surgeProxyLine(n, target) })
+		sb.WriteByte('\n')
+		return sb.result()
 	}
 	sb.WriteString("[General]\nloglevel = notify\nipv6 = true\nskip-proxy = 127.0.0.1, 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, localhost, *.local\n")
 	dns, err := textBootstrapDNS(plan, opts)
@@ -807,7 +855,9 @@ func renderSurgeFamilyContext(ctx context.Context, plan ir.CompiledPlan, opts ir
 			sb.WriteString("encrypted-dns-server = " + strings.Join(enc, ", ") + "\n")
 		}
 	}
-	sb.WriteString("\n[Proxy]\nDIRECT = direct\n" + strings.Join(proxyLines, "\n") + "\n\n[Proxy Group]\n")
+	sb.WriteString("\n[Proxy]\nDIRECT = direct\n")
+	writeProxyLines(&sb, plan.Nodes, func(n ir.ProxyNode) (string, bool) { return surgeProxyLine(n, target) })
+	sb.WriteString("\n\n[Proxy Group]\n")
 	valid := map[string]bool{}
 	for k := range okNodes {
 		valid[k] = true
@@ -829,7 +879,7 @@ func renderSurgeFamilyContext(ctx context.Context, plan ir.CompiledPlan, opts ir
 		}
 		return "select"
 	}
-	sb.WriteString(strings.Join(policyLines(plan, tm, valid, func(g ir.ProxyGroup) []string {
+	writePolicies(&sb, plan, tm, valid, func(g ir.ProxyGroup) []string {
 		var extra []string
 		if plan.ProviderMode && len(plan.ProviderURLs) > 0 && target == ir.TargetSurge6 && g.UseProvider {
 			extra = append(extra, "policy-path="+plan.ProviderURLs[0])
@@ -845,10 +895,16 @@ func renderSurgeFamilyContext(ctx context.Context, plan ir.CompiledPlan, opts ir
 			}
 		}
 		return extra
-	}), "\n"))
+	})
 	sb.WriteString("\n\n[Rule]\n")
-	sb.WriteString(strings.Join(surgeRules(plan, func(rs ir.RemoteRuleSet) string { return rs.SurgeURL }), "\n") + "\n")
-	return []byte(header(plan, "Surge") + sb.String()), nil
+	for line := range surgeRules(plan, func(rs ir.RemoteRuleSet) string { return rs.SurgeURL }) {
+		if sb.check(0) != nil {
+			break
+		}
+		sb.WriteString(line)
+		sb.WriteByte('\n')
+	}
+	return sb.result()
 }
 
 func header(plan ir.CompiledPlan, client string) string {
@@ -1015,19 +1071,20 @@ func renderLoonContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conver
 	if err := validateTextCertificatePins(plan.Nodes, plan.Target); err != nil {
 		return nil, err
 	}
-	var proxyLines []string
 	valid := map[string]bool{}
 	for _, n := range plan.Nodes {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if l, ok := loonProxyLine(n); ok {
-			proxyLines = append(proxyLines, l)
+		if _, ok := loonProxyLine(n); ok {
 			valid[n.Name] = true
 		}
 	}
 	if opts.NodeListOnly {
-		return []byte(strings.Join(proxyLines, "\n") + "\n"), nil
+		sb := renderWriter{ctx: ctx}
+		writeProxyLines(&sb, plan.Nodes, loonProxyLine)
+		sb.WriteByte('\n')
+		return sb.result()
 	}
 	for _, g := range plan.Groups {
 		if err := ctx.Err(); err != nil {
@@ -1035,7 +1092,7 @@ func renderLoonContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conver
 		}
 		valid[g.Name] = true
 	}
-	var sb strings.Builder
+	sb := renderWriter{ctx: ctx}
 	sb.WriteString("[General]\nip-mode = dual\nskip-proxy = 192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,localhost,*.local\n")
 	dns, err := textBootstrapDNS(plan, opts)
 	if err != nil {
@@ -1064,8 +1121,10 @@ func renderLoonContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conver
 			sb.WriteString("doh3-server = " + strings.Join(doh3, ",") + "\n")
 		}
 	}
-	sb.WriteString("\n[Proxy]\n" + strings.Join(proxyLines, "\n") + "\n\n[Proxy Group]\n")
-	sb.WriteString(strings.Join(policyLines(plan, func(t string) string {
+	sb.WriteString("\n[Proxy]\n")
+	writeProxyLines(&sb, plan.Nodes, loonProxyLine)
+	sb.WriteString("\n\n[Proxy Group]\n")
+	writePolicies(&sb, plan, func(t string) string {
 		if t == "url-test" || t == "fallback" {
 			return t
 		}
@@ -1079,7 +1138,7 @@ func renderLoonContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conver
 			return []string{"url=" + firstStr(g.URL, defaultHealthCheckURL), "interval=" + strconv.Itoa(interval)}
 		}
 		return nil
-	}), "\n"))
+	})
 	sb.WriteString("\n\n[Remote Rule]\n")
 	for _, r := range plan.Rules {
 		if err := ctx.Err(); err != nil {
@@ -1097,10 +1156,14 @@ func renderLoonContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conver
 		}
 	}
 	sb.WriteString("\n[Rule]\n")
-	for _, l := range surgeRules(plan, func(ir.RemoteRuleSet) string { return "" }) {
-		sb.WriteString(l + "\n")
+	for l := range surgeRules(plan, func(ir.RemoteRuleSet) string { return "" }) {
+		if sb.check(0) != nil {
+			break
+		}
+		sb.WriteString(l)
+		sb.WriteByte('\n')
 	}
-	return []byte(sb.String()), nil
+	return sb.result()
 }
 
 // ---------- Quantumult X ----------
@@ -1184,19 +1247,20 @@ func renderQuanXContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conve
 	if err := validateTextCertificatePins(plan.Nodes, plan.Target); err != nil {
 		return nil, err
 	}
-	var lines []string
 	valid := map[string]bool{}
 	for _, n := range plan.Nodes {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if l, ok := quanxProxyLine(n); ok {
-			lines = append(lines, l)
+		if _, ok := quanxProxyLine(n); ok {
 			valid[n.Name] = true
 		}
 	}
 	if opts.NodeListOnly {
-		return []byte(strings.Join(lines, "\n") + "\n"), nil
+		sb := renderWriter{ctx: ctx}
+		writeProxyLines(&sb, plan.Nodes, quanxProxyLine)
+		sb.WriteByte('\n')
+		return sb.result()
 	}
 	for _, g := range plan.Groups {
 		if err := ctx.Err(); err != nil {
@@ -1204,7 +1268,7 @@ func renderQuanXContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conve
 		}
 		valid[g.Name] = true
 	}
-	var sb strings.Builder
+	sb := renderWriter{ctx: ctx}
 	sb.WriteString("[general]\nexcluded_routes=192.168.0.0/16, 172.16.0.0/12, 10.0.0.0/8\n\n[dns]\n")
 	dns, err := textBootstrapDNS(plan, opts)
 	if err != nil {
@@ -1227,73 +1291,106 @@ func renderQuanXContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conve
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		var members []string
-		for _, p := range g.Proxies {
-			if isRejectTarget(p) {
-				members = append(members, policyTarget(p, plan.Target))
-			} else if isDirectTarget(p) {
-				members = append(members, "direct")
-			} else if valid[p] {
-				members = append(members, cleanName(p))
-			}
-		}
-		if len(members) == 0 {
-			members = []string{"reject"}
-		}
 		kind := "static"
 		if g.Type == "url-test" || g.Type == "load-balance" {
 			kind = "url-latency-benchmark"
 		} else if g.Type == "fallback" {
 			kind = "available"
 		}
-		sb.WriteString(kind + "=" + cleanName(g.Name) + ", " + strings.Join(members, ", ") + "\n")
-	}
-	sb.WriteString("\n[server_local]\n" + strings.Join(lines, "\n") + "\n\n[filter_remote]\n")
-	var local []string
-	for _, r := range plan.Rules {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		tgt := policyTarget(r.Target, plan.Target)
-		if isDirectTarget(r.Target) {
-			tgt = "direct"
-		} else if !isRejectTarget(r.Target) {
-			tgt = cleanName(tgt)
-		}
-		t := strings.ToUpper(r.Type)
-		switch t {
-		case "RULE-SET":
-			for _, rs := range plan.RemoteRuleSets {
-				if err := ctx.Err(); err != nil {
-					return nil, err
-				}
-				if rs.Tag == r.Payload && rs.SurgeURL != "" {
-					sb.WriteString(rs.SurgeURL + ", tag=" + cleanName(rs.Tag) + ", force-policy=" + tgt + ", enabled=true\n")
-				}
+		sb.WriteString(kind + "=" + cleanName(g.Name) + ", ")
+		members := 0
+		for _, p := range g.Proxies {
+			if sb.check(0) != nil {
+				return sb.result()
 			}
-		case "MATCH", "FINAL":
-			local = append(local, "final, "+tgt)
-		case "GEOIP":
-			p := strings.ToUpper(strings.TrimSpace(r.Payload))
-			if p == "LAN" || p == "PRIVATE" {
-				for _, cidr := range privateLANIPv4CIDRs {
-					local = append(local, "ip-cidr, "+cidr+", "+tgt)
-				}
-				for _, cidr := range privateLANIPv6CIDRs {
-					local = append(local, "ip6-cidr, "+cidr+", "+tgt)
-				}
+			var member string
+			if isRejectTarget(p) {
+				member = policyTarget(p, plan.Target)
+			} else if isDirectTarget(p) {
+				member = "direct"
+			} else if valid[p] {
+				member = cleanName(p)
 			} else {
-				local = append(local, "geoip, "+p+", "+tgt)
+				continue
 			}
-		default:
-			kind := map[string]string{"DOMAIN": "host", "DOMAIN-SUFFIX": "host-suffix", "DOMAIN-KEYWORD": "host-keyword", "IP-CIDR": "ip-cidr", "IP-CIDR6": "ip6-cidr"}[t]
-			if kind != "" {
-				local = append(local, kind+", "+r.Payload+", "+tgt)
+			if members > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(member)
+			members++
+		}
+		if members == 0 {
+			sb.WriteString("reject")
+		}
+		sb.WriteByte('\n')
+	}
+	sb.WriteString("\n[server_local]\n")
+	writeProxyLines(&sb, plan.Nodes, quanxProxyLine)
+	sb.WriteString("\n\n[filter_remote]\n")
+	localStart := 0
+	for pass := 0; pass < 2; pass++ {
+		if pass == 1 {
+			sb.WriteString("\n[filter_local]\n")
+			localStart = sb.buf.Len()
+		}
+		for _, r := range plan.Rules {
+			if sb.check(0) != nil {
+				return sb.result()
+			}
+			if (strings.EqualFold(r.Type, "RULE-SET")) != (pass == 0) {
+				continue
+			}
+			if err := sb.check(0); err != nil {
+				return nil, err
+			}
+			tgt := policyTarget(r.Target, plan.Target)
+			if isDirectTarget(r.Target) {
+				tgt = "direct"
+			} else if !isRejectTarget(r.Target) {
+				tgt = cleanName(tgt)
+			}
+			t := strings.ToUpper(r.Type)
+			switch t {
+			case "RULE-SET":
+				for _, rs := range plan.RemoteRuleSets {
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+					if rs.Tag == r.Payload && rs.SurgeURL != "" {
+						sb.WriteString(rs.SurgeURL + ", tag=" + cleanName(rs.Tag) + ", force-policy=" + tgt + ", enabled=true\n")
+					}
+				}
+			case "MATCH", "FINAL":
+				sb.WriteString("final, " + tgt)
+				sb.WriteByte('\n')
+			case "GEOIP":
+				p := strings.ToUpper(strings.TrimSpace(r.Payload))
+				if p == "LAN" || p == "PRIVATE" {
+					for _, cidr := range privateLANIPv4CIDRs {
+						sb.WriteString("ip-cidr, " + cidr + ", " + tgt)
+						sb.WriteByte('\n')
+					}
+					for _, cidr := range privateLANIPv6CIDRs {
+						sb.WriteString("ip6-cidr, " + cidr + ", " + tgt)
+						sb.WriteByte('\n')
+					}
+				} else {
+					sb.WriteString("geoip, " + p + ", " + tgt)
+					sb.WriteByte('\n')
+				}
+			default:
+				kind := map[string]string{"DOMAIN": "host", "DOMAIN-SUFFIX": "host-suffix", "DOMAIN-KEYWORD": "host-keyword", "IP-CIDR": "ip-cidr", "IP-CIDR6": "ip6-cidr"}[t]
+				if kind != "" {
+					sb.WriteString(kind + ", " + r.Payload + ", " + tgt)
+					sb.WriteByte('\n')
+				}
 			}
 		}
 	}
-	sb.WriteString("\n[filter_local]\n" + strings.Join(local, "\n") + "\n")
-	return []byte(sb.String()), nil
+	if sb.buf.Len() == localStart {
+		sb.WriteByte('\n')
+	}
+	return sb.result()
 }
 
 // ---------- Quantumult (legacy) & URI lists ----------
@@ -1316,7 +1413,8 @@ func renderURIListContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Con
 	if err := validateTextCertificatePins(plan.Nodes, plan.Target); err != nil {
 		return nil, err
 	}
-	var lines []string
+	raw := renderWriter{ctx: ctx, limit: (maxRenderBytes / 4) * 3}
+	add := func(s string) { raw.WriteString(s); raw.WriteByte('\n') }
 	if plan.Target == ir.TargetShadowrocket && plan.Meta.HasTrafficInfo {
 		status := fmt.Sprintf("STATUS=🚀↑:0GB,↓:%.2fGB,TOT:%.2fGB", float64(plan.Meta.UsedBytes)/1e9, float64(plan.Meta.TotalBytes)/1e9)
 		if plan.Meta.ExpireUnix > 0 {
@@ -1325,7 +1423,7 @@ func renderURIListContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Con
 			}
 			status += "💡Expires:" + time.Unix(plan.Meta.ExpireUnix, 0).In(expiryLocation).Format(time.DateOnly)
 		}
-		lines = append(lines, status)
+		add(status)
 		title := strings.TrimSpace(strings.Map(func(r rune) rune {
 			if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
 				return ' '
@@ -1333,11 +1431,11 @@ func renderURIListContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Con
 			return r
 		}, plan.Meta.ProfileTitle))
 		if title != "" {
-			lines = append(lines, "REMARKS="+title)
+			add("REMARKS=" + title)
 		}
 	}
 	for _, n := range plan.Nodes {
-		if err := ctx.Err(); err != nil {
+		if err := raw.check(0); err != nil {
 			return nil, err
 		}
 		if !ir.ValidShareServer(n.Server) {
@@ -1353,15 +1451,29 @@ func renderURIListContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Con
 			return nil, fmt.Errorf("%w: share links cannot preserve %s transport", ErrNodeIncompatible, n.TLS.Camouflage.Kind)
 		}
 		if u, ok := EncodeShareURI(n); ok {
-			lines = append(lines, u)
+			add(u)
 		}
 	}
-	body := strings.Join(lines, "\n") + "\n"
-	return []byte(base64.StdEncoding.EncodeToString([]byte(body))), nil
+	if raw.buf.Len() == 0 {
+		raw.WriteByte('\n')
+	}
+	if err := raw.check(0); err != nil {
+		return nil, err
+	}
+	body := make([]byte, base64.StdEncoding.EncodedLen(raw.buf.Len()))
+	base64.StdEncoding.Encode(body, raw.buf.Bytes())
+	return body, nil
 }
 
 // EncodeShareURI renders a node as a portable share link.
 func EncodeShareURI(n ir.ProxyNode) (string, bool) {
+	if n.CheckFieldLimits() != nil || checkRenderBudget(context.Background(), n) != nil {
+		return "", false
+	}
+	// Bound all scalar material before per-node JSON and URL escaping.
+	if scalarNodeBytes(n) > 1<<20 {
+		return "", false
+	}
 	if !ir.ValidShareServer(n.Server) || ir.TransportIncompatibility(ir.TargetMixed, n) != "" || ir.PreservationIncompatibility(ir.TargetMixed, n) != "" {
 		return "", false
 	}
@@ -1609,4 +1721,14 @@ func EncodeShareURI(n ir.ProxyNode) (string, bool) {
 		return finish(scheme, ui), true
 	}
 	return "", false
+}
+
+func scalarNodeBytes(n ir.ProxyNode) int {
+	// Field collections are already bounded. The shared walker limits scalar bytes.
+	w := renderWriter{ctx: context.Background(), limit: 1 << 20}
+	enc := json.NewEncoder(&w)
+	if enc.Encode(n) != nil {
+		return 1<<20 + 1
+	}
+	return w.buf.Len()
 }

@@ -59,23 +59,27 @@ type Server struct {
 	verifier Verifier
 	log      *slog.Logger
 
-	hasher           *ratelimit.IPHasher
-	convLimit        *ratelimit.Limiter
-	convLimitNet     *ratelimit.Limiter
-	managedLimNet    *ratelimit.Limiter
-	managedReadSlots chan struct{}
-	shortCreate      *ratelimit.Limiter
-	shortDaily       *ratelimit.Limiter
-	shortVerify      *ratelimit.Limiter
-	shortVerifyNet   *ratelimit.Limiter
-	verifyRate       *ratelimit.Limiter
-	verifySlots      chan struct{}
-	shortRes         *ratelimit.Limiter
-	shortCreateNet   *ratelimit.Limiter
-	shortResNet      *ratelimit.Limiter
-	managedLim       *ratelimit.Limiter
-	convGate         *ratelimit.InFlightGate
-	managedFirst     managedFirstCache
+	hasher                 *ratelimit.IPHasher
+	convLimit              *ratelimit.Limiter
+	convLimitNet           *ratelimit.Limiter
+	managedLimNet          *ratelimit.Limiter
+	managedReadSlots       chan struct{}
+	managedAdminReadSlots  chan struct{}
+	managedDeleteReadSlots chan struct{}
+	managedReadGate        *ratelimit.InFlightGate
+	managedDeleteReadGate  *ratelimit.InFlightGate
+	shortCreate            *ratelimit.Limiter
+	shortDaily             *ratelimit.Limiter
+	shortVerify            *ratelimit.Limiter
+	shortVerifyNet         *ratelimit.Limiter
+	verifyRate             *ratelimit.Limiter
+	verifySlots            chan struct{}
+	shortRes               *ratelimit.Limiter
+	shortCreateNet         *ratelimit.Limiter
+	shortResNet            *ratelimit.Limiter
+	managedLim             *ratelimit.Limiter
+	convGate               *ratelimit.InFlightGate
+	managedFirst           managedFirstCache
 }
 
 func New(d Deps) *Server {
@@ -92,6 +96,10 @@ func New(d Deps) *Server {
 	s.convLimitNet = ratelimit.NewLimiter(2*c.ConversionRateLimit, c.ConversionRateWindow, c.ConversionRateMaxKeys)
 	s.managedLimNet = ratelimit.NewLimiter(60, time.Minute, 0)
 	s.managedReadSlots = make(chan struct{}, 8)
+	s.managedAdminReadSlots = make(chan struct{}, 8)
+	s.managedDeleteReadSlots = make(chan struct{}, 8)
+	s.managedReadGate = ratelimit.NewInFlightGate(8, 2)
+	s.managedDeleteReadGate = ratelimit.NewInFlightGate(8, 2)
 	s.shortCreate = ratelimit.NewLimiter(c.ShortLinkCreateLimit, c.ShortLinkCreateWindow, 0)
 	s.shortDaily = ratelimit.NewLimiter(c.ShortLinkDailyLimit, c.ShortLinkDailyWindow, c.ShortLinkDailyMaxKeys)
 	// Bound third-party validation independently from the creation quota.
@@ -1057,14 +1065,7 @@ func (s *Server) handleManagedAPI(w http.ResponseWriter, r *http.Request) {
 		// JSON can expand a single byte into a six-byte Unicode escape.
 		maxBodyBytes += 6 * maxQueryBytes
 	}
-	select {
-	case s.managedReadSlots <- struct{}{}:
-		defer func() { <-s.managedReadSlots }()
-	default:
-		rejectUnreadBody(w, r, http.StatusServiceUnavailable, "busy", "request reader busy")
-		return
-	}
-	if !s.readJSON(w, r, &body, maxBodyBytes, 5*time.Second) {
+	if !s.readManagedJSON(w, r, &body, maxBodyBytes, sub == "links" && r.Method == http.MethodPost) {
 		return
 	}
 	if int64(len(body.Query)) > maxQueryBytes {
@@ -1308,4 +1309,35 @@ func writeStoreLookupError(w http.ResponseWriter, err error) {
 		return
 	}
 	writeErr(w, http.StatusServiceUnavailable, "store_unavailable", "store unavailable")
+}
+
+// Limit only request decoding. Conversion and database work never retain a slot.
+func (s *Server) readManagedJSON(w http.ResponseWriter, r *http.Request, body any, maxBytes int64, admin bool) bool {
+	slots := s.managedReadSlots
+	var release func()
+	if admin {
+		slots = s.managedAdminReadSlots
+	} else {
+		gate := s.managedReadGate
+		if r.Method == http.MethodDelete {
+			slots = s.managedDeleteReadSlots
+			gate = s.managedDeleteReadGate
+		}
+		release, _ = gate.TryAcquireWithNetwork(s.clientKey(r), s.clientNetworkKey(r))
+		if release == nil {
+			w.Header().Set("Retry-After", "5")
+			rejectUnreadBody(w, r, http.StatusServiceUnavailable, "busy", "request reader busy")
+			return false
+		}
+		defer release()
+	}
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	default:
+		w.Header().Set("Retry-After", "5")
+		rejectUnreadBody(w, r, http.StatusServiceUnavailable, "busy", "request reader busy")
+		return false
+	}
+	return s.readJSON(w, r, body, maxBytes, 5*time.Second)
 }

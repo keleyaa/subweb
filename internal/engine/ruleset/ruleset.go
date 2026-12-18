@@ -34,6 +34,8 @@ const (
 	maxGroupMemberBytes = 32 << 20
 	// Limit work even if no selector matches. Provider mode still compiles
 	// expressions for validation, but does not evaluate them against nodes.
+	// This structural selector cap includes repeated patterns. The shared regex
+	// budget additionally limits unique compilations to 2048 per conversion.
 	maxGroupPatterns    = 16384
 	maxGroupRegexChecks = 4_000_000
 	// MaxRuleListBytes bounds the download size of one remote ruleset.
@@ -521,6 +523,12 @@ func (c *Compiler) compileINI(ctx context.Context, opts ir.ConversionOptions, na
 				}
 				re, err := budget.Compile(ctx, m)
 				if err != nil {
+					if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+						return Result{}, err
+					}
+					if errors.Is(err, regexbudget.ErrLimit) {
+						return Result{}, Error{Status: http.StatusBadRequest, Code: "config_invalid", Detail: "group regex budget exceeded"}
+					}
 					return Result{}, Error{Status: http.StatusBadRequest, Code: "config_invalid", Detail: "invalid group regex"}
 				}
 				re.MatchTimeout = regexbudget.MatchTimeout

@@ -101,7 +101,10 @@ https_listener() {
     }
   '
 }
-if [[ $# == 1 && $1 == --check-listener ]]; then
+if [[ $# == 1 && $1 == --nginx-directives ]]; then
+  nginx_directives
+  exit
+elif [[ $# == 1 && $1 == --check-listener ]]; then
   # A parser can emit a valid listener before detecting broken structure
   # at EOF. Validate the entire stream before publishing any result.
   directives=$(nginx_directives) || exit 1

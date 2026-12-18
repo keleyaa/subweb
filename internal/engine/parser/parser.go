@@ -180,12 +180,8 @@ func ParseSubscriptionContext(ctx context.Context, body []byte, meta ir.SourceMe
 
 	// 3. Mihomo / Clash YAML detection (always enforces yaml.Node AST safety check first!).
 	if looksLikeYAMLConfig(ctx, text) {
-		rootNode, err := subscriptionYAML(ctx, body, cleaned)
-		if err != nil {
-			return ir.Profile{}, err
-		}
-		if hasMihomoRootKeys(rootNode) {
-			return parseMihomoYAML(ctx, rootNode, outMeta)
+		if p, err := parseMihomoSubscription(ctx, body, cleaned, outMeta); err != ErrUnrecognizedFormat {
+			return p, err
 		}
 	}
 

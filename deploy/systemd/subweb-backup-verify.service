@@ -4,6 +4,7 @@ Requires=subweb-backup.service
 After=subweb-backup.service
 
 [Service]
+KillMode=mixed
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=read-only

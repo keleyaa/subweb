@@ -34,7 +34,7 @@
    )
    ```
 
-   压缩包顶层包含 `subweb`、`compose.yaml`、`.env.example`、`LICENSE` 和离线 `README.md`。四份手册为 `docs/architecture.md`、`docs/configuration.md`、`docs/deployment.md` 和 `docs/operations.md`。部署文件包括镜像摘要 `deploy/images.env`、Nginx 模板目录 `deploy/nginx` 和单元目录 `deploy/systemd`。随包脚本为 `scripts/verify-deployment.sh`、`scripts/verify-deployment-selftest.sh` 和 `scripts/release-tags.sh`。将命令中的版本和架构替换为下载的文件名，架构为 `amd64` 或 `arm64`。
+   压缩包顶层包含 `subweb`、`compose.yaml`、`.env.example`、`LICENSE` 和离线 `README.md`。四份手册为 `docs/architecture.md`、`docs/configuration.md`、`docs/deployment.md` 和 `docs/operations.md`。部署文件包括镜像摘要 `deploy/images.env`、Nginx 模板目录 `deploy/nginx` 和单元目录 `deploy/systemd`。随包脚本为 `scripts/verify-deployment.sh`、`scripts/verify-deployment-selftest.sh`、`scripts/verify-nginx-r50.sh` 和 `scripts/release-tags.sh`。将命令中的版本和架构替换为下载的文件名，架构为 `amd64` 或 `arm64`。
 
 2. **生成配置**。进入新目录。若还没有可识别的 Compose 网桥，显式留空受信代理，仅启动回环服务。输入实际域名，按需开启短链或托管。确认后生成权限为 `0600` 的 `.env`。生成前不要把示例文件当作正式配置复制进去。
 
@@ -82,7 +82,7 @@
    bash scripts/verify-deployment.sh --check-listener < deploy/nginx/subweb.conf
    ```
 
-   在具备 Docker、Compose、OpenSSL、curl 和 Linux `systemd-analyze` 的隔离环境中运行 `bash scripts/verify-deployment.sh`。脚本使用临时证书、回环端口和固定摘要的 Nginx 镜像，首次运行可能下载镜像。测试容器中没有上游服务，已知主机返回 502、未知主机关闭连接才符合预期。线上已知域名返回 502 仍属故障。
+   在具备 Docker、Compose、OpenSSL、curl 和 Linux `systemd-analyze` 的隔离环境中运行 `bash scripts/verify-deployment.sh`。脚本使用临时证书、回环端口和固定摘要的 Nginx 镜像，首次运行可能下载镜像。主机隔离检查中，上游关闭时已知主机返回 502、未知主机关闭连接才符合预期。随后在独立容器内启动纯 Nginx 本地模拟上游，验证响应头、请求缓冲和慢客户端释放。整个部署验收无需 Go 工具链或源码模块文件。线上已知域名返回 502 仍属故障。
 
    脚本还会针对发行模板的默认请求体上限，向临时环境的 `/managed-api/links` 提交合成 JSON。112 KiB 和 128 KiB 应被转发，128 KiB 加 1 字节必须由 Nginx 返回 413，且新日志必须显示 `upstream_status=-`。对于调高上限的站点，请保留发行模板用于默认门禁，另行按实际限额检查站点副本。
 

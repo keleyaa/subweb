@@ -64,6 +64,9 @@ func RenderContext(ctx context.Context, source *ir.CompiledPlan, opts ir.Convers
 	if err := checkRenderBudget(ctx, source); err != nil {
 		return nil, "", err
 	}
+	if err := ir.CheckNodeExtras(source.Nodes); err != nil {
+		return nil, "", ErrRenderLimit
+	}
 	for _, n := range source.Nodes {
 		if err := n.CheckFieldLimits(); err != nil {
 			return nil, "", err

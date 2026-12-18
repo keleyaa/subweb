@@ -5,6 +5,7 @@ Wants=network-online.target
 After=docker.service network-online.target
 
 [Service]
+KillMode=mixed
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=read-only

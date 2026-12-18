@@ -71,7 +71,7 @@ func TestR41ReleaseMutations(t *testing.T) {
 		`> "$bundle_dir/README.md"`, `tar -C "$bundle_dir" -czf "$archive" .`,
 		`tar -tzf "$archive" | grep -Fx './LICENSE'`, `tar -tzf "$archive" | grep -Fx './scripts/verify-deployment.sh'`,
 		`tar -xOzf "$archive" ./LICENSE | cmp - LICENSE`, `tar -xzf "$archive" -C "$check_dir" ./scripts`,
-		`for script in scripts/{verify-deployment.sh,verify-deployment-selftest.sh,release-tags.sh}; do`,
+		`for script in scripts/{verify-deployment.sh,verify-deployment-selftest.sh,verify-nginx-r50.sh,release-tags.sh}; do`,
 		`test -x "$check_dir/$script"`, `cmp "$script" "$check_dir/$script"`,
 	} {
 		t.Run("workflow/"+item, func(t *testing.T) {
@@ -86,7 +86,7 @@ func TestR41ReleaseMutations(t *testing.T) {
 			t.Errorf("unlisted file passed: %s", extra)
 		}
 	}
-	for _, path := range []string{"subweb", "compose.yaml", ".env.example", "README.md", "LICENSE", "deploy/images.env", "deploy/nginx", "deploy/systemd", "docs/architecture.md", "docs/configuration.md", "docs/deployment.md", "docs/operations.md", "scripts/verify-deployment.sh", "scripts/verify-deployment-selftest.sh", "scripts/release-tags.sh"} {
+	for _, path := range []string{"subweb", "compose.yaml", ".env.example", "README.md", "LICENSE", "deploy/images.env", "deploy/nginx", "deploy/systemd", "docs/architecture.md", "docs/configuration.md", "docs/deployment.md", "docs/operations.md", "scripts/verify-deployment.sh", "scripts/verify-deployment-selftest.sh", "scripts/verify-nginx-r50.sh", "scripts/release-tags.sh"} {
 		t.Run("manual/"+path, func(t *testing.T) {
 			broken := strings.Replace(m, "`"+path+"`", "", 1)
 			if m == broken || releaseScripts40(w, broken) {

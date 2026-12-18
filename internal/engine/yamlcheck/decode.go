@@ -12,7 +12,10 @@ import (
 var ErrComplexity = errors.New("invalid YAML: expansion too complex")
 var ErrValue = errors.New("invalid YAML: unsupported value")
 
-type Limits struct{ MaxExpandedNodes, MaxExpandedBytes, MaxDepth int }
+type Limits struct {
+	MaxExpandedNodes, MaxExpandedBytes, MaxDepth                  int
+	MaxExpandedContainers, MaxAliasExpansions, MaxAliasContainers int
+}
 
 func (l Limits) defaults() Limits {
 	if l.MaxExpandedNodes <= 0 {
@@ -21,6 +24,15 @@ func (l Limits) defaults() Limits {
 	if l.MaxExpandedBytes <= 0 {
 		l.MaxExpandedBytes = 16 << 20
 	}
+	if l.MaxExpandedContainers <= 0 {
+		l.MaxExpandedContainers = 25000
+	}
+	if l.MaxAliasExpansions <= 0 {
+		l.MaxAliasExpansions = 16000
+	}
+	if l.MaxAliasContainers <= 0 {
+		l.MaxAliasContainers = 4000
+	}
 	if l.MaxDepth <= 0 {
 		l.MaxDepth = 64
 	}
@@ -28,12 +40,13 @@ func (l Limits) defaults() Limits {
 }
 
 type decoder struct {
-	ctx          context.Context
-	limits       Limits
-	nodes, bytes int
-	stack        map[*yaml.Node]bool
-	scalars      map[*yaml.Node]any
-	build        bool
+	ctx                                                 context.Context
+	limits                                              Limits
+	nodes, bytes                                        int
+	containers, aliasNodes, aliasContainers, aliasDepth int
+	stack                                               map[*yaml.Node]bool
+	scalars                                             map[*yaml.Node]any
+	build                                               bool
 }
 
 // Decode first charges the complete expansion without allocating output values.
@@ -45,6 +58,7 @@ func Decode(ctx context.Context, root *yaml.Node, limits Limits) (any, error) {
 		return nil, err
 	}
 	d.nodes, d.bytes, d.build = 0, 0, true
+	d.containers, d.aliasNodes, d.aliasContainers, d.aliasDepth = 0, 0, 0, 0
 	d.scalars = make(map[*yaml.Node]any)
 	return d.value(root, 0)
 }
@@ -72,6 +86,21 @@ func (d *decoder) value(n *yaml.Node, depth int) (any, error) {
 	if d.nodes > d.limits.MaxExpandedNodes {
 		return nil, ErrComplexity
 	}
+	if n.Kind == yaml.MappingNode || n.Kind == yaml.SequenceNode {
+		d.containers++
+		if d.containers > d.limits.MaxExpandedContainers {
+			return nil, ErrComplexity
+		}
+		if d.aliasDepth > 0 {
+			d.aliasContainers++
+		}
+	}
+	if d.aliasDepth > 0 {
+		d.aliasNodes++
+	}
+	if d.aliasNodes > d.limits.MaxAliasExpansions || d.aliasContainers > d.limits.MaxAliasContainers {
+		return nil, ErrComplexity
+	}
 	d.stack[n] = true
 	defer delete(d.stack, n)
 	switch n.Kind {
@@ -81,6 +110,8 @@ func (d *decoder) value(n *yaml.Node, depth int) (any, error) {
 		}
 		return d.value(n.Content[0], depth+1)
 	case yaml.AliasNode:
+		d.aliasDepth++
+		defer func() { d.aliasDepth-- }()
 		return d.value(n.Alias, depth+1)
 	case yaml.ScalarNode:
 		size := len(n.Value)
@@ -188,55 +219,40 @@ func (d *decoder) value(n *yaml.Node, depth int) (any, error) {
 }
 
 func (d *decoder) merge(n *yaml.Node, depth int) ([]map[string]any, error) {
-	// Resolve aliases through value so the expansion stack and budgets apply.
-	target := n
-	for target != nil && target.Kind == yaml.AliasNode {
-		target = target.Alias
-		depth++
-		if depth > d.limits.MaxDepth {
-			return nil, ErrComplexity
-		}
-	}
-	if target == nil {
-		return nil, ErrValue
-	}
-	if target.Kind == yaml.SequenceNode {
-		if d.stack[target] || depth > d.limits.MaxDepth {
-			return nil, ErrComplexity
-		}
-		d.nodes++
-		if d.nodes > d.limits.MaxExpandedNodes {
-			return nil, ErrComplexity
-		}
-		d.stack[target] = true
-		defer delete(d.stack, target)
-		var out []map[string]any
-		for _, child := range target.Content {
-			v, err := d.value(child, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			if d.build {
-				m, ok := v.(map[string]any)
-				if !ok {
-					return nil, ErrValue
-				}
-				out = append(out, m)
-			}
-		}
-		return out, nil
-	}
-	if target.Kind != yaml.MappingNode {
-		return nil, ErrValue
-	}
+	// All alias chains and merge containers enter value and share its budgets.
 	v, err := d.value(n, depth)
 	if err != nil {
 		return nil, err
 	}
+	target := n
+	for target != nil && target.Kind == yaml.AliasNode {
+		target = target.Alias
+	}
+	if target == nil {
+		return nil, ErrValue
+	}
+	if target.Kind != yaml.MappingNode && target.Kind != yaml.SequenceNode {
+		return nil, ErrValue
+	}
 	if !d.build {
 		return nil, nil
 	}
-	return []map[string]any{v.(map[string]any)}, nil
+	if m, ok := v.(map[string]any); ok {
+		return []map[string]any{m}, nil
+	}
+	seq, ok := v.([]any)
+	if !ok {
+		return nil, ErrValue
+	}
+	out := make([]map[string]any, 0, len(seq))
+	for _, child := range seq {
+		m, ok := child.(map[string]any)
+		if !ok {
+			return nil, ErrValue
+		}
+		out = append(out, m)
+	}
+	return out, nil
 }
 
 // ScalarKey resolves scalar alias keys without expanding their values.

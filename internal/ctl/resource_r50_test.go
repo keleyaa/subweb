@@ -200,12 +200,17 @@ func TestR50RestoreCancellationCleansStage(t *testing.T) {
 
 func TestR50ExecRunnerInterrupt(t *testing.T) {
 	if path := os.Getenv("SUBWEB_R50_INTERRUPT_HELPER"); path != "" {
-		signals := make(chan os.Signal, 1)
+		signals := make(chan os.Signal, 8)
 		signal.Notify(signals, os.Interrupt)
-		if err := os.WriteFile(path, []byte("ready"), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(fmt.Sprintf("ready %d %d", os.Getpid(), syscall.Getpgrp())), 0600); err != nil {
 			os.Exit(4)
 		}
 		<-signals
+		select {
+		case <-signals:
+			os.Exit(6)
+		case <-time.After(100 * time.Millisecond):
+		}
 		if err := os.WriteFile(path, []byte("interrupt"), 0600); err != nil {
 			os.Exit(5)
 		}
@@ -220,7 +225,11 @@ func TestR50ExecRunnerInterrupt(t *testing.T) {
 	}()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if data, _ := os.ReadFile(path); string(data) == "ready" {
+		if data, _ := os.ReadFile(path); strings.HasPrefix(string(data), "ready ") {
+			var pid, pgid int
+			if _, err := fmt.Sscanf(string(data), "ready %d %d", &pid, &pgid); err != nil || pgid != pid || pgid == syscall.Getpgrp() {
+				t.Fatalf("child process group %q", data)
+			}
 			break
 		}
 		if time.Now().After(deadline) {

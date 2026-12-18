@@ -4,6 +4,7 @@ Requires=docker.service
 After=docker.service subweb.service
 
 [Service]
+KillMode=mixed
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=read-only

@@ -99,3 +99,56 @@ func (n ProxyNode) CheckFieldLimits() error {
 	}
 	return CheckExtraLimits(n.PluginOpts)
 }
+
+const MaxConversionExtraBytes = 8 << 20
+
+// CheckNodeExtras bounds repeatedly referenced extra values across all sources.
+func CheckNodeExtras(nodes []ProxyNode) error {
+	total := 0
+	var walk func(reflect.Value, int) error
+	walk = func(v reflect.Value, depth int) error {
+		if !v.IsValid() {
+			return nil
+		}
+		if depth > 32 {
+			return ErrNodeFieldLimit
+		}
+		switch v.Kind() {
+		case reflect.Interface, reflect.Pointer:
+			if !v.IsNil() {
+				return walk(v.Elem(), depth+1)
+			}
+		case reflect.String:
+			total += v.Len()
+		case reflect.Map:
+			it := v.MapRange()
+			for it.Next() {
+				if err := walk(it.Key(), depth+1); err != nil {
+					return err
+				}
+				if err := walk(it.Value(), depth+1); err != nil {
+					return err
+				}
+			}
+		case reflect.Slice, reflect.Array:
+			for i := 0; i < v.Len(); i++ {
+				if err := walk(v.Index(i), depth+1); err != nil {
+					return err
+				}
+			}
+		}
+		if total > MaxConversionExtraBytes {
+			return ErrNodeFieldLimit
+		}
+		return nil
+	}
+	for _, n := range nodes {
+		if err := walk(reflect.ValueOf(n.Transport.XHTTPExtra), 0); err != nil {
+			return err
+		}
+		if err := walk(reflect.ValueOf(n.PluginOpts), 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}

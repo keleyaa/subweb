@@ -121,12 +121,8 @@ func parseURIOrBase64(ctx context.Context, text string, meta ir.SourceMeta) (ir.
 			return parseSurgeINI(ctx, body, meta)
 		}
 		if looksLikeYAMLConfig(ctx, body) {
-			root, err := subscriptionYAML(ctx, raw, cleaned)
-			if err != nil {
-				return ir.Profile{}, err
-			}
-			if hasMihomoRootKeys(root) {
-				return parseMihomoYAML(ctx, root, meta)
+			if p, err := parseMihomoSubscription(ctx, raw, cleaned, meta); err != ErrUnrecognizedFormat {
+				return p, err
 			}
 		}
 	}

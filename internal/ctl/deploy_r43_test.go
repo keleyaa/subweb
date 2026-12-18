@@ -10,7 +10,7 @@ func TestR43ReleaseContract(t *testing.T) {
 	const assets = "files: release-assets/*"
 	const paths = "files: |\n            release-assets/images.env\n            release-assets/subweb-*.tar.gz\n            release-assets/subweb-linux-*\n            release-assets/SHA256SUMS.txt"
 	const cp1 = `cp compose.yaml .env.example LICENSE "$bundle_dir/"`
-	const cp2 = `cp scripts/{verify-deployment.sh,verify-deployment-selftest.sh,release-tags.sh} "$bundle_dir/scripts/"`
+	const cp2 = `cp scripts/{verify-deployment.sh,verify-deployment-selftest.sh,verify-nginx-r50.sh,release-tags.sh} "$bundle_dir/scripts/"`
 	const line = "\n            "
 	const arch = "for arch in amd64 arm64; do"
 	const checksum = "sha256sum subweb-linux-* subweb-*.tar.gz images.env"

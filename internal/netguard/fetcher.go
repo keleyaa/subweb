@@ -164,7 +164,7 @@ func (f *Fetcher) ValidateURL(ctx context.Context, rawURL string) (*url.URL, []n
 
 	if !f.opts.AllowLoopbackHTTP {
 		lower := strings.ToLower(host)
-		internal := false
+		internal := lower == "home.arpa"
 		for _, suffix := range []string{".local", ".internal", ".localhost", ".home.arpa"} {
 			if strings.HasSuffix(lower, suffix) {
 				internal = true
@@ -335,11 +335,30 @@ func (f *Fetcher) fetchOneHop(ctx context.Context, target *url.URL, addrs []neti
 		return FetchResult{}, "", Error{Code: "upstream_http_error", Status: http.StatusBadGateway, Detail: "unexpected partial response"}
 	}
 
+	return f.readResponse(ctx, resp)
+}
+
+// readResponse applies wire and decoded bounds before interpreting cancellation.
+func (f *Fetcher) readResponse(ctx context.Context, resp *http.Response) (FetchResult, string, error) {
+	var err error
 	wire := &wireReader{reader: io.LimitReader(resp.Body, f.opts.MaxResponse+1)}
 	var reader io.Reader = wire
 	var gz *gzip.Reader
 	var buffered *bufio.Reader
-	if strings.EqualFold(strings.TrimSpace(resp.Header.Get("Content-Encoding")), "gzip") {
+	encoding := ""
+	for _, line := range resp.Header.Values("Content-Encoding") {
+		for _, token := range strings.Split(line, ",") {
+			token = strings.ToLower(strings.TrimSpace(token))
+			if token == "" || token == "identity" {
+				continue
+			}
+			if token != "gzip" || encoding != "" {
+				return FetchResult{}, "", Error{Code: "upstream_error", Status: http.StatusBadGateway}
+			}
+			encoding = token
+		}
+	}
+	if encoding == "gzip" {
 		buffered = bufio.NewReader(wire)
 		gz, err = gzip.NewReader(buffered)
 		if err == nil {
@@ -352,7 +371,7 @@ func (f *Fetcher) fetchOneHop(ctx context.Context, target *url.URL, addrs []neti
 	if err == nil {
 		body, err = io.ReadAll(io.LimitReader(reader, f.opts.MaxResponse+1))
 	}
-	if ctx.Err() == nil && (wire.bytes > f.opts.MaxResponse || int64(len(body)) > f.opts.MaxResponse) {
+	if wire.bytes > f.opts.MaxResponse || int64(len(body)) > f.opts.MaxResponse {
 		return FetchResult{}, "", Error{Code: "response_too_large", Status: http.StatusBadGateway}
 	}
 	// A single member is accepted. Reject trailing members without draining them.
@@ -383,8 +402,15 @@ func (f *Fetcher) fetchOneHop(ctx context.Context, target *url.URL, addrs []neti
 		}
 		return FetchResult{}, "", Error{Code: "upstream_error", Status: http.StatusBadGateway}
 	}
-	if int64(len(body)) > f.opts.MaxResponse {
+	if wire.bytes > f.opts.MaxResponse || int64(len(body)) > f.opts.MaxResponse {
 		return FetchResult{}, "", Error{Code: "response_too_large", Status: http.StatusBadGateway}
+	}
+
+	if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return FetchResult{}, "", Error{Code: "upstream_timeout", Status: http.StatusGatewayTimeout}
+		}
+		return FetchResult{}, "", ctx.Err()
 	}
 
 	return FetchResult{

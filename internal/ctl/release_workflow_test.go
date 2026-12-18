@@ -323,7 +323,7 @@ func releaseCommands43(run string) bool {
 		return false
 	}
 	commands = commands[1:]
-	const scripts = "scripts/{verify-deployment.sh,verify-deployment-selftest.sh,release-tags.sh}"
+	const scripts = "scripts/{verify-deployment.sh,verify-deployment-selftest.sh,verify-nginx-r50.sh,release-tags.sh}"
 	if !phase(`CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.buildVersion=${RELEASE_VERSION}" -o "release-assets/subweb-linux-${arch}" ./cmd/subweb`) ||
 		!phase(`bundle_dir="$(mktemp -d "$RUNNER_TEMP/subweb-${arch}.XXXXXXXX")"`) ||
 		!phase(`mkdir -p "$bundle_dir/deploy" "$bundle_dir/docs" "$bundle_dir/scripts"`) ||

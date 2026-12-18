@@ -211,7 +211,7 @@ func TestR39ReleaseBundleVerification(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	scripts := []string{"verify-deployment.sh", "verify-deployment-selftest.sh", "release-tags.sh"}
+	scripts := []string{"verify-deployment.sh", "verify-deployment-selftest.sh", "verify-nginx-r50.sh", "release-tags.sh"}
 	for _, script := range scripts {
 		path := filepath.Join("scripts", script)
 		info, err := os.Stat(filepath.Join("../..", path))
