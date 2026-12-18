@@ -530,7 +530,8 @@ func isSurgeINI(ctx context.Context, text string) bool {
 		if trimmed == "" {
 			continue
 		}
-		if strings.HasPrefix(strings.ToUpper(trimmed), "#!MANAGED-CONFIG") {
+		const banner = "#!MANAGED-CONFIG"
+		if len(trimmed) >= len(banner) && strings.EqualFold(trimmed[:len(banner)], banner) {
 			return true
 		}
 		if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "//") {

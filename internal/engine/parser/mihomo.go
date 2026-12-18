@@ -25,7 +25,7 @@ const (
 )
 
 func looksLikeYAMLConfig(ctx context.Context, text string) bool {
-	for line := range strings.SplitSeq(text, "\n") {
+	for line := range strings.FieldsFuncSeq(text, yamlLineBreak) {
 		if ctx.Err() != nil {
 			return false
 		}
@@ -52,14 +52,19 @@ func subscriptionYAML(ctx context.Context, raw, cleaned []byte) (*yaml.Node, err
 	if len(bytes.Trim(raw, "\r\n")) == len(cleaned) {
 		return validateYAMLAST(ctx, cleaned)
 	}
-	original, originalErr := validateYAMLAST(ctx, raw)
-	if err := ctx.Err(); err != nil {
+	// Check both representations before building either tree. A budget
+	// failure is not a syntax error that BOM removal may repair.
+	if err := precheckYAML(ctx, raw); err != nil {
 		return nil, err
 	}
 	// A tab before a BOM is a paste artifact, never legal YAML indentation.
 	// Keep actual spaces so uniformly indented documents stay aligned.
 	repaired, err := validateYAMLAST(ctx, bytes.TrimLeft(cleaned, "\t"))
 	if err != nil {
+		return nil, err
+	}
+	original, originalErr := decodeYAMLAST(ctx, raw)
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if originalErr == nil && sameYAMLStructure(original, repaired) {
@@ -88,6 +93,14 @@ func sameYAMLStructure(a, b *yaml.Node) bool {
 
 // validateYAMLAST parses YAML into a node tree and rejects alias bombs / excessive nesting.
 func validateYAMLAST(ctx context.Context, data []byte) (*yaml.Node, error) {
+	if err := precheckYAML(ctx, data); err != nil {
+		return nil, err
+	}
+	return decodeYAMLAST(ctx, data)
+}
+
+// Both subscriptionYAML and validateYAMLAST precheck the exact input first.
+func decodeYAMLAST(ctx context.Context, data []byte) (*yaml.Node, error) {
 	data = validUTF8Bytes(data)
 	var root yaml.Node
 	decoder := yaml.NewDecoder(subscriptionReader{ctx, bytes.NewReader(data)})
