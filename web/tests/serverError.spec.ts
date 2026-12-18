@@ -173,6 +173,10 @@ it.each([
   'DNS fake-ip-filter 条目超过上限 20000',
   'DNS 策略与解析器组合超过上限 16384',
   'DNS 策略展开内容超过上限 8388608 字节',
+  '单个远程规则集条目超过上限 60000',
+  '远程规则集合计条目超过上限 120000',
+  'Clash payload 展开内容超过 4 MiB 上限',
+  '远程规则集展开内容合计超过 32 MiB 上限',
 ])('keeps the specific conversion limit without unrelated group advice (%s)', async message => {
   expect(codes).toContain('config_invalid');
   const res = Response.json({ error: { code: 'config_invalid', message } }, { status: 400 });

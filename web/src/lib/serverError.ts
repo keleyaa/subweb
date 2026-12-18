@@ -92,6 +92,9 @@ function localizedReason(code: string, detail: string, context: ErrorContext): s
   if (code === 'not_found' && context === 'hosted') return '未找到托管服务，请检查是否已启用托管订阅。';
   if (code === 'config_invalid') {
     if (detail.startsWith('DNS ') && detail.includes('超过上限')) return detail + '。请减少来源中的 DNS 条目或缩小解析器池。';
+    if (/^(?:单个远程规则集|远程规则集|Clash payload)/u.test(detail) && detail.includes('上限')) {
+      return detail + '。请减少远程规则集的数量或内容。';
+    }
     if (detail.includes('no custom_proxy_group')) return '分流配置缺少自定义策略组，请补充策略组或更换规则。';
     if (detail.includes('regex budget')) return '分流配置的正则匹配超过限制，请减少或简化策略组选择器。';
   }

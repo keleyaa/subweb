@@ -505,6 +505,8 @@ DNS 单独引用 Mihomo 的 `select` 组时，Clash 和 Stash 保留 `default-se
 
 社区 `.ini` 支持 `select`、`url-test`、`fallback` 和 `load-balance` 策略组、字面规则、HTTPS 经典规则列表与 Clash `domain`、`ipcidr`、`classical` 文本规则集。规则中的 `MATCH` 或 `FINAL` 必须放在最后。配置最多展开 60,000 条规则。远程规则集最多声明 1,024 次，最多引用 96 个不同的 URL，下载合计最多 32 MiB。GEOIP 标识符限 1 至 64 个英文字母、数字或连字符，首字符不能为连字符。策略组最多 1,024 个，展开后最多引用 500,000 个成员，成员名称合计最多 32 MiB。同组重复选择器去重，跨组复用同一模式的匹配结果（包括空结果）。组匹配超时返回 400 `config_invalid`。计数上限仍按组内去重后累加，所有组累计最多 16,384 个正则模式、4,000,000 次模式与节点的匹配。超限、无效规则、无法等价转换的 Clash 域名通配符或尚未支持的分组选择器会返回 `config_invalid`。ACL4SSR 等预设中的 `URL-REGEX` 会在诊断中提示并跳过，其余规则继续转换。
 
+远程规则集每份最多下载 4 MiB，单份最多 60,000 项，一次编译累计最多 120,000 项。按去重前的条目计数，包括 Clash `payload` 中的空项。相同 URL 与类型供多个策略组复用时只计一次。按行读取的经典列表忽略空行与注释。解码后单份内容最多 4 MiB，累计最多 32 MiB，YAML 引用按展开后的标量长度计。超限返回 HTTP 400 `config_invalid`。进程内一次只解码一份 128 KiB 及以上的 Clash YAML，排队时间计入转换超时。
+
 自定义分流组的字面成员可引用最终名称或源名称，支持 `DIRECT`、`REJECT`、`REJECT-DROP`、`REJECT-TINYGIF`、`PASS` 和 `COMPATIBLE`。这里不接受 `PASS-RULE` 作为内置成员，普通非 provider 模式下引用它会返回 400 `config_invalid`。同一来源或多个来源中同名的节点在改名、添加旗帜或类型后，按出现次序将所有匹配的输出节点加入组。成员被过滤或改名时会提示，严格模式返回 422 `config_invalid`。引用不存在的成员仍为 400。`PASS` 和 `COMPATIBLE` 在 Clash、Stash 中原样保留，ClashR 映射为 `DIRECT`，其他目标省略这两个成员。发生映射或省略时会说明组名及成员，严格模式拒绝。
 
 Mihomo、Stash 和 ClashR 完整配置只输出上述四种策略组。自定义分流配置中的 `relay` 或未知类型会返回 400 `config_invalid`。直接调用渲染器时，未指定类型按 `select` 处理，不受支持的类型会在空组处理前返回错误。

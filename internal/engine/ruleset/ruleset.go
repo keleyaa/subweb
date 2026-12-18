@@ -3,17 +3,13 @@
 package ruleset
 
 import (
-	"bytes"
 	"container/list"
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"iter"
 	"net/http"
 	"net/netip"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,7 +17,6 @@ import (
 	"unicode"
 
 	"github.com/dlclark/regexp2"
-	"go.yaml.in/yaml/v3"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/keleyaa/subweb/internal/engine/ir"
@@ -45,7 +40,10 @@ const (
 	// MaxRuleListBytes bounds the download size of one remote ruleset.
 	MaxRuleListBytes = 4 << 20
 	maxRuleBodyBytes = 32 << 20
-	healthCheckURL   = "https://www.gstatic.com/generate_204"
+	// Count remote items before deduplication, once per decoded list.
+	maxRuleListItems  = maxRules
+	maxTotalRuleItems = 2 * maxRules
+	healthCheckURL    = "https://www.gstatic.com/generate_204"
 )
 
 // Error is a deterministic, client-safe compile error.
@@ -659,13 +657,10 @@ func (c *Compiler) compileINI(ctx context.Context, opts ir.ConversionOptions, na
 		return nil
 	}
 
-	// Cache decoded lists within this compilation only. Targets are applied
-	// after decoding, since one URL can feed several policy groups.
-	type payloadKey struct{ kind, src string }
-	parsed := map[payloadKey][]string{}
+	payloads := newRulePayloads(rulesets)
 	applied := map[iniRuleset]bool{}
 
-	for _, rs := range rulesets {
+	for i, rs := range rulesets {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
@@ -701,32 +696,9 @@ func (c *Compiler) compileINI(ctx context.Context, opts ir.ConversionOptions, na
 			continue
 		}
 
-		if applied[rs] && !catchAllSeen {
-			continue
-		}
-		var items iter.Seq[string]
-		if rs.kind == "list" {
-			// Stream classic lists without allocating a slice per line.
-			items = strings.SplitSeq(strings.ReplaceAll(string(bodies[rs.src]), "\r", ""), "\n")
-		} else {
-			key := payloadKey{rs.kind, rs.src}
-			decoded, cached := parsed[key]
-			if !cached {
-				decoded, err = parseClashPayloadItems(ctx, bodies[rs.src])
-				if err != nil {
-					return Result{}, err
-				}
-				parsed[key] = decoded
-			}
-			items = slices.Values(decoded)
-		}
-		for item := range items {
-			if err := ctx.Err(); err != nil {
-				return Result{}, err
-			}
-			if err := addRemoteRule(item, rs, addRule); err != nil {
-				return Result{}, err
-			}
+		// A duplicate after MATCH still needs the ordering check.
+		if err := payloads.apply(ctx, i, rs, bodies[rs.src], applied[rs] && !catchAllSeen, addRule); err != nil {
+			return Result{}, err
 		}
 		applied[rs] = true
 	}
@@ -928,82 +900,6 @@ func parseClassicRuleLine(line, group string, addRule func(ir.Rule) error) error
 		}
 	}
 	return addRule(ir.Rule{Type: t, Payload: payload, Target: group, NoResolve: nr})
-}
-
-var clashPayloadKey = regexp.MustCompile(`(?m)^\s*\{?\s*["']?payload["']?\s*:`)
-
-type rulesetReader struct {
-	ctx context.Context
-	r   *bytes.Reader
-}
-
-func (r rulesetReader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.r.Read(p)
-}
-
-func parseClashPayloadItems(ctx context.Context, body []byte) ([]string, error) {
-	body = bytes.TrimPrefix(body, []byte("\uFEFF"))
-	var doc struct {
-		Payload *[]string `yaml:"payload"`
-	}
-	decoder := yaml.NewDecoder(rulesetReader{ctx, bytes.NewReader(body)})
-	err := decoder.Decode(&doc)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if err == nil && doc.Payload != nil {
-		var extra yaml.Node
-		if nextErr := decoder.Decode(&extra); nextErr != io.EOF {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, Error{Status: http.StatusBadRequest, Code: "config_invalid", Detail: "Clash ruleset must contain a single YAML document"}
-		}
-		out := make([]string, 0, len(*doc.Payload))
-		for _, item := range *doc.Payload {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if t := strings.Trim(strings.TrimSpace(item), `"'`); t != "" {
-				out = append(out, t)
-			}
-		}
-		return out, nil
-	}
-	if err == nil {
-		var root yaml.Node
-		if yaml.NewDecoder(rulesetReader{ctx, bytes.NewReader(body)}).Decode(&root) == nil && len(root.Content) > 0 && root.Content[0].Kind == yaml.MappingNode {
-			return nil, Error{Status: http.StatusBadRequest, Code: "config_invalid", Detail: "invalid Clash ruleset payload"}
-		}
-	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if clashPayloadKey.Match(body) {
-		return nil, Error{Status: http.StatusBadRequest, Code: "config_invalid", Detail: "invalid Clash ruleset payload"}
-	}
-	if err != nil && strings.HasPrefix(strings.TrimSpace(string(body)), "{") {
-		return nil, Error{Status: http.StatusBadRequest, Code: "config_invalid", Detail: "invalid Clash ruleset payload"}
-	}
-	var out []string
-	for line := range strings.SplitSeq(strings.ReplaceAll(string(body), "\r", ""), "\n") {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		line = trimRuleLine(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "payload:") {
-			continue
-		}
-		line = strings.TrimSpace(strings.TrimPrefix(line, "-"))
-		line = strings.Trim(line, `"'`)
-		if line != "" {
-			out = append(out, line)
-		}
-	}
-	return out, nil
 }
 
 func parseINIGroup(v string) (iniGroup, bool) {
