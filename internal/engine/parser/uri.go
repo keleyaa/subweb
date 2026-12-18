@@ -112,8 +112,10 @@ func parseURIOrBase64(ctx context.Context, text string, meta ir.SourceMeta) (ir.
 			meta.ProfileTitle = title
 		}
 		// A Base64-wrapped full config.
-		if trimmed[0] == '{' && isSingBoxJSON(ctx, trimmed) {
-			return parseSingBox(ctx, trimmed, meta)
+		if trimmed[0] == '{' {
+			if p, err := parseSingBox(ctx, trimmed, meta); err != errNotSingBoxJSON {
+				return p, err
+			}
 		}
 		if isSurgeINI(ctx, body) {
 			return parseSurgeINI(ctx, body, meta)
@@ -140,7 +142,7 @@ func parseURIOrBase64(ctx context.Context, text string, meta ir.SourceMeta) (ir.
 			continue
 		}
 		index++
-		node, err := ParseShareURI(line)
+		node, err := parseShareURI(ctx, line)
 		if err != nil {
 			// Never report the URL, its fragment or a raw URL decoder error.
 			scheme, _, _ := strings.Cut(line, "://")
@@ -168,6 +170,10 @@ func parseURIOrBase64(ctx context.Context, text string, meta ir.SourceMeta) (ir.
 
 // ParseShareURI parses a single proxy share link into a ProxyNode.
 func ParseShareURI(raw string) (ir.ProxyNode, error) {
+	return parseShareURI(context.Background(), raw)
+}
+
+func parseShareURI(ctx context.Context, raw string) (ir.ProxyNode, error) {
 	raw = strings.TrimSpace(raw)
 	i := strings.Index(raw, "://")
 	if i <= 0 {
@@ -180,7 +186,7 @@ func ParseShareURI(raw string) (ir.ProxyNode, error) {
 	case "ssr":
 		return parseSSR(raw)
 	case "vmess":
-		return parseVMess(raw)
+		return parseVMess(ctx, raw)
 	case "vless", "trojan", "hysteria2", "hy2", "hysteria", "hy", "tuic", "anytls", "socks", "socks5", "http", "https":
 		return parseGenericURI(scheme, raw)
 	case "wireguard", "wg":
@@ -418,12 +424,21 @@ func parseSSR(raw string) (ir.ProxyNode, error) {
 	return node, nil
 }
 
-func parseVMess(raw string) (ir.ProxyNode, error) {
+func parseVMess(ctx context.Context, raw string) (ir.ProxyNode, error) {
 	d, ok := tryDecodeBase64String(raw[len("vmess://"):])
 	if !ok {
 		return parseGenericURI("vmess", raw) // Shadowrocket-style plain URI
 	}
 	d = uriText(d)
+	// Each container and token consumes at least one byte.
+	if len(d) >= min(maxJSONContainers, maxJSONTokens) {
+		if err := scanJSON(ctx, strings.NewReader(d), nil); err != nil {
+			if errors.Is(err, errJSONStructure) || ctx.Err() != nil {
+				return ir.ProxyNode{}, err
+			}
+			return ir.ProxyNode{}, fmt.Errorf("invalid vmess json")
+		}
+	}
 	// Keep exact number spellings for the legacy decoder, after validating that
 	// there is one complete JSON value with unique fields and valid Unicode.
 	if !jsontext.Value(d).IsValid() {

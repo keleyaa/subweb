@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -158,12 +157,10 @@ func ParseSubscriptionContext(ctx context.Context, body []byte, meta ir.SourceMe
 	outMeta := normalizeSourceMeta(meta, cleaned)
 
 	// 1. sing-box JSON may also supply just a DNS configuration for merging.
-	if trimmed[0] == '{' && isSingBoxJSON(ctx, trimmed) {
-		profile, err := parseSingBox(ctx, trimmed, outMeta)
-		if err != nil {
-			return ir.Profile{}, err
+	if trimmed[0] == '{' {
+		if p, err := parseSingBox(ctx, trimmed, outMeta); err != errNotSingBoxJSON {
+			return p, err
 		}
-		return profile, nil
 	}
 
 	// 2. Surge / Loon INI detection includes proxy sections, DNS-only
@@ -521,34 +518,6 @@ func hasGeneralDNSResolvers(d ir.SemanticDNS) bool {
 // must still honor any accompanying bootstrap or proxy settings.
 func dnsDirectOnly(d ir.SemanticDNS) bool {
 	return d.NativeDirectOnly || len(d.NativeDirectServers) > 0 && !hasGeneralDNSResolvers(d)
-}
-
-func isSingBoxJSON(ctx context.Context, data []byte) bool {
-	var probe map[string]json.RawMessage
-	if err := json.NewDecoder(subscriptionReader{ctx, bytes.NewReader(data)}).Decode(&probe); err != nil {
-		return false
-	}
-	if _, ok := probe["outbounds"]; ok {
-		return true
-	}
-	for _, key := range []string{"proxies", "proxy-groups", "proxy-providers"} {
-		if _, present := probe[key]; present {
-			return false
-		}
-	}
-	if _, hasEndpoints := probe["endpoints"]; hasEndpoints {
-		return true
-	}
-	raw := probe["dns"]
-	if len(raw) == 0 || raw[0] != '{' {
-		return false
-	}
-	var dns map[string]json.RawMessage
-	if err := json.NewDecoder(subscriptionReader{ctx, bytes.NewReader(raw)}).Decode(&dns); err != nil {
-		return false
-	}
-	servers := dns["servers"]
-	return len(servers) > 0 && servers[0] == '[' || dns["rules"] != nil || dns["final"] != nil
 }
 
 func isSurgeINI(ctx context.Context, text string) bool {

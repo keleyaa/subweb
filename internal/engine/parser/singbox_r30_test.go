@@ -101,11 +101,11 @@ func TestSingBoxDNSOnlySources(t *testing.T) {
 		t.Errorf("lost merged DNS: %+v, warnings=%v", merged.DNS, merged.Meta.Warnings)
 	}
 	for _, src := range []string{`{"dns":{"nameserver":["192.0.2.1"]}}`, `{"dns":{"servers":"bad"}}`, `{"dns":[] }`, `{"proxies":[],"dns":{"servers":[]}}`, `{"proxy-groups":[],"dns":{"rules":[]}}`, `{"proxy-providers":{},"dns":{"final":"a"}}`} {
-		if isSingBoxJSON(t.Context(), []byte(src)) {
+		if ok, err := isSingBoxJSON(t.Context(), []byte(src)); err != nil || ok {
 			t.Errorf("misclassified: %s", src)
 		}
 	}
-	if !isSingBoxJSON(t.Context(), []byte(`{"dns":{"final":"r"}}`)) {
+	if ok, err := isSingBoxJSON(t.Context(), []byte(`{"dns":{"final":"r"}}`)); err != nil || !ok {
 		t.Error("final key not recognized")
 	}
 }
