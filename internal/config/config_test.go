@@ -36,7 +36,7 @@ func TestLoadValidProfiles(t *testing.T) {
 			"TURNSTILE_SECRET_KEY":              "secret-key",
 			"MANAGED_SUBSCRIPTIONS_ENABLED":     "true",
 			"MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN": adminToken,
-			"TRUSTED_PROXY_CIDR":                "127.0.0.0/8",
+			"TRUSTED_PROXY_CIDR":                "127.0.0.1/32",
 			"CONVERSION_MAX_CONCURRENCY":        "12",
 			"CONVERSION_RATE_MAX_KEYS":          "4096",
 			"CONVERSION_MAX_CONCURRENCY_PER_IP": "4",

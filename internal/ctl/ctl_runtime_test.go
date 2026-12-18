@@ -348,6 +348,8 @@ func TestInitDisablingShortLinksPreservesTurnstile(t *testing.T) {
 	}
 
 	opts.TurnstileSet = true
+	opts.TurnstileSiteKey = "fixture-site"
+	opts.TurnstileSecretKey = "fixture-secret"
 	if _, err := RunInit(t.Context(), opts); err != nil {
 		t.Fatal(err)
 	}

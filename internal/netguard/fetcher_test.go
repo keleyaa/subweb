@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/keleyaa/subweb/internal/engine/parser"
+	"github.com/keleyaa/subweb/internal/submeta"
 )
 
 func TestFetcherSubscriptionUserinfoCharacters(t *testing.T) {
@@ -28,7 +29,7 @@ func TestFetcherSubscriptionUserinfoCharacters(t *testing.T) {
 
 func TestUserinfoStillRejectsInvalidCharacters(t *testing.T) {
 	for _, value := range []string{"\r\n", ";X-Extra: value", "\x00", "\x1f", "\x7f", "\n", "\u2028", `"`, "#", "&", strings.Repeat("0", 257)} {
-		if sanitizeUserinfo("total=1e+09,"+value) != "" {
+		if submeta.Userinfo("total=1e+09,"+value) != "" {
 			t.Errorf("accepted invalid suffix %q", value)
 		}
 	}

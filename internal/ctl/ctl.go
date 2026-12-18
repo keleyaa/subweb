@@ -429,6 +429,9 @@ func (opts *InitOptions) fillDefaults(ctx context.Context, existing map[string]s
 
 // RunInit generates or updates a mode-0600 .env file for the single-container stack.
 func RunInit(ctx context.Context, opts InitOptions) (InitResult, error) {
+	// Capture caller intent before interactive defaults fill in an existing site key.
+	turnstileRequested := opts.TurnstileSet || opts.TurnstileSiteKey != "" ||
+		opts.TurnstileSecretKey != "" || opts.TurnstileSecretKeyStdin
 	if opts.WorkDir == "" {
 		wd, _ := os.Getwd()
 		opts.WorkDir = wd
@@ -514,12 +517,11 @@ func RunInit(ctx context.Context, opts InitOptions) (InitResult, error) {
 		}
 		opts.ManagedSnapshotsEnabled = enabled
 	}
-	if !opts.Interactive && opts.ShortLinksEnabled && !opts.TurnstileDisabled && opts.TurnstileSecretKeyStdin {
-		sc := bufio.NewScanner(opts.Stdin)
-		if !sc.Scan() || strings.TrimSpace(sc.Text()) == "" {
-			return InitResult{}, errors.New("empty Turnstile secret key on stdin")
+	configureTurnstile := opts.ShortLinksEnabled || turnstileRequested
+	if !opts.Interactive && !opts.TurnstileDisabled && opts.TurnstileSecretKeyStdin {
+		if err := opts.readTurnstileSecret(bufio.NewScanner(opts.Stdin)); err != nil {
+			return InitResult{}, err
 		}
-		opts.TurnstileSecretKey = strings.TrimSpace(sc.Text())
 	}
 	if !opts.PortSet && opts.Port == 0 {
 		opts.Port = config.DefaultHostPort
@@ -530,7 +532,7 @@ func RunInit(ctx context.Context, opts InitOptions) (InitResult, error) {
 			}
 		}
 	}
-	if opts.ShortLinksEnabled && !opts.TurnstileDisabled && opts.TurnstileSiteKey != "" &&
+	if configureTurnstile && !opts.TurnstileDisabled && opts.TurnstileSiteKey != "" &&
 		opts.TurnstileSiteKey != existing["TURNSTILE_SITE_KEY"] && opts.TurnstileSecretKey == "" {
 		return InitResult{}, errors.New("changing the Turnstile site key requires its matching secret key")
 	}
@@ -604,8 +606,20 @@ func RunInit(ctx context.Context, opts InitOptions) (InitResult, error) {
 		envMap["TRUSTED_PROXY_CIDR"] = opts.TrustedProxyCIDR
 	}
 
-	if opts.ShortLinksEnabled || opts.TurnstileSet {
+	if configureTurnstile {
 		envMap["TURNSTILE_ENABLED"] = strconv.FormatBool(!opts.TurnstileDisabled)
+	}
+	if configureTurnstile && !opts.TurnstileDisabled {
+		if opts.TurnstileSiteKey != "" {
+			envMap["TURNSTILE_SITE_KEY"] = opts.TurnstileSiteKey
+		}
+		if opts.TurnstileSecretKey != "" {
+			envMap["TURNSTILE_SECRET_KEY"] = opts.TurnstileSecretKey
+		}
+		// Load intentionally ignores dormant keys when short links are off.
+		if err := config.ValidateTurnstileKeys(envMap["TURNSTILE_SITE_KEY"], envMap["TURNSTILE_SECRET_KEY"]); err != nil {
+			return InitResult{}, err
+		}
 	}
 	if opts.ShortLinksEnabled {
 		ipSecret, err := secretOrNew("IP_HASH_SECRET")
@@ -615,14 +629,6 @@ func RunInit(ctx context.Context, opts InitOptions) (InitResult, error) {
 		envMap["SHORT_DOMAIN"] = opts.ShortDomain
 		envMap["SHORT_LINK_TTL_SECONDS"] = strconv.Itoa(opts.ShortLinkTTLSeconds)
 		envMap["IP_HASH_SECRET"] = ipSecret
-		if !opts.TurnstileDisabled {
-			if opts.TurnstileSiteKey != "" {
-				envMap["TURNSTILE_SITE_KEY"] = opts.TurnstileSiteKey
-			}
-			if opts.TurnstileSecretKey != "" {
-				envMap["TURNSTILE_SECRET_KEY"] = opts.TurnstileSecretKey
-			}
-		}
 	} else if opts.ShortDomain != "" {
 		envMap["SHORT_DOMAIN"] = opts.ShortDomain
 	}
@@ -652,8 +658,12 @@ func RunInit(ctx context.Context, opts InitOptions) (InitResult, error) {
 	if err := WriteFileAtomic(opts.EnvFile, rendered, 0o600); err != nil {
 		return InitResult{}, err
 	}
-	if !opts.ShortLinksEnabled && opts.TurnstileSet {
-		fmt.Fprintln(opts.Stdout, "短链未启用，Turnstile 设置将在启用短链后生效。")
+	if !opts.ShortLinksEnabled && turnstileRequested {
+		if opts.TurnstileDisabled {
+			fmt.Fprintln(opts.Stdout, "短链未启用，已保存关闭 Turnstile 的设置，原有密钥保持不变。")
+		} else {
+			fmt.Fprintln(opts.Stdout, "已保存站点密钥和服务端密钥，Turnstile 设置将在启用短链后生效。")
+		}
 	}
 	return InitResult{EnvFile: opts.EnvFile, Image: image, ManagedToken: managedToken}, nil
 }
@@ -742,6 +752,14 @@ func resolveGHCRTagDigest(ctx context.Context, repo, tag string) (string, error)
 	return NormalizeImmutableImage("ghcr.io/" + repo + "@" + digest)
 }
 
+func (opts *InitOptions) readTurnstileSecret(sc *bufio.Scanner) error {
+	if !sc.Scan() || strings.TrimSpace(sc.Text()) == "" {
+		return errors.New("empty Turnstile secret key on stdin")
+	}
+	opts.TurnstileSecretKey = strings.TrimSpace(sc.Text())
+	return nil
+}
+
 func promptInteractive(opts *InitOptions, existing map[string]string) error {
 	sc := bufio.NewScanner(opts.Stdin)
 	ask := func(label, def string) (string, error) {
@@ -797,12 +815,16 @@ func promptInteractive(opts *InitOptions, existing map[string]string) error {
 		return err
 	}
 	opts.ManagedEnabled = strings.HasPrefix(strings.ToLower(managedAns), "y")
-	if opts.TrustedProxyCIDR, err = ask("Trusted reverse-proxy CIDR (optional, Enter to preserve)", opts.TrustedProxyCIDR); err != nil {
+	if opts.TrustedProxyCIDR, err = ask("Trusted reverse-proxy CIDR (/32 or /128, Enter to preserve)", opts.TrustedProxyCIDR); err != nil {
 		return err
 	}
 	confirm, err := ask("Type 'yes' to confirm writing configuration", "")
 	if err != nil || confirm != "yes" {
 		return errors.New("initialization cancelled")
+	}
+	if !opts.TurnstileDisabled && opts.TurnstileSecretKeyStdin {
+		// Reuse the prompt scanner, which may have buffered the next line.
+		return opts.readTurnstileSecret(sc)
 	}
 	if opts.ShortLinksEnabled && !opts.TurnstileDisabled && opts.TurnstileSecretKey == "" {
 		secret := existing["TURNSTILE_SECRET_KEY"]

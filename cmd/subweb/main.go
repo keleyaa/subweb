@@ -127,7 +127,7 @@ func run(cmd string, args []string) error {
 		fs.BoolVar(&o.TurnstileSecretKeyStdin, "turnstile-secret-stdin", false, "read secret from stdin")
 		fs.BoolVar(&o.ManagedEnabled, "managed", false, "enable hosted subscriptions")
 		fs.BoolVar(&o.ManagedSnapshotsEnabled, "managed-snapshots", false, "")
-		fs.StringVar(&o.TrustedProxyCIDR, "trusted-proxy-cidr", "", "trusted reverse-proxy CIDR (omit to detect the Compose gateway on first init or preserve the existing value; empty disables forwarding)")
+		fs.StringVar(&o.TrustedProxyCIDR, "trusted-proxy-cidr", "", "single trusted reverse-proxy address /32 or /128 (omit to detect the Compose gateway on first init or preserve the existing value; empty disables forwarding)")
 		fs.BoolVar(&o.CustomBackendEnabled, "custom-backend", true, "allow custom conversion backends (omit to preserve existing value)")
 		fs.StringVar(&o.GatewayImage, "image", "", "immutable image repo@sha256:...")
 		fs.StringVar(&o.Version, "version", "", "release tag to resolve")

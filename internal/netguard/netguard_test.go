@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/keleyaa/subweb/internal/submeta"
 )
 
 type staticResolver map[string][]netip.Addr
@@ -252,11 +254,11 @@ func TestMetadataRejectsHeaderControls(t *testing.T) {
 			continue
 		}
 		c := string(r)
-		if sanitizeTitle("a"+c+"b") != "" || sanitizeDisposition("inline"+c) != "" || sanitizeUserinfo("upload=1;"+c+"download=2") != "" || sanitizeUserinfo("download=2"+c) != "" {
+		if sanitizeTitle("a"+c+"b") != "" || sanitizeDisposition("inline"+c) != "" || submeta.Userinfo("upload=1;"+c+"download=2") != "" || submeta.Userinfo("download=2"+c) != "" {
 			t.Errorf("accepted control U+%04X", r)
 		}
 	}
-	if sanitizeTitle(" a\tb ") != "a\tb" || sanitizeDisposition("inline;\tfilename=a") != "inline;\tfilename=a" || sanitizeUserinfo("upload=1;\tdownload=2") != "upload=1;\tdownload=2" {
+	if sanitizeTitle(" a\tb ") != "a\tb" || sanitizeDisposition("inline;\tfilename=a") != "inline;\tfilename=a" || submeta.Userinfo("upload=1;\tdownload=2") != "upload=1;\tdownload=2" {
 		t.Fatal("valid horizontal whitespace lost")
 	}
 }

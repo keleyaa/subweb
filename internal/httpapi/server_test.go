@@ -966,11 +966,10 @@ func TestStatusWriterPreservesReadDeadlineControl(t *testing.T) {
 }
 
 func TestClientIPUsesForwardedChainBeforeRealIP(t *testing.T) {
-	s := newTestServer(t)
-	_, s.cfg.TrustedProxyCIDR, _ = net.ParseCIDR("10.0.0.0/8")
+	s := newTestServer(t, map[string]string{"TRUSTED_PROXY_CIDR": "10.0.0.1/32"})
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "10.0.0.1:1234"
-	req.Header.Set("X-Forwarded-For", "198.51.100.10, 10.0.0.2")
+	req.Header.Set("X-Forwarded-For", "198.51.100.10, 10.0.0.1")
 	req.Header.Set("X-Real-IP", "198.51.100.20")
 	if got := s.clientIP(req); got != "198.51.100.10" {
 		t.Fatalf("client IP = %s", got)
@@ -980,7 +979,7 @@ func TestClientIPUsesForwardedChainBeforeRealIP(t *testing.T) {
 		t.Fatalf("malformed chain fallback = %s", got)
 	}
 	req.Header.Set("X-Forwarded-For", "198.51.100.10")
-	req.Header.Add("X-Forwarded-For", "198.51.100.30, 10.0.0.2")
+	req.Header.Add("X-Forwarded-For", "198.51.100.30, 10.0.0.1")
 	if got := s.clientIP(req); got != "198.51.100.30" {
 		t.Fatalf("multiple forwarding fields client IP = %s", got)
 	}
@@ -1848,9 +1847,8 @@ func TestNormalizedAPIURLAndLoopbackOrigins(t *testing.T) {
 }
 
 func TestClientIPUsesLastRealIPFromTrustedProxy(t *testing.T) {
-	s := newTestServer(t)
-	_, s.cfg.TrustedProxyCIDR, _ = net.ParseCIDR("10.0.0.0/8")
-	for last, want := range map[string]string{" 192.0.2.20 ": "192.0.2.20", "10.1.1.1": "10.0.0.1", "::ffff:10.1.1.1": "10.0.0.1", "invalid": "10.0.0.1", "": "10.0.0.1"} {
+	s := newTestServer(t, map[string]string{"TRUSTED_PROXY_CIDR": "10.0.0.1/32"})
+	for last, want := range map[string]string{" 192.0.2.20 ": "192.0.2.20", "10.1.1.1": "10.1.1.1", "10.0.0.1": "10.0.0.1", "::ffff:10.0.0.1": "10.0.0.1", "invalid": "10.0.0.1", "": "10.0.0.1"} {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.RemoteAddr = "10.0.0.1:4567"
 		r.Header.Add("X-Real-IP", "192.0.2.10")

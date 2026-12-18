@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/keleyaa/subweb/internal/engine/ir"
+	"github.com/keleyaa/subweb/internal/submeta"
 )
 
 // Both structured input formats define auth as standard Base64. An auth
@@ -204,27 +205,37 @@ func normalizeSourceMeta(meta ir.SourceMeta, body []byte) ir.SourceMeta {
 		out.ProfileTitle = decodeProfileTitleValue(out.ProfileTitle)
 	}
 
-	// Extract inline header comments (# subscription-userinfo:, # profile-title:, # profile-update-interval:)
-	// when upstream HTTP headers did not supply them.
-	scanLimit := len(body)
-	if scanLimit > 4096 {
-		scanLimit = 4096
+	out.SubscriptionUserinfo = submeta.Userinfo(out.SubscriptionUserinfo)
+	out.ProfileUpdateInterval = submeta.Interval(out.ProfileUpdateInterval)
+	// A truncated comment may have an invalid suffix outside the scan window.
+	const scanLimit = 4096
+	sample := body[:min(len(body), scanLimit)]
+	if len(body) > scanLimit && body[scanLimit] != '\n' {
+		sample = sample[:bytes.LastIndexByte(sample, '\n')+1]
 	}
-	headerSample := string(body[:scanLimit])
-	for _, line := range strings.Split(headerSample, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, "//") {
+	for line := range strings.SplitSeq(string(sample), "\n") {
+		line = strings.TrimLeftFunc(strings.TrimSuffix(line, "\r"), unicode.IsSpace)
+		if !strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "//") {
 			continue
 		}
-		comment := strings.TrimSpace(strings.TrimLeft(trimmed, "#/"))
-		lower := strings.ToLower(comment)
-		switch {
-		case out.SubscriptionUserinfo == "" && strings.HasPrefix(lower, "subscription-userinfo:"):
-			out.SubscriptionUserinfo = strings.TrimSpace(comment[len("subscription-userinfo:"):])
-		case out.ProfileTitle == "" && strings.HasPrefix(lower, "profile-title:"):
-			out.ProfileTitle = decodeProfileTitleValue(strings.TrimSpace(comment[len("profile-title:"):]))
-		case out.ProfileUpdateInterval == "" && strings.HasPrefix(lower, "profile-update-interval:"):
-			out.ProfileUpdateInterval = strings.TrimSpace(comment[len("profile-update-interval:"):])
+		comment := strings.TrimLeftFunc(strings.TrimLeft(line, "#/"), unicode.IsSpace)
+		name, value, ok := strings.Cut(comment, ":")
+		if !ok {
+			continue
+		}
+		switch strings.ToLower(name) {
+		case "subscription-userinfo":
+			if out.SubscriptionUserinfo == "" {
+				out.SubscriptionUserinfo = submeta.Userinfo(value)
+			}
+		case "profile-title":
+			if out.ProfileTitle == "" {
+				out.ProfileTitle = decodeProfileTitleValue(strings.TrimSpace(value))
+			}
+		case "profile-update-interval":
+			if out.ProfileUpdateInterval == "" {
+				out.ProfileUpdateInterval = submeta.Interval(value)
+			}
 		}
 	}
 
@@ -342,7 +353,7 @@ func MergeProfiles(profiles []ir.Profile) ir.Profile {
 	var merged ir.Profile
 	staticHosts := make(map[string]string)
 	var hostConflicts int
-	var hasDirectOnly bool
+	var replacedDirectOnly bool
 	var droppedWithoutResolvers int
 	var droppedResolversWithoutResolvers bool
 	var lostFinalWithoutResolvers bool
@@ -377,7 +388,6 @@ func MergeProfiles(profiles []ir.Profile) ir.Profile {
 				hostConflicts++
 			}
 		}
-		hasDirectOnly = hasDirectOnly || dnsDirectOnly(p.DNS)
 		hasResolvers := hasDNSResolvers(p.DNS)
 		// A source with only static answers or an unusable final can still
 		// lose resolvers. Preserve this even if another source supplies DNS.
@@ -393,6 +403,9 @@ func MergeProfiles(profiles []ir.Profile) ir.Profile {
 			lostFinalWithoutResolvers = lostFinalWithoutResolvers || p.DNS.LostFinalResolver
 		case p.DNS.HasSourceDNS && !hostsOnly && (!merged.DNS.HasSourceDNS ||
 			merged.DNS.DefaultsOnly && !p.DNS.DefaultsOnly || dnsDirectOnly(merged.DNS) && complete):
+			if complete && merged.DNS.HasSourceDNS && dnsDirectOnly(merged.DNS) {
+				replacedDirectOnly = true
+			}
 			merged.DNS = cloneSemanticDNS(p.DNS)
 			merged.DNS.SourceIndex = sourceIndex + 1
 			if merged.DNS.SourceNodeCounts == nil && (len(merged.DNS.RawMihomoDNS) > 0 || len(merged.DNS.SourceDNSGroups) > 0) {
@@ -421,28 +434,29 @@ func MergeProfiles(profiles []ir.Profile) ir.Profile {
 		if merged.Meta.ProfileTitle == "" && p.Meta.ProfileTitle != "" {
 			merged.Meta.ProfileTitle = p.Meta.ProfileTitle
 		}
-		if merged.Meta.ProfileUpdateInterval == "" && p.Meta.ProfileUpdateInterval != "" {
-			merged.Meta.ProfileUpdateInterval = p.Meta.ProfileUpdateInterval
+		if merged.Meta.ProfileUpdateInterval == "" {
+			merged.Meta.ProfileUpdateInterval = submeta.Interval(p.Meta.ProfileUpdateInterval)
 		}
 		if merged.Meta.ContentDisposition == "" && p.Meta.ContentDisposition != "" {
 			merged.Meta.ContentDisposition = p.Meta.ContentDisposition
 		}
 
-		hasTraffic := p.Meta.HasTrafficInfo
+		userinfo := submeta.Userinfo(p.Meta.SubscriptionUserinfo)
+		if firstUserinfo == "" {
+			firstUserinfo = userinfo
+		}
+		hasTraffic := p.Meta.HasTrafficInfo && (p.Meta.SubscriptionUserinfo == "" || userinfo != "")
 		pUsed, pTotal, pExpire := p.Meta.UsedBytes, p.Meta.TotalBytes, p.Meta.ExpireUnix
-		if !hasTraffic && p.Meta.SubscriptionUserinfo != "" {
-			if u, t, e, ok := ParseUserinfo(p.Meta.SubscriptionUserinfo); ok {
+		if !hasTraffic && userinfo != "" {
+			if u, t, e, ok := ParseUserinfo(userinfo); ok {
 				pUsed, pTotal, pExpire = u, t, e
 				hasTraffic = true
 			}
 		}
 		if hasTraffic {
 			trafficSources++
-			if firstTrafficUserinfo == "" && p.Meta.SubscriptionUserinfo != "" {
-				firstTrafficUserinfo = p.Meta.SubscriptionUserinfo
-			}
-			if firstUserinfo == "" && p.Meta.SubscriptionUserinfo != "" {
-				firstUserinfo = p.Meta.SubscriptionUserinfo
+			if firstTrafficUserinfo == "" {
+				firstTrafficUserinfo = userinfo
 			}
 			merged.Meta.HasTrafficInfo = true
 			merged.Meta.UsedBytes = addTraffic(merged.Meta.UsedBytes, pUsed)
@@ -450,8 +464,6 @@ func MergeProfiles(profiles []ir.Profile) ir.Profile {
 			if pExpire > 0 && (merged.Meta.ExpireUnix == 0 || pExpire < merged.Meta.ExpireUnix) {
 				merged.Meta.ExpireUnix = pExpire
 			}
-		} else if firstUserinfo == "" && p.Meta.SubscriptionUserinfo != "" {
-			firstUserinfo = p.Meta.SubscriptionUserinfo
 		}
 
 		source := 0
@@ -464,7 +476,7 @@ func MergeProfiles(profiles []ir.Profile) ir.Profile {
 	if hostConflicts > 0 {
 		merged.Meta.Warnings = append(merged.Meta.Warnings, fmt.Sprintf("多个来源的 hosts 有 %d 条映射冲突，已保留各域名首次出现的值", hostConflicts))
 	}
-	merged.DNS.ReplacedDirectOnly = hasDirectOnly && hasGeneralDNSResolvers(merged.DNS)
+	merged.DNS.ReplacedDirectOnly = replacedDirectOnly
 	merged.DNS.DroppedPolicies += droppedWithoutResolvers
 	if droppedResolversWithoutResolvers {
 		merged.DNS.HasSourceDNS = true

@@ -11,10 +11,11 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/keleyaa/subweb/internal/submeta"
 )
 
 // Error represents a classified outbound security or network error safe for problem mapping.
@@ -42,11 +43,6 @@ const (
 	UASurge        = "Surge/3390 CFNetwork/1568.200.51 Darwin/24.1.0"
 	UAShadowrocket = "Shadowrocket/2450 CFNetwork/1568.200.51 Darwin/24.1.0"
 	UADefault      = UAMihomo
-)
-
-var (
-	userinfoCleanRe = regexp.MustCompile(`^[A-Za-z0-9_;,=+ \t.-]{1,256}$`)
-	intCleanRe      = regexp.MustCompile(`^[0-9]{1,8}$`)
 )
 
 // Resolver abstracts DNS lookup for deterministic SSRF testing.
@@ -344,27 +340,11 @@ func (f *Fetcher) fetchOneHop(ctx context.Context, target *url.URL, addrs []neti
 	return FetchResult{
 		Body:                  body,
 		ContentType:           strings.ToLower(strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0])),
-		SubscriptionUserinfo:  sanitizeUserinfo(resp.Header.Get("Subscription-Userinfo")),
-		ProfileUpdateInterval: sanitizeInterval(resp.Header.Get("Profile-Update-Interval")),
+		SubscriptionUserinfo:  submeta.Userinfo(resp.Header.Get("Subscription-Userinfo")),
+		ProfileUpdateInterval: submeta.Interval(resp.Header.Get("Profile-Update-Interval")),
 		ProfileTitle:          sanitizeTitle(resp.Header.Get("Profile-Title")),
 		ContentDisposition:    sanitizeDisposition(resp.Header.Get("Content-Disposition")),
 	}, "", nil
-}
-
-func sanitizeUserinfo(v string) string {
-	v = strings.Trim(v, " \t")
-	if userinfoCleanRe.MatchString(v) {
-		return v
-	}
-	return ""
-}
-
-func sanitizeInterval(v string) string {
-	v = strings.TrimSpace(v)
-	if intCleanRe.MatchString(v) {
-		return v
-	}
-	return ""
 }
 
 func invalidHeaderRune(r rune) bool {

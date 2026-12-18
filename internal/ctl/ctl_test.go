@@ -986,7 +986,7 @@ func round30InitOptions(dir string) InitOptions {
 		AppDomain: "app.example.com", APIDomain: "api.example.com",
 		APIURL: "https://api.example.com:8443", Port: 24123,
 		ShortLinksEnabled: true, ShortDomain: "short.example.com", ShortLinkTTLSeconds: 3600,
-		TrustedProxyCIDR: "192.0.2.0/24", ManagedEnabled: true, ManagedSnapshotsEnabled: true,
+		TrustedProxyCIDR: "192.0.2.1/32", ManagedEnabled: true, ManagedSnapshotsEnabled: true,
 		TurnstileSiteKey: "fixture-site", TurnstileSecretKey: "fixture-secret", Stdout: io.Discard,
 	}
 }

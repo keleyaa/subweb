@@ -486,7 +486,7 @@ func TestMergedDNSHostsAndResolverPriority(t *testing.T) {
 					t.Errorf("%s %v: expected first mapping and conflict warning: %v %s", target, tc.urls, cfg.Hosts, warnings)
 				}
 			} else if cfg.Hosts["three.example"] != "192.0.2.3" || !slices.Equal(cfg.DNS.Nameserver, []string{"192.0.2.54"}) ||
-				len(cfg.DNS.Direct) != 0 || !strings.Contains(warnings, "direct-nameserver") {
+				len(cfg.DNS.Direct) != 0 || strings.Contains(warnings, "direct-nameserver") != (tc.urls[0] == direct) {
 				t.Errorf("%s %v: unexpected merged DNS: %+v %s", target, tc.urls, cfg, warnings)
 			}
 		}

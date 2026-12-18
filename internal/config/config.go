@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -147,6 +148,17 @@ func IsHex64(s string) bool {
 // IsPlaceholderHex64 identifies the all-zero example value, not general hex tokens.
 func IsPlaceholderHex64(s string) bool {
 	return len(s) == 64 && strings.Trim(s, "0") == ""
+}
+
+// ValidateTurnstileKeys also checks a pair staged before short links are enabled.
+func ValidateTurnstileKeys(site, secret string) error {
+	if strings.TrimSpace(site) != site || strings.TrimSpace(secret) != secret {
+		return errors.New("Turnstile keys must not contain leading or trailing whitespace")
+	}
+	if site == "" || secret == "" {
+		return errors.New("TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are required when TURNSTILE_ENABLED=true")
+	}
+	return nil
 }
 
 // validListenHostname accepts local single-label and fully qualified DNS names.
@@ -293,11 +305,13 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	if cidrRaw := get("TRUSTED_PROXY_CIDR"); cidrRaw != "" {
-		_, network, err := net.ParseCIDR(cidrRaw)
-		if err != nil {
-			return Config{}, fmt.Errorf("TRUSTED_PROXY_CIDR %q is invalid: %w", cidrRaw, err)
+		prefix, err := netip.ParsePrefix(cidrRaw)
+		if err != nil || !prefix.IsSingleIP() {
+			return Config{}, errors.New("TRUSTED_PROXY_CIDR must be a single proxy address (IPv4 /32 or IPv6 /128)")
 		}
-		cfg.TrustedProxyCIDR = network
+		// Match the form used by trustedProxy, including IPv4-mapped IPv6.
+		addr := prefix.Addr().Unmap()
+		cfg.TrustedProxyCIDR = &net.IPNet{IP: addr.AsSlice(), Mask: net.CIDRMask(addr.BitLen(), addr.BitLen())}
 	}
 
 	for _, key := range []string{"IP_HASH_SECRET", "MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN"} {
@@ -366,11 +380,8 @@ func Load(getenv func(string) string) (Config, error) {
 		cfg.TurnstileSiteKey = getenv("TURNSTILE_SITE_KEY")
 		cfg.TurnstileSecretKey = getenv("TURNSTILE_SECRET_KEY")
 		if cfg.TurnstileEnabled {
-			if strings.TrimSpace(cfg.TurnstileSiteKey) != cfg.TurnstileSiteKey || strings.TrimSpace(cfg.TurnstileSecretKey) != cfg.TurnstileSecretKey {
-				return Config{}, errors.New("Turnstile keys must not contain leading or trailing whitespace")
-			}
-			if cfg.TurnstileSiteKey == "" || cfg.TurnstileSecretKey == "" {
-				return Config{}, errors.New("TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are required when TURNSTILE_ENABLED=true")
+			if err := ValidateTurnstileKeys(cfg.TurnstileSiteKey, cfg.TurnstileSecretKey); err != nil {
+				return Config{}, err
 			}
 		}
 	} else {

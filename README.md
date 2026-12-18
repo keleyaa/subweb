@@ -95,6 +95,7 @@ curl -fsSG --noproxy '*' \
 
 ### 转换与部署兼容性
 
+- **升级前检查** `TRUSTED_PROXY_CIDR`。若启用转发头，只填写实际反代的单地址（IPv4 `/32` 或 IPv6 `/128`）。旧的宽网段会导致启动失败，详见[升级与回退](docs/operations.md#升级与回退)。
 - 需要**保留原有分流**时，使用完整配置，先检查 `preserve` 的诊断结果。它默认开启。需要拒绝近似转换时加 `strict=1`，DNS 无法等价保留会返回 422 `dns_incompatible`。
 - **只取节点**时选择 `list=true`。分享链接不携带全局 DNS 或规则。显式填写远程 INI 后，分享链接目标也会下载并检查该配置。
 - **订阅源限制服务器 IP** 时，可选 `mode=provider` 让客户端直拉 HTTPS 订阅。仅适用于 Mihomo、Stash、Surge 6 完整配置，Surge 6 只接受一个来源。

@@ -53,8 +53,12 @@ func TestMergedDirectPoolWarningHeaders(t *testing.T) {
 				}
 				diag := do(s, http.MethodGet, "api.example.com", path+"&inspect=1", "", nil)
 				var report inspect.Report
+				replacements := 0
+				if strings.HasPrefix(urls, direct+"|") {
+					replacements = 1
+				}
 				if diag.Code != http.StatusOK || json.Unmarshal(diag.Body.Bytes(), &report) != nil ||
-					report.DNSStatus != wantStatus || strings.Count(strings.Join(report.Warnings, " "), "direct-nameserver") != 1 {
+					report.DNSStatus != wantStatus || strings.Count(strings.Join(report.Warnings, " "), "direct-nameserver") != replacements {
 					t.Errorf("%s: inspection=%d status=%q warnings=%v", urls, diag.Code, report.DNSStatus, report.Warnings)
 				}
 				for _, params := range []string{"&strict=1", "&strict=1&inspect=1"} {

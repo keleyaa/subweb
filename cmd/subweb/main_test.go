@@ -288,8 +288,8 @@ func TestInitTurnstilePreferenceWhileShortLinksDisabled(t *testing.T) {
 		{[]string{"--short-links=false", "--turnstile=false"}, "false", false},
 		{[]string{"--short-links=true"}, "false", false},
 		{[]string{"--short-links=false"}, "false", false},
-		{[]string{"--short-links=false", "--turnstile=true"}, "true", false},
-		{[]string{"--short-links=true"}, "true", true},
+		{[]string{"--short-links=false", "--turnstile=true"}, "false", true},
+		{[]string{"--short-links=true"}, "false", false},
 	} {
 		err := run("init", append(base, tc.flags...))
 		if tc.requiresKeys {
@@ -599,6 +599,33 @@ func TestInitRejectsExplicitEmptyOverrides(t *testing.T) {
 		}
 	}
 	if err := run("init", nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestR47InitPreconfigureTurnstileCLI(t *testing.T) {
+	t.Chdir(t.TempDir())
+	stdin, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	if _, err := writer.WriteString("fixture-secret\n"); err != nil {
+		t.Fatal(err)
+	}
+	writer.Close()
+	original := os.Stdin
+	os.Stdin = stdin
+	defer func() { os.Stdin = original }()
+	args := []string{"--image", "example.com/subweb@sha256:" + strings.Repeat("a", 64), "--app-domain=app.example.com", "--api-domain=api.example.com", "--short-domain=s.example.com", "--short-links=false", "--turnstile=true", "--turnstile-site-key=fixture-site", "--turnstile-secret-stdin"}
+	if err := run("init", args); err != nil {
+		t.Fatal(err)
+	}
+	m, err := ctl.ParseEnvFile(".env")
+	if err != nil || m["TURNSTILE_ENABLED"] != "true" || m["TURNSTILE_SITE_KEY"] != "fixture-site" || m["TURNSTILE_SECRET_KEY"] != "fixture-secret" || m["SHORT_LINKS_ENABLED"] != "false" {
+		t.Fatal("missing preconfigured Turnstile settings")
+	}
+	if err := run("init", []string{"--short-links=true"}); err != nil {
 		t.Fatal(err)
 	}
 }

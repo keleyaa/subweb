@@ -32,6 +32,7 @@ import (
 	"github.com/keleyaa/subweb/internal/netguard"
 	"github.com/keleyaa/subweb/internal/ratelimit"
 	"github.com/keleyaa/subweb/internal/store"
+	"github.com/keleyaa/subweb/internal/submeta"
 	"github.com/keleyaa/subweb/internal/turnstile"
 )
 
@@ -565,8 +566,8 @@ func setSubscriptionHeaders(h http.Header, headers *store.ManagedSnapshotHeaders
 		return
 	}
 	for name, value := range map[string]string{
-		"Subscription-Userinfo":   headers.SubscriptionUserinfo,
-		"Profile-Update-Interval": headers.ProfileUpdateInterval,
+		"Subscription-Userinfo":   submeta.Userinfo(headers.SubscriptionUserinfo),
+		"Profile-Update-Interval": submeta.Interval(headers.ProfileUpdateInterval),
 		"Content-Disposition":     headers.ContentDisposition,
 	} {
 		if value == "" || len(value) > 4096 {

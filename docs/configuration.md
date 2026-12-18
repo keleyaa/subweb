@@ -37,7 +37,7 @@
 | `APP_ORIGIN` | `https://${APP_DOMAIN}` | 前端页面和写操作的 HTTPS 源，用于 canonical、Open Graph、Twitter 图片、JSON-LD、sitemap 和 robots。支持为非标准端口显式配置 `https://域名:端口`。主机须与 `APP_DOMAIN` 一致，不接受路径、账号、查询或片段 |
 | `API_DOMAIN` | 必填 | `/sub` 与 `/managed/*` 转换域名（须与 `APP_DOMAIN` 不同） |
 | `API_URL` | `https://${API_DOMAIN}` | 暴露给前端的转换 API 根地址，仅填写协议、主机和可选端口（1–65535）。协议和主机名统一转为小写。HTTPS 要求合法域名，HTTP 仅允许 `127.0.0.1` 或 `localhost` |
-| `TRUSTED_PROXY_CIDR` | 空 | `init` 首次在 Compose 目录中探测默认网桥网关，探测失败须显式指定。非 Compose 目录首次初始化（含空文件、仅注释或示例镜像占位符）默认使用 `127.0.0.1/32`。仅当原 `SUBWEB_IMAGE` 含有效的不可变摘要时视为已安装并保留原设置。已有可变标签、畸形引用或占位符时请用 `--image` 提供有效镜像，未指定代理地址时重新按首次安装处理。空值禁用转发头。按实际对端设置单地址 `/32` 或 `/128`，启动后用 `doctor`、`verify` 复核 |
+| `TRUSTED_PROXY_CIDR` | 空 | `init` 首次在 Compose 目录中探测默认网桥网关，探测失败须显式指定。非 Compose 目录首次初始化（含空文件、仅注释或示例镜像占位符）默认使用 `127.0.0.1/32`。仅当原 `SUBWEB_IMAGE` 含有效的不可变摘要时视为已安装并保留原设置。已有可变标签、畸形引用或占位符时请用 `--image` 提供有效镜像，未指定代理地址时重新按首次安装处理。空值禁用转发头。仅接受单个 IPv4 `/32` 或 IPv6 `/128`，IPv4 映射地址如 `::ffff:172.18.0.1/128` 按 IPv4 单地址匹配。宽网段、无前缀地址或列表会使初始化和启动失败。启动后用 `doctor`、`verify` 复核 |
 | `CUSTOM_BACKEND_ENABLED` | `true` | 是否允许用户在前端指定自定义转换后端 |
 
 例如，工作台位于 `https://sub.example.com:8443`，后端位于 `https://api.example.com:8443`，短链位于 `https://s.example.com:8443`。域名字段只写主机名，公开地址才带协议与端口。
@@ -71,6 +71,8 @@ SHORT_ORIGIN=https://s.example.com:8443
 | `MANAGED_SUBSCRIPTIONS_ENABLED` | `false` | 是否启用托管订阅 |
 | `MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN` | 开启必填 | 64 位小写十六进制托管管理令牌，拒绝全零占位值 |
 | `MANAGED_SUBSCRIPTIONS_ALLOW_SNAPSHOTS` | `false` | 是否允许上游失败时回退至最近一份不超过 512 KiB 的成功快照 |
+
+`subweb init --short-links=false --turnstile=true` 会预存启用偏好和整对密钥。首次配置时用 `--turnstile-site-key` 指定站点公钥，配合 `--turnstile-secret-stdin` 从标准输入读取一行服务端密钥。已有配套密钥可以复用，更换公钥时必须同时提供对应的服务端密钥。缺少任一项会终止初始化。仅关闭短链会保留原有偏好和密钥，显式关闭 Turnstile 也不会清除已保存的密钥。
 
 ### 转换额度与超时
 
@@ -192,7 +194,9 @@ SHORT_ORIGIN=https://s.example.com:8443
 
 每份来源和合并结果最多展示 100 种告警，优先保留转换阶段的告警，同一优先级按出现顺序保留。按完整原文合并计数，单条显示内容含次数最多 1024 字节。超限时另列省略的种类数和出现次数，多源合并时标明相关来源的序号。为限制内存占用，超过 4096 种告警后，省略种类数可能只显示下限，出现次数仍完整统计。
 
-订阅流量响应头 `Subscription-Userinfo` 支持逗号或分号分隔的计数器，以及 `1e+09` 形式的数值。包含换行、非法字符或超过 256 个有效字符的头会被丢弃。
+订阅流量响应头 `Subscription-Userinfo` 支持逗号或分号分隔的计数器，以及 `1e+09` 形式的数值。去除两端空格和制表符后，只接受 1–256 个 ASCII 字母、数字、空格、制表符或 `_;,=+.-` 中的字符。`Profile-Update-Interval` 只接受 1–8 位十进制数字。
+
+上游有效 HTTP 头优先。缺少时，转换器会从正文前 4 KiB 内的完整 `#` 或 `//` 注释行读取同名字段，使用相同校验。无效值不参与流量诊断、多源汇总或响应头转发。作为下载文件名的 `profile-title` 还会过滤控制字符和文件名中的特殊字符。
 
 解析和转换时跳过的节点会给出受长度限制的名称和具体原因。已识别但暂不支持的 Mihomo 节点（如独立的 `direct`、`reject`、`dns`、`rematch`、`easytier`）与 sing-box 节点（如 `ssh`、`tor`、`shadowtls`、`shadowsocksr`）会与非法类型区分。sing-box 的 `direct`、`block`、`dns`、`selector`、`urltest` 控制出站不计作订阅节点。因解析失败或节点不兼容而全部被过滤时，普通转换返回 400 `no_nodes`，说明首个丢弃原因。文本字段无法表示时，`filteredNodes` 中返回 `code=text_field_invalid` 和具体中文原因，不包含字段值。严格模式返回 422 `node_incompatible`。
 
@@ -384,7 +388,7 @@ Hysteria2 的 `hop-interval` 按秒读取，`salamander-password` 或 `obfs-pass
 
 从 sing-box 转换到 Surge 6、Loon 和 Quantumult X 时，全局 DNS 使用 `final` 指定的解析器。省略 `final` 时使用首个解析器。若源中有多台服务器且选中的解析器能写入目标配置，诊断会说明全局解析器的选择。仅此选择可通过严格模式。选中的解析器无法写出时，诊断会提示替换原因。
 
-多源合并时，若启用 `preserve`（默认开启），完整 DNS 配置取代直连专用池后，所有完整配置目标（包括 Clash 和 Stash）都会在 `inspect=1` 的 `warnings` 中提示这次替换。仅发生这种替换时，`dnsStatus` 为 `translated`，GET 和 HEAD 省略解析器池告警头，严格模式可通过。
+多源合并时，若启用 `preserve`（默认开启），完整 DNS 配置取代直连专用池后，所有完整配置目标（包括 Clash 和 Stash）都会在 `inspect=1` 的 `warnings` 中提示这次替换。仅发生这种替换时，`dnsStatus` 为 `translated`，GET 和 HEAD 省略解析器池告警头，严格模式可通过。若已选中完整配置，后来的直连专用池不会触发替换告警，Clash 和 Stash 完整保留原生配置时仍显示 `preserved`。
 
 启用 `preserve` 后，如果目标还需要改用默认解析器，例如 Surge 4 或 Surfboard 无法保留所选的 DoH 解析器，诊断会显示 `dns_resolver_replaced`，GET 和 HEAD 会返回 `dns_pool_approximated` 告警头，严格模式返回 422。
 
