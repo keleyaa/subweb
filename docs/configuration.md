@@ -361,6 +361,15 @@ Hysteria2 的 `hop-interval` 按秒读取，`salamander-password` 或 `obfs-pass
 
 先查看来源的 `dns` 与 `hosts`，再检查目标能否保留解析器、出站组和策略。需要判断是否允许降级时，对同一份输入比较普通诊断与 `strict=1` 的结果。
 
+### DNS 数量与展开限制
+
+以下上限在转换和诊断时都生效。超限返回 HTTP 400 `config_invalid`，错误仅说明超限字段与阈值，不输出部分配置。
+
+- sing-box 的 `dns.rules` 最多 4,096 条。规则中的 `domain`、`domain_suffix`、`domain_keyword` 数组按元素累计，合计最多 4,096 项。
+- 每个来源及同一次请求的所有来源，展开后的普通策略与代理服务器策略合计最多 4,096 条。Mihomo 的 `nameserver-policy` 和 `proxy-server-nameserver-policy` 共用额度。逗号分隔的模式逐项计数，重复项也占用额度。选择 DNS 来源前先检查总数。
+- 每份 DNS 配置的策略与解析器组合最多 16,384 个。每个组合累加模式、解析器主机、路径、查询串和出站标签的字节数，合计最多 8 MiB，防止同一长地址或整个解析器池随策略重复展开。
+- 每个来源和合并结果中的 `hosts` 最多 20,000 条地址记录，同一域名的多个地址分别计数。每份 `fake-ip-filter` 最多 20,000 项。启用 fake-ip 时，域名模式下的集合名逐项计数，规则模式下的正则表达式不按逗号拆分。
+
 ### 多来源合并与解析器选择
 
 多源转换支持将仅含 sing-box DNS 配置的 JSON 与节点源合并，未能保留的 DNS 规则仍会计入诊断。仅包含 WireGuard 端点的 sing-box 节点列表输出 `endpoints` 和空数组 `outbounds: []`。

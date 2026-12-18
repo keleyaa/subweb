@@ -166,3 +166,26 @@ it('localizes the actual backend error codes, including canceled requests', asyn
     expect(value, code).toMatch(/\p{Script=Han}/u);
   }
 });
+
+it.each([
+  'DNS 策略数量超过上限 4096',
+  'DNS hosts 条目超过上限 20000',
+  'DNS fake-ip-filter 条目超过上限 20000',
+  'DNS 策略与解析器组合超过上限 16384',
+  'DNS 策略展开内容超过上限 8388608 字节',
+])('keeps the specific conversion limit without unrelated group advice (%s)', async message => {
+  expect(codes).toContain('config_invalid');
+  const res = Response.json({ error: { code: 'config_invalid', message } }, { status: 400 });
+  const text = await readServerError(res, '诊断失败');
+  expect(text).toContain(message);
+  expect(text).not.toContain('策略组');
+});
+
+it('keeps the detail privacy filter for conversion limit errors', async () => {
+  const res = Response.json({
+    error: { code: 'config_invalid', message: 'DNS 策略数量超过上限 4096 https://example.test/s?token=private' },
+  }, { status: 400 });
+  const text = await readServerError(res, '诊断失败');
+  expect(text).not.toContain('private');
+  expect(text).not.toContain('example.test');
+});

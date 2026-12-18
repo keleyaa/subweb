@@ -599,6 +599,9 @@ func (e DNSDialerError) Unwrap() error { return ErrDNSDetour }
 
 func singboxDNS(plan ir.CompiledPlan, opts ir.ConversionOptions, primary string, valid map[string]bool, route jm) (jm, error) {
 	src := plan.DNS
+	if err := src.CheckLimits(); err != nil {
+		return nil, err
+	}
 	preserveHosts := opts.Preserve && plan.DNSPreserved && src.HasSourceDNS
 	preserve := preserveHosts && !MihomoDNSDisabled(src)
 

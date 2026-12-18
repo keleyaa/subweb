@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"net/netip"
@@ -21,8 +22,58 @@ var singboxProxyTypes = map[string]ir.Protocol{
 	"snell": ir.ProtoSnell, "wireguard": ir.ProtoWireGuard, "socks": ir.ProtoSOCKS5, "http": ir.ProtoHTTP,
 }
 
+// Avoid materializing a large []any (or thousands of rule maps) just to
+// reject it. Count only arrays under /dns/rules, not routing rules. Scalar
+// lists and the effective policy count are checked again during expansion.
+func checkSingBoxDNSArrays(ctx context.Context, data []byte) error {
+	// Even a one-byte JSON value needs a separator between entries.
+	if len(data) < 2*ir.MaxDNSPolicies {
+		return nil
+	}
+	dec := jsontext.NewDecoder(subscriptionReader{ctx, bytes.NewReader(data)})
+	const rulesDepth = 3 // root object, dns object, rules array
+	inRules := false
+	remaining := ir.MaxDNSPolicies
+	for dec.PeekKind() != 0 {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		depth := dec.StackDepth()
+		if depth < rulesDepth {
+			inRules = false
+		} else if depth == rulesDepth && tok.Kind() == '[' {
+			inRules = dec.StackPointer() == "/dns/rules"
+		}
+		if !inRules {
+			continue
+		}
+		if _, count := dec.StackIndex(rulesDepth); count > ir.MaxDNSPolicies {
+			return ir.ErrTooManyDNSPolicies
+		}
+		if depth == rulesDepth+2 && tok.Kind() == '[' {
+			switch dec.StackPointer().LastToken() {
+			case "domain", "domain_suffix", "domain_keyword":
+				for dec.PeekKind() != ']' {
+					if remaining == 0 {
+						return ir.ErrTooManyDNSPolicies
+					}
+					if err := dec.SkipValue(); err != nil {
+						return err
+					}
+					remaining--
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func parseSingBox(ctx context.Context, data []byte, meta ir.SourceMeta) (ir.Profile, error) {
 	data = validUTF8Bytes(data)
+	if err := checkSingBoxDNSArrays(ctx, data); err != nil {
+		return ir.Profile{}, fmt.Errorf("sing-box JSON: %w", err)
+	}
 	var doc map[string]any
 	if err := jsonv2.UnmarshalRead(subscriptionReader{ctx, bytes.NewReader(data)}, &doc); err != nil {
 		return ir.Profile{}, fmt.Errorf("invalid sing-box JSON: %w", err)
@@ -697,6 +748,9 @@ func promoteSingBoxHosts(ctx context.Context, server map[string]any, out *ir.Sem
 	if len(entries) == 0 {
 		return false, nil
 	}
+	if len(entries) > ir.MaxDNSHostEntries {
+		return false, ir.ErrTooManyDNSHosts
+	}
 	if out.Hosts == nil {
 		out.Hosts = make(map[string]string, len(entries))
 	}
@@ -708,6 +762,9 @@ func promoteSingBoxHosts(ctx context.Context, server map[string]any, out *ir.Sem
 		items, ok := value.([]any)
 		if !ok {
 			items = []any{value}
+		}
+		if len(items) > ir.MaxDNSHostEntries {
+			return false, ir.ErrTooManyDNSHosts
 		}
 		var ips []string
 		for _, item := range items {
@@ -727,6 +784,9 @@ func promoteSingBoxHosts(ctx context.Context, server map[string]any, out *ir.Sem
 		if prior, exists := out.Hosts[name]; exists && prior != addresses {
 			complete = false
 			continue
+		}
+		if len(out.Hosts) >= ir.MaxDNSHostEntries && out.Hosts[name] == "" {
+			return false, ir.ErrTooManyDNSHosts
 		}
 		out.Hosts[name] = addresses
 	}
@@ -1002,6 +1062,9 @@ func parseSingBoxDNS(ctx context.Context, d map[string]any, outbounds []any, met
 		meta.AddWarning("sing-box DNS settings contain options that are not preserved")
 	}
 	if rules, ok := d["rules"].([]any); ok {
+		if len(rules) > ir.MaxDNSPolicies {
+			return ir.SemanticDNS{}, ir.ErrTooManyDNSPolicies
+		}
 		for _, item := range rules {
 			if err := ctx.Err(); err != nil {
 				return ir.SemanticDNS{}, err
@@ -1043,15 +1106,18 @@ func parseSingBoxDNS(ctx context.Context, d map[string]any, outbounds []any, met
 				meta.AddWarning("sing-box DNS rule with unsupported conditions or action was omitted")
 				continue
 			}
-			if len(asStrList(rule["domain"]))+len(asStrList(rule["domain_suffix"]))+len(asStrList(rule["domain_keyword"])) == 0 {
-				out.DroppedPolicies++
-				meta.AddWarning("sing-box DNS rule without a supported domain match was omitted")
-				continue
-			}
+			before := len(out.Policies)
 			for _, key := range []string{"domain", "domain_suffix", "domain_keyword"} {
-				for _, pattern := range asStrList(rule[key]) {
+				for pattern := range strList(rule[key]) {
+					if len(out.Policies) >= ir.MaxDNSPolicies {
+						return ir.SemanticDNS{}, ir.ErrTooManyDNSPolicies
+					}
 					out.Policies = append(out.Policies, ir.DNSPolicyRule{MatchType: key, Pattern: pattern, Servers: []ir.DNSServer{server}})
 				}
+			}
+			if len(out.Policies) == before {
+				out.DroppedPolicies++
+				meta.AddWarning("sing-box DNS rule without a supported domain match was omitted")
 			}
 		}
 	}

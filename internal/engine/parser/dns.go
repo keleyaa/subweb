@@ -459,11 +459,14 @@ func formatTypedDNSRaw(dnsType, host string, port int, path string) string {
 // parseMihomoPolicyPattern converts a Mihomo nameserver-policy key (which may contain
 // comma-separated patterns like "geosite:cn,private" or "+.example.com") into canonical
 // (matchType, pattern) pairs.
-func parseMihomoPolicyPatterns(rawKey string) [][2]string {
-	parts := strings.Split(rawKey, ",")
+func parseMihomoPolicyPatterns(rawKey string, remaining int) ([][2]string, error) {
 	var out [][2]string
 	inheritedPrefix := ""
-	for _, part := range parts {
+	for part := range strings.SplitSeq(rawKey, ",") {
+		if remaining <= 0 {
+			return nil, ir.ErrTooManyDNSPolicies
+		}
+		remaining--
 		p := strings.TrimSpace(part)
 		if p == "" {
 			continue
@@ -531,7 +534,7 @@ func parseMihomoPolicyPatterns(rawKey string) [][2]string {
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // Mark each concrete DNS dependency once per source. A non-system

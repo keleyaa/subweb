@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"iter"
 	"maps"
 	"net/netip"
 	"net/url"
@@ -221,23 +222,28 @@ func asMap(v any) map[string]any {
 }
 
 func asStrList(v any) []string {
-	var out []string
-	add := func(s string) {
-		if s = strings.TrimSpace(s); s != "" {
-			out = append(out, s)
+	return slices.Collect(strList(v))
+}
+
+// Stream comma-separated scalars as well as arrays so callers with a budget
+// can stop without allocating a second full list.
+func strList(v any) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		switch t := v.(type) {
+		case []any:
+			for _, item := range t {
+				if s := strings.TrimSpace(scalarText(item)); s != "" && !yield(s) {
+					return
+				}
+			}
+		case string:
+			for part := range strings.SplitSeq(t, ",") {
+				if s := strings.TrimSpace(part); s != "" && !yield(s) {
+					return
+				}
+			}
 		}
 	}
-	switch t := v.(type) {
-	case []any:
-		for _, e := range t {
-			add(scalarText(e))
-		}
-	case string:
-		for s := range strings.SplitSeq(t, ",") {
-			add(s)
-		}
-	}
-	return out
 }
 
 // A missing list permits the client's default. An explicitly empty list must
@@ -388,15 +394,8 @@ func parseMihomoYAML(ctx context.Context, root *yaml.Node, meta ir.SourceMeta) (
 		}
 	}
 	retainMihomoDirects(&prof, directs)
-	if h := asMap(doc["hosts"]); len(h) > 0 {
-		if prof.DNS.Hosts == nil {
-			prof.DNS.Hosts = map[string]string{}
-		}
-		for k, v := range h {
-			if s := strings.Join(asStrList(v), ","); s != "" {
-				prof.DNS.Hosts[k] = s
-			}
-		}
+	if err := addMihomoHosts(&prof.DNS, asMap(doc["hosts"])); err != nil {
+		return ir.Profile{}, err
 	}
 	if len(prof.DNS.Hosts) > 0 {
 		prof.DNS.HasSourceDNS = true
@@ -801,6 +800,35 @@ func mihomoResolverEntries(value any) []string {
 	}
 }
 
+// Both DNS-local and top-level hosts may supply several answers per name.
+// The top-level value takes precedence, including at the budget boundary.
+func addMihomoHosts(dns *ir.SemanticDNS, hosts map[string]any) error {
+	if len(hosts) == 0 {
+		return nil
+	}
+	if len(hosts) > ir.MaxDNSHostEntries {
+		return ir.ErrTooManyDNSHosts
+	}
+	if dns.Hosts == nil {
+		dns.Hosts = make(map[string]string, len(hosts))
+	}
+	remaining := ir.MaxDNSHostEntries
+	for name, v := range hosts {
+		var items []string
+		for item := range strList(v) {
+			remaining -= 1 + strings.Count(item, ",")
+			if remaining < 0 {
+				return ir.ErrTooManyDNSHosts
+			}
+			items = append(items, item)
+		}
+		if len(items) > 0 {
+			dns.Hosts[name] = strings.Join(items, ",")
+		}
+	}
+	return nil
+}
+
 func parseMihomoDNS(ctx context.Context, d map[string]any, nodes []ir.ProxyNode, doc map[string]any, directs ...map[string]any) (ir.SemanticDNS, error) {
 	groups, _ := doc["proxy-groups"].([]any)
 	out := ir.SemanticDNS{HasSourceDNS: true}
@@ -822,6 +850,9 @@ func parseMihomoDNS(ctx context.Context, d map[string]any, nodes []ir.ProxyNode,
 			out.SourceGroupNames[name] = true
 		}
 	}
+	if entries, ok := d["fake-ip-filter"].([]any); ok && len(entries) > ir.MaxDNSFakeIPFilters {
+		return ir.SemanticDNS{}, ir.ErrTooManyDNSFilters
+	}
 	d = cloneAnyMap(d)
 	out.IPv6, out.IPv6Set = flexibleBool(d["ipv6"])
 	out.EnhancedMode = scalarText(d["enhanced-mode"])
@@ -835,7 +866,12 @@ func parseMihomoDNS(ctx context.Context, d map[string]any, nodes []ir.ProxyNode,
 			out.FakeIPFilter = append(out.FakeIPFilter, scalarText(entry))
 		}
 	} else {
-		out.FakeIPFilter = asStrList(d["fake-ip-filter"])
+		for item := range strList(d["fake-ip-filter"]) {
+			if len(out.FakeIPFilter) >= ir.MaxDNSFakeIPFilters {
+				return ir.SemanticDNS{}, ir.ErrTooManyDNSFilters
+			}
+			out.FakeIPFilter = append(out.FakeIPFilter, item)
+		}
 	}
 	if v, ok := flexibleBool(d["respect-rules"]); ok {
 		out.RespectRules = v
@@ -963,6 +999,7 @@ func parseMihomoDNS(ctx context.Context, d map[string]any, nodes []ir.ProxyNode,
 			}
 		}
 	}
+	policyRoom := ir.MaxDNSPolicies
 	for _, key := range []string{"nameserver-policy", "proxy-server-nameserver-policy"} {
 		pol := asMap(d[key])
 		if pol == nil {
@@ -971,6 +1008,9 @@ func parseMihomoDNS(ctx context.Context, d map[string]any, nodes []ir.ProxyNode,
 			}
 			delete(d, key)
 			continue
+		}
+		if len(pol) > ir.MaxDNSPolicies {
+			return ir.SemanticDNS{}, ir.ErrTooManyDNSPolicies
 		}
 		var policies []ir.DNSPolicyRule
 		for _, k := range slices.Sorted(maps.Keys(pol)) {
@@ -987,7 +1027,12 @@ func parseMihomoDNS(ctx context.Context, d map[string]any, nodes []ir.ProxyNode,
 			for _, srv := range parsed {
 				servers = appendUniqueDNSServer(servers, seen, srv)
 			}
-			for _, mp := range parseMihomoPolicyPatterns(k) {
+			patterns, err := parseMihomoPolicyPatterns(k, policyRoom)
+			if err != nil {
+				return ir.SemanticDNS{}, err
+			}
+			policyRoom -= len(patterns)
+			for _, mp := range patterns {
 				policies = append(policies, ir.DNSPolicyRule{MatchType: mp[0], Pattern: mp[1], Servers: servers})
 			}
 		}
@@ -1009,14 +1054,14 @@ func parseMihomoDNS(ctx context.Context, d map[string]any, nodes []ir.ProxyNode,
 		}
 	}
 	if h := asMap(d["hosts"]); h != nil {
-		out.Hosts = map[string]string{}
-		for k, v := range h {
-			if host := strings.Join(asStrList(v), ","); host != "" {
-				out.Hosts[k] = host
-			}
+		if err := addMihomoHosts(&out, h); err != nil {
+			return ir.SemanticDNS{}, err
 		}
 		// The renderer writes the merged mappings at the top level.
 		delete(d, "hosts")
+	}
+	if err := out.CheckLimits(); err != nil {
+		return ir.SemanticDNS{}, err
 	}
 	// Only claim a source DNS topology if it actually carries information.
 	if !hasDNSResolvers(out) && !out.DroppedResolvers {

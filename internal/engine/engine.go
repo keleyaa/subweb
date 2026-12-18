@@ -170,10 +170,15 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 	}
 	opts.NodeListOnly = opts.NodeListOnly || ir.IsURIListTarget(opts.Target)
 	profiles := make([]ir.Profile, len(opts.SourceURLs))
-	var combinedNodes atomic.Int64
+	var combinedNodes, combinedPolicies atomic.Int64
 	accept := func(i int, p ir.Profile) error {
 		if combinedNodes.Add(int64(len(p.Nodes))) > maxCombinedNodes {
 			return Error{http.StatusUnprocessableEntity, "too_many_nodes", fmt.Sprintf("合并后的节点数超过上限 %d", maxCombinedNodes)}
+		}
+		// MergeProfiles selects one resolver topology. Count all parsed
+		// sources first, including policies that selection will omit.
+		if combinedPolicies.Add(int64(len(p.DNS.Policies)+len(p.DNS.ProxyPolicies))) > ir.MaxDNSPolicies {
+			return dnsLimitError(ir.ErrTooManyDNSPolicies)
 		}
 		profiles[i] = p
 		return nil
@@ -215,6 +220,10 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 				if ctxErr := gctx.Err(); ctxErr != nil {
 					return ctxErr
 				}
+				var limit ir.DNSLimitError
+				if errors.As(err, &limit) {
+					return dnsLimitError(limit)
+				}
 				if errors.Is(err, parser.ErrInputTooLarge) {
 					return Error{http.StatusBadGateway, "response_too_large", "upstream subscription exceeds the parser size limit"}
 				}
@@ -232,6 +241,10 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 			p, err := parser.ParseSubscriptionContext(gctx, []byte(src), ir.SourceMeta{SourceCount: 1})
 			if ctxErr := gctx.Err(); ctxErr != nil {
 				return ctxErr
+			}
+			var limit ir.DNSLimitError
+			if errors.As(err, &limit) {
+				return dnsLimitError(limit)
 			}
 			if err != nil {
 				return Error{http.StatusBadRequest, "parse_failed", "inline node could not be parsed"}
@@ -253,6 +266,9 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 	var prof ir.Profile
 	if !opts.ProviderMode {
 		prof = parser.MergeProfiles(profiles)
+		if err := prof.DNS.CheckLimits(); err != nil {
+			return ir.CompiledPlan{}, 0, 0, dnsLimitError(err)
+		}
 	}
 	if opts.Preserve && !opts.NodeListOnly && opts.Target == ir.TargetSingBox && renderer.MihomoDNSDisabled(prof.DNS) {
 		// Do not restore groups or policies from an inactive resolver topology.
@@ -707,7 +723,15 @@ func dnsGroupWarning(target ir.Target, change renderer.DNSGroupChange) string {
 	return strings.Join(actions, "。")
 }
 
+func dnsLimitError(err error) Error {
+	return Error{http.StatusBadRequest, "config_invalid", err.Error()}
+}
+
 func renderError(err error) Error {
+	var limit ir.DNSLimitError
+	if errors.As(err, &limit) {
+		return dnsLimitError(limit)
+	}
 	var empty renderer.EmptyGroupError
 	if errors.As(err, &empty) {
 		return Error{http.StatusUnprocessableEntity, "config_invalid", empty.Detail}

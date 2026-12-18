@@ -130,6 +130,10 @@ func ParseSubscriptionContext(ctx context.Context, body []byte, meta ir.SourceMe
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			profile, err = ir.Profile{}, ctxErr
 		} else if err == nil {
+			if limit := profile.DNS.CheckLimits(); limit != nil {
+				profile, err = ir.Profile{}, limit
+				return
+			}
 			for i := range profile.Nodes {
 				n := &profile.Nodes[i]
 				if (n.Protocol == ir.ProtoVMess || n.Protocol == ir.ProtoVLESS) && n.PacketEncoding != "" && n.CanonicalPacketEncoding() == "" {
@@ -151,7 +155,6 @@ func ParseSubscriptionContext(ctx context.Context, body []byte, meta ir.SourceMe
 	}
 
 	outMeta := normalizeSourceMeta(meta, cleaned)
-	text := string(cleaned)
 
 	// 1. sing-box JSON may also supply just a DNS configuration for merging.
 	if trimmed[0] == '{' && isSingBoxJSON(ctx, trimmed) {
@@ -164,6 +167,7 @@ func ParseSubscriptionContext(ctx context.Context, body []byte, meta ir.SourceMe
 
 	// 2. Surge / Loon INI detection includes proxy sections, DNS-only
 	// General sections and managed configuration banners.
+	text := string(cleaned)
 	if isSurgeINI(ctx, text) {
 		profile, err := parseSurgeINI(ctx, text, outMeta)
 		if err != nil {

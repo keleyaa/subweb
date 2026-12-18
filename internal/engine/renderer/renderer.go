@@ -57,6 +57,9 @@ func Render(plan ir.CompiledPlan, opts ir.ConversionOptions) (body []byte, conte
 // usable member during filtering. It also records the effective DNS map for inspection.
 func RenderWithDiagnostics(source *ir.CompiledPlan, opts ir.ConversionOptions) (body []byte, contentType string, err error) {
 	plan := *source
+	if err := plan.DNS.CheckLimits(); err != nil {
+		return nil, "", err
+	}
 	target := effectiveTarget(plan, opts)
 	plan.Target = target
 	if !opts.NodeListOnly && !ir.IsURIListTarget(target) && len(plan.Groups) > 0 {

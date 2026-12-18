@@ -1,0 +1,76 @@
+package ir
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Count patterns across both policy maps, before any deduplication. A single
+// pattern can also repeat a whole resolver list (including long DoH paths).
+const (
+	MaxDNSPolicies      = 4096
+	MaxDNSHostEntries   = 20000
+	MaxDNSFakeIPFilters = 20000
+	MaxDNSPolicyTargets = 4 * MaxDNSPolicies
+	MaxDNSPolicyBytes   = 8 << 20
+)
+
+// DNSLimitError contains only fixed, client-safe diagnostics.
+type DNSLimitError string
+
+func (e DNSLimitError) Error() string { return string(e) }
+
+var (
+	ErrTooManyDNSPolicies = DNSLimitError(fmt.Sprintf("DNS 策略数量超过上限 %d", MaxDNSPolicies))
+	ErrTooManyDNSHosts    = DNSLimitError(fmt.Sprintf("DNS hosts 条目超过上限 %d", MaxDNSHostEntries))
+	ErrTooManyDNSFilters  = DNSLimitError(fmt.Sprintf("DNS fake-ip-filter 条目超过上限 %d", MaxDNSFakeIPFilters))
+	ErrTooManyDNSTargets  = DNSLimitError(fmt.Sprintf("DNS 策略与解析器组合超过上限 %d", MaxDNSPolicyTargets))
+	ErrDNSPolicyBytes     = DNSLimitError(fmt.Sprintf("DNS 策略展开内容超过上限 %d 字节", MaxDNSPolicyBytes))
+)
+
+// CheckLimits is shared by input parsing, the merged plan and direct render
+// calls. Check fan-out before cloning the per-policy server slices.
+func (d *SemanticDNS) CheckLimits() error {
+	if len(d.Policies)+len(d.ProxyPolicies) > MaxDNSPolicies {
+		return ErrTooManyDNSPolicies
+	}
+	filters := len(d.FakeIPFilter)
+	if filters > MaxDNSFakeIPFilters {
+		return ErrTooManyDNSFilters
+	}
+	// Domain-mode filters can also expand a leading comma list. Commas
+	// inside rule-mode expressions belong to that one expression.
+	if strings.EqualFold(strings.TrimSpace(d.EnhancedMode), "fake-ip") && !strings.EqualFold(d.FakeIPFilterMode, "rule") {
+		for _, filter := range d.FakeIPFilter {
+			if kind, names := MihomoDNSReference(filter, true); kind != "" {
+				filters += strings.Count(names, ",")
+				if filters > MaxDNSFakeIPFilters {
+					return ErrTooManyDNSFilters
+				}
+			}
+		}
+	}
+	hosts := len(d.Hosts)
+	for _, addresses := range d.Hosts {
+		hosts += strings.Count(addresses, ",")
+		if hosts > MaxDNSHostEntries {
+			return ErrTooManyDNSHosts
+		}
+	}
+	var targets, size int
+	for _, policies := range [][]DNSPolicyRule{d.Policies, d.ProxyPolicies} {
+		for _, policy := range policies {
+			targets += len(policy.Servers)
+			if targets > MaxDNSPolicyTargets {
+				return ErrTooManyDNSTargets
+			}
+			for _, server := range policy.Servers {
+				size += len(policy.Pattern) + len(server.Host) + len(server.Path) + len(server.RawQuery) + len(server.DetourTag)
+				if size > MaxDNSPolicyBytes {
+					return ErrDNSPolicyBytes
+				}
+			}
+		}
+	}
+	return nil
+}

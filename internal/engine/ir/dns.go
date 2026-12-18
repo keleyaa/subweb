@@ -129,3 +129,25 @@ func IsDomesticDNS(srv DNSServer) bool {
 	}
 	return false
 }
+
+// MihomoDNSReference mirrors both passes of parseNameServerPolicy. A leading
+// prefix owns the whole list and is matched case-insensitively. A domain-first
+// list recognizes only lower-case references, independently for each part.
+func MihomoDNSReference(value string, leading bool) (kind, names string) {
+	prefix, names, found := strings.Cut(value, ":")
+	if found {
+		switch {
+		case prefix == "rule-set" || leading && strings.EqualFold(prefix, "rule-set"):
+			kind = "rule_set"
+		case prefix == "geosite" || leading && strings.EqualFold(prefix, "geosite"):
+			kind = "geosite"
+		}
+	}
+	if kind == "" {
+		return "", value
+	}
+	if leading && strings.Contains(names, ",") {
+		names, _, _ = strings.Cut(names, ":")
+	}
+	return kind, names
+}
