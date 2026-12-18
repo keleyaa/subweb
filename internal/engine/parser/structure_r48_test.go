@@ -28,13 +28,18 @@ func TestR48JSONLarge(t *testing.T) {
 	t.Run("valid", func(t *testing.T) { parseLarge48(t, largeSingBox48(), 4, "") })
 }
 
-// Give each reader an independent input buffer. Measure just the calls, not
-// fixture construction. The isolated cgroup gate also includes the fixtures.
 func parseLarge48(t *testing.T, data []byte, workers int, wantErr string) {
 	t.Helper()
 	if len(data) < MaxSubscriptionSize*9/10 || len(data) > MaxSubscriptionSize {
 		t.Fatalf("fixture size %d is not near 4 MiB", len(data))
 	}
+	checkParseBudget(t, data, workers, wantErr)
+}
+
+// Give each reader an independent input buffer. Measure just the calls, not
+// fixture construction. The isolated cgroup gate also includes the fixtures.
+func checkParseBudget(t *testing.T, data []byte, workers int, wantErr string) {
+	t.Helper()
 	inputs := make([][]byte, workers)
 	inputs[0] = data
 	for i := 1; i < workers; i++ {
@@ -54,7 +59,7 @@ func parseLarge48(t *testing.T, data []byte, workers int, wantErr string) {
 					t.Errorf("nodes=%d rejected=%d err=%v", len(p.Nodes), p.RejectedCount, err)
 				}
 			} else if err == nil || err.Error() != wantErr || len(p.Nodes) != 0 || p.RejectedCount != 0 || p.Meta.Format != "" {
-				t.Errorf("partial format=%q nodes=%d rejected=%d err=%v", p.Meta.Format, len(p.Nodes), p.RejectedCount, err)
+				t.Errorf("partial format=%q nodes=%d rejected=%d err=%.150v", p.Meta.Format, len(p.Nodes), p.RejectedCount, err)
 			}
 		})
 	}

@@ -14,6 +14,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/keleyaa/subweb/internal/engine/ir"
+	"github.com/keleyaa/subweb/internal/engine/yamlcheck"
 )
 
 var (
@@ -234,6 +235,12 @@ func parseClashPayloadItems(ctx context.Context, body []byte) ([]string, error) 
 		return nil, ctx.Err()
 	}
 	if err == nil && len(root.Content) > 0 && root.Content[0].Kind == yaml.MappingNode {
+		if err := yamlcheck.CheckKeys(ctx, &root); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, invalid
+		}
 		var doc struct {
 			Payload yaml.Node `yaml:"payload"`
 		}

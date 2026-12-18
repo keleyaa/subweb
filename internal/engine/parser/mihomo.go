@@ -17,6 +17,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/keleyaa/subweb/internal/engine/ir"
+	"github.com/keleyaa/subweb/internal/engine/yamlcheck"
 )
 
 const (
@@ -67,6 +68,10 @@ func subscriptionYAML(ctx context.Context, raw, cleaned []byte) (*yaml.Node, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// A key violation in a parsed original is not a repairable syntax error.
+	if originalErr == yamlcheck.ErrDuplicateKey || originalErr == yamlcheck.ErrComplexKey {
+		return nil, originalErr
+	}
 	if originalErr == nil && sameYAMLStructure(original, repaired) {
 		return original, nil
 	}
@@ -91,7 +96,7 @@ func sameYAMLStructure(a, b *yaml.Node) bool {
 	return true
 }
 
-// validateYAMLAST parses YAML into a node tree and rejects alias bombs / excessive nesting.
+// validateYAMLAST checks structure, alias limits and mapping keys before Node.Decode.
 func validateYAMLAST(ctx context.Context, data []byte) (*yaml.Node, error) {
 	if err := precheckYAML(ctx, data); err != nil {
 		return nil, err
@@ -135,6 +140,9 @@ func decodeYAMLAST(ctx context.Context, data []byte) (*yaml.Node, error) {
 		return nil
 	}
 	if err := walk(&root, 0); err != nil {
+		return nil, err
+	}
+	if err := yamlcheck.CheckKeys(ctx, &root); err != nil {
 		return nil, err
 	}
 	return &root, nil
