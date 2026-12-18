@@ -592,18 +592,19 @@ type DNSDialerTarget struct {
 
 // SemanticDNS holds the extracted and validated private/encrypted DNS topology from the source profile.
 type SemanticDNS struct {
-	HasSourceDNS      bool                       `json:"hasSourceDns"`
-	NativeRCode       bool                       `json:"-"` // A native rcode:// response must not turn into an upstream query.
-	DroppedPolicies   int                        `json:"-"`
-	DroppedResolvers  bool                       `json:"-"`
-	LostNameservers   bool                       `json:"-"` // An explicit primary pool lost every entry.
-	EmptyNameserver   bool                       `json:"-"` // Omit an empty primary list when enabling native DNS.
-	LostFinalResolver bool                       `json:"-"` // A selected sing-box server cannot be used as a global resolver.
-	SourceIndex       int                        `json:"-"`
-	SourceNodeCounts  map[string]int             `json:"-"`
-	SourceGroupNames  map[string]bool            `json:"-"`
-	SourceDNSGroups   []ProxyGroup               `json:"-"`
-	DNSDialers        map[string]DNSDialerTarget `json:"-"`
+	HasSourceDNS       bool                       `json:"hasSourceDns"`
+	NativeRCode        bool                       `json:"-"` // A native rcode:// response must not turn into an upstream query.
+	DroppedPolicies    int                        `json:"-"`
+	InvalidPolicyNames int                        `json:"-"` // Native rendering diagnoses these on the raw keys.
+	DroppedResolvers   bool                       `json:"-"`
+	LostNameservers    bool                       `json:"-"` // An explicit primary pool lost every entry.
+	EmptyNameserver    bool                       `json:"-"` // Omit an empty primary list when enabling native DNS.
+	LostFinalResolver  bool                       `json:"-"` // A selected sing-box server cannot be used as a global resolver.
+	SourceIndex        int                        `json:"-"`
+	SourceNodeCounts   map[string]int             `json:"-"`
+	SourceGroupNames   map[string]bool            `json:"-"`
+	SourceDNSGroups    []ProxyGroup               `json:"-"`
+	DNSDialers         map[string]DNSDialerTarget `json:"-"`
 	// NestedDNSGroups holds descendants reachable within MaxDNSGroupDepth.
 	NestedDNSGroups map[string]ProxyGroup `json:"-"`
 	// DNSGroupTargets maps source group names to restored selectors or unique leaves.

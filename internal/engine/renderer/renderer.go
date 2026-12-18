@@ -225,6 +225,11 @@ func DroppedSourceDNSPolicies(plan ir.CompiledPlan, opts ir.ConversionOptions) i
 		return 0
 	}
 	dropped := plan.DNS.DroppedPolicies
+	// Native clients validate the original keys in filterDNSRuleSets and
+	// report field-specific losses there, including empty site names.
+	if !UsesNativeMihomoDNS(plan, opts) {
+		dropped += plan.DNS.InvalidPolicyNames
+	}
 	if !plan.DNSPreserved {
 		// Parse-time losses still apply when rendering target defaults.
 		return dropped

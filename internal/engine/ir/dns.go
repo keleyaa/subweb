@@ -151,3 +151,10 @@ func MihomoDNSReference(value string, leading bool) (kind, names string) {
 	}
 	return kind, names
 }
+
+// EmptyGeoSiteName checks the name before any attributes, excluding one
+// leading negation. No client GeoSite database is needed.
+func EmptyGeoSiteName(value string) bool {
+	name, _, _ := strings.Cut(strings.TrimPrefix(value, "!"), "@")
+	return strings.TrimSpace(name) == ""
+}

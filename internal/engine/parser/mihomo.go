@@ -1027,11 +1027,12 @@ func parseMihomoDNS(ctx context.Context, d map[string]any, nodes []ir.ProxyNode,
 			for _, srv := range parsed {
 				servers = appendUniqueDNSServer(servers, seen, srv)
 			}
-			patterns, err := parseMihomoPolicyPatterns(k, policyRoom)
+			patterns, invalid, err := parseMihomoPolicyPatterns(k, policyRoom)
 			if err != nil {
 				return ir.SemanticDNS{}, err
 			}
-			policyRoom -= len(patterns)
+			policyRoom -= len(patterns) + invalid
+			out.InvalidPolicyNames += invalid
 			for _, mp := range patterns {
 				policies = append(policies, ir.DNSPolicyRule{MatchType: mp[0], Pattern: mp[1], Servers: servers})
 			}

@@ -288,22 +288,19 @@ func filterDNSRuleSets(d *ir.SemanticDNS, domains map[string]bool, strict bool, 
 		return value
 	}
 	filter := func(field, value string) string {
-		prefix, names, ok := strings.Cut(value, ":")
-		geosite := strings.EqualFold(prefix, "geosite")
-		if !ok || !geosite && !strings.EqualFold(prefix, "rule-set") {
+		kind, names := ir.MihomoDNSReference(value, true)
+		if kind == "" {
 			return domain(field, value)
 		}
-		// parseDomain always takes the first segment after the prefix.
-		// parseNameServerPolicy does this only for a leading comma list,
-		// not for single names or rule-set parts of domain-first keys.
-		if field == "fake-ip-filter" || strings.Contains(names, ",") {
+		// Fake-IP's parseDomain also truncates a single name.
+		if field == "fake-ip-filter" {
 			names, _, _ = strings.Cut(names, ":")
 		}
 		var kept []string
 		dropped := false
 		for name := range strings.SplitSeq(names, ",") {
-			if geosite {
-				if emptyGeoSiteName(name) {
+			if kind == "geosite" {
+				if ir.EmptyGeoSiteName(name) {
 					drop(DNSRuleSetError{field: field, reason: "GEOSITE 名称为空"})
 					dropped = true
 					continue
@@ -320,21 +317,22 @@ func filterDNSRuleSets(d *ir.SemanticDNS, domains map[string]bool, strict bool, 
 		if len(kept) == 0 {
 			return ""
 		}
+		prefix, _, _ := strings.Cut(value, ":")
 		return prefix + ":" + strings.Join(kept, ",")
 	}
 	// parseNameServerPolicy splits mixed keys into individual patterns.
 	// A leading rule-set: or geosite: instead owns the entire comma list.
 	// Fake-IP's parseDomain only supports the latter form.
 	filterPolicy := func(field, pattern string) []string {
-		prefix, _, _ := strings.Cut(pattern, ":")
-		if !strings.Contains(pattern, ",") || strings.EqualFold(prefix, "rule-set") || strings.EqualFold(prefix, "geosite") {
+		kind, _ := ir.MihomoDNSReference(pattern, true)
+		if !strings.Contains(pattern, ",") || kind != "" {
 			return []string{filter(field, pattern)}
 		}
 		var kept []string
 		for part := range strings.SplitSeq(pattern, ",") {
 			// Only the first pass normalizes a leading prefix. Domain-first
 			// lists reach Mihomo's second, case-sensitive pass verbatim.
-			if strings.HasPrefix(part, "rule-set:") || strings.HasPrefix(part, "geosite:") {
+			if kind, _ := ir.MihomoDNSReference(part, false); kind != "" {
 				part = filter(field, part)
 			} else {
 				part = domain(field, part)

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/dlclark/regexp2/syntax"
+	"github.com/keleyaa/subweb/internal/engine/ir"
 )
 
 // Mihomo's domain trie accepts a leading dot and whole-label wildcards.
@@ -27,13 +28,6 @@ func mihomoDomainIssue(domain string) string {
 		first = false
 	}
 	return ""
-}
-
-// Match Mihomo LoadGeoSiteMatcher without looking up the client's data:
-// one leading negation and optional attributes are not the list name.
-func emptyGeoSiteName(value string) bool {
-	name, _, _ := strings.Cut(strings.TrimPrefix(value, "!"), "@")
-	return strings.TrimSpace(name) == ""
 }
 
 // Return a rule-set dependency or a safe diagnostic. Follow ParseRulePayload:
@@ -64,7 +58,7 @@ func fakeIPRule(entry string) (set, issue string) {
 		return "", "规则动作缺失或无效"
 	}
 	payload = strings.Trim(payload, " ")
-	if kind == "GEOSITE" && emptyGeoSiteName(payload) {
+	if kind == "GEOSITE" && ir.EmptyGeoSiteName(payload) {
 		return "", "GEOSITE 名称为空"
 	}
 	if kind != "MATCH" && payload == "" {

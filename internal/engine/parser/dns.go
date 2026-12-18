@@ -456,85 +456,52 @@ func formatTypedDNSRaw(dnsType, host string, port int, path string) string {
 	}
 }
 
-// parseMihomoPolicyPattern converts a Mihomo nameserver-policy key (which may contain
-// comma-separated patterns like "geosite:cn,private" or "+.example.com") into canonical
-// (matchType, pattern) pairs.
-func parseMihomoPolicyPatterns(rawKey string, remaining int) ([][2]string, error) {
-	var out [][2]string
-	inheritedPrefix := ""
-	for part := range strings.SplitSeq(rawKey, ",") {
+// parseMihomoPolicyPatterns converts both policy maps without inheriting a
+// reference prefix from another element of a domain-first list.
+func parseMihomoPolicyPatterns(rawKey string, remaining int) (patterns [][2]string, invalid int, err error) {
+	group, list := ir.MihomoDNSReference(rawKey, true)
+	for part := range strings.SplitSeq(list, ",") {
 		if remaining <= 0 {
-			return nil, ir.ErrTooManyDNSPolicies
+			return nil, 0, ir.ErrTooManyDNSPolicies
 		}
 		remaining--
-		p := strings.TrimSpace(part)
-		if p == "" {
+		kind, value := group, part
+		if group == "" {
+			kind, value = ir.MihomoDNSReference(part, false)
+		}
+		if kind == "" {
+			kind, value = mihomoDomainPattern(strings.TrimSpace(part))
+		} else if strings.TrimSpace(value) == "" || kind == "geosite" && ir.EmptyGeoSiteName(value) {
+			invalid++
 			continue
 		}
-		lower := strings.ToLower(p)
-		switch {
-		case strings.HasPrefix(lower, "geosite:"):
-			inheritedPrefix = "geosite:"
-			val := strings.TrimSpace(p[len("geosite:"):])
-			if val != "" {
-				out = append(out, [2]string{"geosite", val})
-			}
-		case strings.HasPrefix(lower, "rule-set:"):
-			inheritedPrefix = "rule-set:"
-			val := strings.TrimSpace(p[len("rule-set:"):])
-			if val != "" {
-				out = append(out, [2]string{"rule_set", val})
-			}
-		case strings.HasPrefix(p, "+."):
-			inheritedPrefix = ""
-			val := strings.TrimPrefix(p, "+.")
-			if val != "" {
-				out = append(out, [2]string{"domain_suffix", val})
-			}
-		case strings.HasPrefix(p, "*."):
-			inheritedPrefix = ""
-			val := strings.TrimPrefix(p, "*.")
-			if val != "" {
-				out = append(out, [2]string{"domain_suffix", val})
-			}
-		case strings.HasPrefix(p, "."):
-			inheritedPrefix = ""
-			val := strings.TrimPrefix(p, ".")
-			if val != "" {
-				out = append(out, [2]string{"domain_suffix", val})
-			}
-		case strings.HasPrefix(lower, "domain:"):
-			inheritedPrefix = ""
-			val := strings.TrimSpace(p[len("domain:"):])
-			if val != "" {
-				out = append(out, [2]string{"domain_suffix", val})
-			}
-		case strings.HasPrefix(lower, "full:"):
-			inheritedPrefix = ""
-			val := strings.TrimSpace(p[len("full:"):])
-			if val != "" {
-				out = append(out, [2]string{"domain", val})
-			}
-		case strings.HasPrefix(lower, "keyword:"):
-			inheritedPrefix = ""
-			val := strings.TrimSpace(p[len("keyword:"):])
-			if val != "" {
-				out = append(out, [2]string{"domain_keyword", val})
-			}
-		case strings.HasPrefix(p, "*") && strings.HasSuffix(p, "*") && len(p) > 2:
-			inheritedPrefix = ""
-			out = append(out, [2]string{"domain_keyword", p[1 : len(p)-1]})
-		default:
-			if inheritedPrefix == "rule-set:" {
-				out = append(out, [2]string{"rule_set", p})
-			} else if inheritedPrefix == "geosite:" && !strings.Contains(p, ".") {
-				out = append(out, [2]string{"geosite", p})
-			} else {
-				out = append(out, [2]string{"domain", p})
-			}
+		if value != "" {
+			patterns = append(patterns, [2]string{kind, value})
 		}
 	}
-	return out, nil
+	return patterns, invalid, nil
+}
+
+func mihomoDomainPattern(p string) (string, string) {
+	switch {
+	case strings.HasPrefix(p, "+."), strings.HasPrefix(p, "*."):
+		return "domain_suffix", p[2:]
+	case strings.HasPrefix(p, "."):
+		return "domain_suffix", p[1:]
+	case strings.HasPrefix(p, "*") && strings.HasSuffix(p, "*") && len(p) > 2:
+		return "domain_keyword", p[1 : len(p)-1]
+	}
+	if prefix, value, ok := strings.Cut(p, ":"); ok {
+		switch strings.ToLower(prefix) {
+		case "domain":
+			return "domain_suffix", strings.TrimSpace(value)
+		case "full":
+			return "domain", strings.TrimSpace(value)
+		case "keyword":
+			return "domain_keyword", strings.TrimSpace(value)
+		}
+	}
+	return "domain", p
 }
 
 // Mark each concrete DNS dependency once per source. A non-system

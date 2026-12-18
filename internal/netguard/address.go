@@ -13,6 +13,7 @@ var (
 		"10.0.0.0/8",         // RFC 1918 private-use
 		"100.64.0.0/10",      // RFC 6598 shared CGNAT
 		"127.0.0.0/8",        // RFC 1122 loopback
+		"168.63.129.16/32",   // Microsoft Azure platform virtual IP (WireServer/DNS)
 		"169.254.0.0/16",     // RFC 3927 link-local / cloud metadata
 		"172.16.0.0/12",      // RFC 1918 private-use
 		"192.0.0.0/24",       // RFC 6890 IETF protocol assignments
