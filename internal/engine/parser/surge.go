@@ -274,6 +274,9 @@ func parseSurgeProxyLine(line string) (ir.ProxyNode, bool, error) {
 		return ir.ProxyNode{}, false, fmt.Errorf("INI 节点缺少名称分隔符")
 	}
 	name = strings.TrimSpace(name)
+	if strings.Count(rest, ",") > 256 {
+		return ir.ProxyNode{}, false, errNodeFields
+	}
 	f := splitSurgeFields(strings.TrimSpace(rest))
 	n := ir.ProxyNode{Name: name}
 	var typ string
@@ -326,6 +329,9 @@ func parseSurgeProxyLine(line string) (ir.ProxyNode, bool, error) {
 	}
 	for protocol := range strings.SplitSeq(kv["alpn"], ",") {
 		if protocol = strings.TrimSpace(protocol); protocol != "" {
+			if len(n.TLS.ALPN) >= ir.MaxNodeALPN {
+				return n, false, errNodeFields
+			}
 			n.TLS.ALPN = append(n.TLS.ALPN, protocol)
 		}
 	}
@@ -334,6 +340,9 @@ func parseSurgeProxyLine(line string) (ir.ProxyNode, bool, error) {
 		reserved := max(0, surgePositionalCount(typ, kv, len(pos))-alpnStart)
 		end := min(alpnEnd, len(pos)-reserved)
 		if end > alpnStart {
+			if len(n.TLS.ALPN)+end-alpnStart > ir.MaxNodeALPN {
+				return n, false, errNodeFields
+			}
 			n.TLS.ALPN = append(n.TLS.ALPN, pos[alpnStart:end]...)
 			pos = append(pos[:alpnStart], pos[end:]...)
 		}
@@ -522,6 +531,9 @@ func parseSurgeProxyLine(line string) (ir.ProxyNode, bool, error) {
 		n.Transport.Network = "ws"
 		n.Transport.Path = firstNonEmpty(kv["ws-path"], n.Transport.Path)
 		if h := kv["ws-headers"]; h != "" {
+			if strings.Count(h, "|") >= ir.MaxNodeHeaders {
+				return n, false, errNodeFields
+			}
 			n.Transport.Headers = make(map[string]string)
 			for entry := range strings.SplitSeq(h, "|") {
 				key, value, ok := strings.Cut(entry, ":")

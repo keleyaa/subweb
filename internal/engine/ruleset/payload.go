@@ -3,6 +3,7 @@ package ruleset
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"iter"
@@ -126,60 +127,11 @@ func ruleItemLimit(limit int) Error {
 // empty entries and aliases, to the sequence check below. Commas in classic
 // rules, quoted scalars, and comments are not flow separators.
 func precheckClashPayload(ctx context.Context, body []byte) error {
-	if len(body) < 2*maxRuleListItems {
-		return nil
-	}
-	var block, flow, separators int
-	for line := range bytes.FieldsFuncSeq(body, func(r rune) bool { return r == '\n' || r == '\r' }) {
-		if err := ctx.Err(); err != nil {
-			return err
+	if err := yamlcheck.Precheck(ctx, body, yamlcheck.PrecheckLimits{Collections: 75000, Commas: 2 * maxRuleListItems, Entries: maxRuleListItems, Mappings: 75000, Lines: 150000, Depth: 64}); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 || line[0] == '#' {
-			continue
-		}
-		if line[0] == '-' && (len(line) == 1 || line[1] == ' ' || line[1] == '\t') {
-			block++
-			if block > maxRuleListItems {
-				return ruleItemLimit(maxRuleListItems)
-			}
-		}
-		if flow == 0 && !bytes.ContainsAny(line, "[{") {
-			continue
-		}
-		var quote byte
-		for i := 0; i < len(line); i++ {
-			ch := line[i]
-			if quote != 0 {
-				if ch == '\\' && quote == '"' {
-					i++
-				} else if ch == quote {
-					quote = 0
-				}
-				continue
-			}
-			if ch == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
-				break
-			}
-			switch ch {
-			case '\'', '"':
-				quote = ch
-			case '[', '{':
-				flow++
-			case ']', '}':
-				if flow > 0 {
-					flow--
-				}
-			case ',':
-				if flow > 0 {
-					separators++
-					// Allow metadata outside the payload sequence and a trailing comma.
-					if separators > 2*maxRuleListItems {
-						return ruleItemLimit(maxRuleListItems)
-					}
-				}
-			}
-		}
+		return ruleItemLimit(maxRuleListItems)
 	}
 	return nil
 }
@@ -235,20 +187,27 @@ func parseClashPayloadItems(ctx context.Context, body []byte) ([]string, error) 
 		return nil, ctx.Err()
 	}
 	if err == nil && len(root.Content) > 0 && root.Content[0].Kind == yaml.MappingNode {
+		if err := yamlcheck.CheckAST(ctx, &root, 150000, 64, 2000); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, invalid
+		}
 		if err := yamlcheck.CheckKeys(ctx, &root); err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			return nil, invalid
 		}
-		var doc struct {
-			Payload yaml.Node `yaml:"payload"`
-		}
-		if err := root.Decode(&doc); err != nil {
+
+		payload, err := findClashPayload(ctx, root.Content[0])
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			return nil, invalid
 		}
-		payload := &doc.Payload
-		if payload.Kind == yaml.AliasNode {
+		if payload != nil && payload.Kind == yaml.AliasNode {
 			payload = payload.Alias
 		}
 		if payload == nil || payload.Kind != yaml.SequenceNode {
@@ -264,31 +223,39 @@ func parseClashPayloadItems(ctx context.Context, body []byte) ([]string, error) 
 			}
 			return nil, Error{http.StatusBadRequest, "config_invalid", "Clash ruleset must contain a single YAML document"}
 		}
-		// Resolve only scalar aliases. Charge their expanded bytes before
-		// decoding so repeated long values cannot bypass the download cap.
+
 		remaining := MaxRuleListBytes
+		items := make([]string, 0, len(payload.Content))
 		for _, item := range payload.Content {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if item.Kind == yaml.AliasNode {
 				item = item.Alias
 			}
 			if item == nil || item.Kind != yaml.ScalarNode {
 				return nil, invalid
 			}
-			remaining -= len(item.Value)
-			if remaining < 0 {
+			size := len(item.Value)
+			if item.ShortTag() == "!!binary" {
+				size = base64.StdEncoding.DecodedLen(size)
+			}
+			if size > remaining {
 				return nil, Error{http.StatusBadRequest, "config_invalid", "Clash payload 展开内容超过 4 MiB 上限"}
 			}
-		}
-		var items []string
-		if err := payload.Decode(&items); err != nil {
-			return nil, invalid
-		}
-		// yaml.v3 discards nulls in []string. Keep them in the raw count.
-		for len(items) < len(payload.Content) {
-			items = append(items, "")
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
+			remaining -= size
+			text := item.Value
+			switch item.ShortTag() {
+			case "!!null":
+				text = ""
+			case "!!binary":
+				v, err := yamlcheck.Decode(ctx, item, yamlcheck.Limits{MaxExpandedBytes: max(size, 1)})
+				if err != nil {
+					return nil, invalid
+				}
+				text = v.(string)
+			}
+			items = append(items, text)
 		}
 		return items, nil
 	}
@@ -312,4 +279,62 @@ func parseClashPayloadItems(ctx context.Context, body []byte) ([]string, error) 
 		}
 	}
 	return out, nil
+}
+
+// Search only merge sources and mapping keys. Unknown values are never decoded.
+func findClashPayload(ctx context.Context, root *yaml.Node) (*yaml.Node, error) {
+	count := 0
+	stack := make(map[*yaml.Node]bool)
+	var find func(*yaml.Node, int) (*yaml.Node, error)
+	find = func(n *yaml.Node, depth int) (*yaml.Node, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		count++
+		if n == nil || depth > 64 || count > 400000 || stack[n] {
+			return nil, yamlcheck.ErrComplexity
+		}
+		stack[n] = true
+		defer delete(stack, n)
+		if n.Kind == yaml.AliasNode {
+			return find(n.Alias, depth+1)
+		}
+		if n.Kind == yaml.SequenceNode {
+			for _, source := range n.Content {
+				v, err := find(source, depth+1)
+				if err != nil || v != nil {
+					return v, err
+				}
+			}
+			return nil, nil
+		}
+		if n.Kind != yaml.MappingNode {
+			return nil, yamlcheck.ErrValue
+		}
+		var merge *yaml.Node
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			count++
+			if count > 400000 {
+				return nil, yamlcheck.ErrComplexity
+			}
+			key, err := yamlcheck.ScalarKey(n.Content[i])
+			if err != nil {
+				return nil, err
+			}
+			if key == "payload" {
+				return n.Content[i+1], nil
+			}
+			if key == "<<" && n.Content[i].ShortTag() == "!!merge" {
+				merge = n.Content[i+1]
+			}
+		}
+		if merge != nil {
+			return find(merge, depth+1)
+		}
+		return nil, nil
+	}
+	return find(root, 0)
 }

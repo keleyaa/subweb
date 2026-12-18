@@ -1,0 +1,279 @@
+package yamlcheck
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+var ErrComplexity = errors.New("invalid YAML: expansion too complex")
+var ErrValue = errors.New("invalid YAML: unsupported value")
+
+type Limits struct{ MaxExpandedNodes, MaxExpandedBytes, MaxDepth int }
+
+func (l Limits) defaults() Limits {
+	if l.MaxExpandedNodes <= 0 {
+		l.MaxExpandedNodes = 400000
+	}
+	if l.MaxExpandedBytes <= 0 {
+		l.MaxExpandedBytes = 16 << 20
+	}
+	if l.MaxDepth <= 0 {
+		l.MaxDepth = 64
+	}
+	return l
+}
+
+type decoder struct {
+	ctx          context.Context
+	limits       Limits
+	nodes, bytes int
+	stack        map[*yaml.Node]bool
+	scalars      map[*yaml.Node]any
+	build        bool
+}
+
+// Decode first charges the complete expansion without allocating output values.
+// Scalar Node.Decode is safe after charging binary bytes. Mapping and sequence
+// decoding never enters yaml.v3's quadratic duplicate-key implementation.
+func Decode(ctx context.Context, root *yaml.Node, limits Limits) (any, error) {
+	d := decoder{ctx: ctx, limits: limits.defaults(), stack: make(map[*yaml.Node]bool)}
+	if _, err := d.value(root, 0); err != nil {
+		return nil, err
+	}
+	d.nodes, d.bytes, d.build = 0, 0, true
+	d.scalars = make(map[*yaml.Node]any)
+	return d.value(root, 0)
+}
+
+func DecodeMap(ctx context.Context, root *yaml.Node, limits Limits) (map[string]any, error) {
+	v, err := Decode(ctx, root, limits)
+	if err != nil {
+		return nil, err
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, ErrValue
+	}
+	return m, nil
+}
+
+func (d *decoder) value(n *yaml.Node, depth int) (any, error) {
+	if err := d.ctx.Err(); err != nil {
+		return nil, err
+	}
+	if n == nil || depth > d.limits.MaxDepth || d.stack[n] {
+		return nil, ErrComplexity
+	}
+	d.nodes++
+	if d.nodes > d.limits.MaxExpandedNodes {
+		return nil, ErrComplexity
+	}
+	d.stack[n] = true
+	defer delete(d.stack, n)
+	switch n.Kind {
+	case yaml.DocumentNode:
+		if len(n.Content) != 1 {
+			return nil, ErrValue
+		}
+		return d.value(n.Content[0], depth+1)
+	case yaml.AliasNode:
+		return d.value(n.Alias, depth+1)
+	case yaml.ScalarNode:
+		size := len(n.Value)
+		if n.ShortTag() == "!!binary" {
+			size = base64.StdEncoding.DecodedLen(len(n.Value))
+		}
+		if size > d.limits.MaxExpandedBytes-d.bytes {
+			return nil, ErrComplexity
+		}
+		d.bytes += size
+		if !d.build {
+			return nil, nil
+		}
+		// The parser has already resolved string tags. Reuse their immutable
+		// value without creating a scalar decoder or retaining a cache entry
+		// for every rule and mapping key in a large ordinary subscription.
+		if n.ShortTag() == "!!str" {
+			return n.Value, nil
+		}
+		if v, ok := d.scalars[n]; ok {
+			return v, nil
+		}
+		var v any
+		if n.ShortTag() == "!!binary" {
+			raw, err := base64.StdEncoding.DecodeString(strings.Map(func(r rune) rune {
+				if r == '\n' || r == '\r' {
+					return -1
+				}
+				return r
+			}, n.Value))
+			if err != nil {
+				return nil, ErrValue
+			}
+			v = string(raw)
+		} else if err := n.Decode(&v); err != nil {
+			return nil, ErrValue
+		}
+		d.scalars[n] = v
+		return v, nil
+	case yaml.SequenceNode:
+		var out []any
+		if d.build {
+			out = make([]any, 0, len(n.Content))
+		}
+		for _, child := range n.Content {
+			v, err := d.value(child, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			if d.build {
+				out = append(out, v)
+			}
+		}
+		return out, nil
+	case yaml.MappingNode:
+		if len(n.Content)%2 != 0 {
+			return nil, ErrValue
+		}
+		var out map[string]any
+		if d.build {
+			out = make(map[string]any, len(n.Content)/2)
+		}
+		explicit := make(map[string]struct{}, len(n.Content)/2)
+		var merge *yaml.Node
+		for i := 0; i < len(n.Content); i += 2 {
+			k, err := ScalarKey(n.Content[i])
+			if err != nil {
+				return nil, err
+			}
+			if _, ok := explicit[k]; ok {
+				return nil, ErrDuplicateKey
+			}
+			explicit[k] = struct{}{}
+			if k == "<<" && n.Content[i].ShortTag() == "!!merge" {
+				merge = n.Content[i+1]
+				continue
+			}
+			if _, err = d.value(n.Content[i], depth+1); err != nil {
+				return nil, err
+			}
+			v, err := d.value(n.Content[i+1], depth+1)
+			if err != nil {
+				return nil, err
+			}
+			if d.build {
+				out[k] = v
+			}
+		}
+		if merge != nil {
+			defaults, err := d.merge(merge, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			for _, m := range defaults {
+				for k, v := range m {
+					if _, ok := out[k]; !ok {
+						out[k] = v
+					}
+				}
+			}
+		}
+		return out, nil
+	}
+	return nil, ErrValue
+}
+
+func (d *decoder) merge(n *yaml.Node, depth int) ([]map[string]any, error) {
+	// Resolve aliases through value so the expansion stack and budgets apply.
+	target := n
+	for target != nil && target.Kind == yaml.AliasNode {
+		target = target.Alias
+		depth++
+		if depth > d.limits.MaxDepth {
+			return nil, ErrComplexity
+		}
+	}
+	if target == nil {
+		return nil, ErrValue
+	}
+	if target.Kind == yaml.SequenceNode {
+		if d.stack[target] || depth > d.limits.MaxDepth {
+			return nil, ErrComplexity
+		}
+		d.nodes++
+		if d.nodes > d.limits.MaxExpandedNodes {
+			return nil, ErrComplexity
+		}
+		d.stack[target] = true
+		defer delete(d.stack, target)
+		var out []map[string]any
+		for _, child := range target.Content {
+			v, err := d.value(child, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			if d.build {
+				m, ok := v.(map[string]any)
+				if !ok {
+					return nil, ErrValue
+				}
+				out = append(out, m)
+			}
+		}
+		return out, nil
+	}
+	if target.Kind != yaml.MappingNode {
+		return nil, ErrValue
+	}
+	v, err := d.value(n, depth)
+	if err != nil {
+		return nil, err
+	}
+	if !d.build {
+		return nil, nil
+	}
+	return []map[string]any{v.(map[string]any)}, nil
+}
+
+// ScalarKey resolves scalar alias keys without expanding their values.
+func ScalarKey(n *yaml.Node) (string, error) {
+	if n != nil && n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	if n == nil || n.Kind != yaml.ScalarNode {
+		return "", ErrComplexKey
+	}
+	return n.Value, nil
+}
+
+// CheckAST bounds traversal before recursive key validation or expansion.
+func CheckAST(ctx context.Context, root *yaml.Node, maxNodes, maxDepth, maxAliases int) error {
+	nodes, aliases := 0, 0
+	var walk func(*yaml.Node, int) error
+	walk = func(n *yaml.Node, depth int) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		nodes++
+		if n == nil || nodes > maxNodes || depth > maxDepth {
+			return ErrComplexity
+		}
+		if n.Kind == yaml.AliasNode {
+			aliases++
+			if aliases > maxAliases {
+				return ErrComplexity
+			}
+		}
+		for _, child := range n.Content {
+			if err := walk(child, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return walk(root, 0)
+}

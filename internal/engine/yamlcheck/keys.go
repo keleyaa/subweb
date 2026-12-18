@@ -13,8 +13,8 @@ var (
 	ErrComplexKey   = errors.New("invalid YAML: unsupported complex mapping key")
 )
 
-// yaml.v3 compares Kind and Value, regardless of tag or quoting. In particular,
-// the scalar keys 1 and "1" collide, while an alias retains its own identity.
+// Compare resolved scalar keys regardless of tag or quoting. The scalar keys
+// 1 and "1" collide, and aliases share their target scalar identity.
 type key struct {
 	kind  yaml.Kind
 	value string
@@ -40,7 +40,7 @@ func CheckKeys(ctx context.Context, n *yaml.Node) error {
 			if target == nil || target.Kind != yaml.ScalarNode {
 				return ErrComplexKey
 			}
-			k := key{child.Kind, child.Value}
+			k := key{target.Kind, target.Value}
 			if _, ok := seen[k]; ok {
 				return ErrDuplicateKey
 			}

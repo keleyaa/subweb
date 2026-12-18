@@ -334,8 +334,11 @@ func mihomoSourceGroups(rawGroups []any) []ir.ProxyGroup {
 }
 
 func parseMihomoYAML(ctx context.Context, root *yaml.Node, meta ir.SourceMeta) (ir.Profile, error) {
-	var doc map[string]any
-	if err := root.Decode(&doc); err != nil {
+	if err := checkYAMLNodeFields(ctx, root); err != nil {
+		return ir.Profile{}, err
+	}
+	doc, err := yamlcheck.DecodeMap(ctx, root, yamlcheck.Limits{MaxExpandedNodes: maxYAMLNodes, MaxExpandedBytes: 16 << 20, MaxDepth: maxYAMLDepth})
+	if err != nil {
 		return ir.Profile{}, fmt.Errorf("invalid YAML: %w", err)
 	}
 	meta.Format = "mihomo"

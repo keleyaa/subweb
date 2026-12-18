@@ -7,7 +7,7 @@ static_check() {
   local check=$1
   [[ -s $check ]] || { echo 'deployment verifier is empty' >&2; return 1; }
   bash -n "$check" || return 1
-  for pattern in 'https_listener() {' 'port+0>65535' 'print "ipv4"' 'print "ipv6"' \
+  for pattern in 'bash scripts/verify-nginx-r50.sh' 'https_listener() {' 'port+0>65535' 'print "ipv4"' 'print "ipv6"' \
     'systemd_output=$(SYSTEMD_UNIT_PATH="$check_dir/units"' \
     'if [[ -n $systemd_output ]]; then printf' \
     'nginx_directives < deploy/nginx/subweb.conf > "$check_dir/directives.conf" ||' \
@@ -66,7 +66,10 @@ for file in scripts/verify-deployment-selftest.sh scripts/release-tags.sh; do ba
 base=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/subweb-selftest.XXXXXXXX")
 trap 'rm -rf -- "$base"' EXIT
 mkdir -p "$base/scripts" "$base/deploy"
-cp scripts/verify-deployment.sh "$base/scripts/"
+cp scripts/verify-deployment.sh scripts/verify-nginx-r50.sh "$base/scripts/"
+mkdir -p "$base/scripts/fixtures"
+cp -R scripts/fixtures/r50-nginx "$base/scripts/fixtures/"
+cp go.mod go.sum "$base/"
 cp compose.yaml "$base/"
 if [[ -f compose.dev.yaml ]]; then cp compose.dev.yaml "$base/"; fi
 cp -R deploy/nginx deploy/systemd "$base/deploy/"
@@ -76,6 +79,15 @@ sed '/^[[:space:]]*image:.*SUBWEB_IMAGE/d' "$base/compose.good" > "$base/compose
 if (cd "$base" && bash scripts/verify-deployment.sh); then echo 'broken compose passed' >&2; exit 1; fi
 mv "$base/compose.good" "$base/compose.yaml"
 cp "$base/deploy/nginx/subweb.conf" "$base/nginx.good"
+for directive in 'keepalive_timeout 50s;' 'client_body_buffer_size 128k;' 'proxy_buffer_size 24k;' 'proxy_buffering on;' 'proxy_max_temp_file_size 0;' 'proxy_buffers 64 128k;' 'proxy_busy_buffers_size 256k;'; do
+  grep -Fv "$directive" "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"
+  if (cd "$base" && bash scripts/verify-nginx-r50.sh) > "$base/r50.log" 2>&1; then
+    echo "missing R50 Nginx directive passed $directive" >&2
+    exit 1
+  fi
+  grep -Fq "missing $directive" "$base/r50.log" || { echo 'R50 Nginx fixture failed at the wrong step' >&2; exit 1; }
+done
+cp "$base/nginx.good" "$base/deploy/nginx/subweb.conf"
 # Reinstating the old body limit must fail at the oversized POST probe.
 sed 's/client_max_body_size 128k;/client_max_body_size 8m;/' "$base/nginx.good" > "$base/deploy/nginx/subweb.conf"
 if (cd "$base" && bash scripts/verify-deployment.sh) > "$base/body.log" 2>&1; then

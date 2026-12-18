@@ -1,13 +1,16 @@
 package renderer
 
 import (
-	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"path"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/keleyaa/subweb/internal/engine/ir"
 	"go.yaml.in/yaml/v3"
@@ -37,10 +40,17 @@ func mihomoDirect(g ir.ProxyGroup, target ir.Target) bool {
 }
 
 func renderMihomoFamily(plan ir.CompiledPlan, opts ir.ConversionOptions, providers *yaml.Node, emitted map[string]bool) ([]byte, error) {
+	return renderMihomoFamilyContext(context.Background(), plan, opts, providers, emitted)
+}
+
+func renderMihomoFamilyContext(ctx context.Context, plan ir.CompiledPlan, opts ir.ConversionOptions, providers *yaml.Node, emitted map[string]bool) ([]byte, error) {
 	target := plan.Target
 
 	proxiesSeq := &yaml.Node{Kind: yaml.SequenceNode}
 	for _, node := range plan.Nodes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		n, err := serializeMihomoNode(node, target, opts)
 		if err != nil {
 			return nil, err
@@ -52,12 +62,15 @@ func renderMihomoFamily(plan ir.CompiledPlan, opts ir.ConversionOptions, provide
 
 	if opts.NodeListOnly {
 		appendYAMLNode(root, "proxies", proxiesSeq)
-		return encodeYAMLDocument(root)
+		return encodeYAMLDocumentContext(ctx, root)
 	}
 
 	// An option-bearing direct is a concrete proxy. Keep it out of the
 	// subscription node count and default pools while retaining its bound tag.
 	for _, g := range plan.Groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if mihomoDirect(g, target) {
 			direct := maps.Clone(g.SingBox.MihomoDirect)
 			direct["name"], direct["type"] = g.Name, "direct"
@@ -110,6 +123,9 @@ func renderMihomoFamily(plan ir.CompiledPlan, opts ir.ConversionOptions, provide
 	if plan.ProviderMode && len(plan.ProviderURLs) > 0 && target != ir.TargetClashR {
 		providersMap := &yaml.Node{Kind: yaml.MappingNode}
 		for i, rawURL := range plan.ProviderURLs {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			pName := providerName(i)
 			providerNames = append(providerNames, pName)
 			pNode := buildPairsMappingNode([]kvPair{
@@ -143,7 +159,7 @@ func renderMihomoFamily(plan ir.CompiledPlan, opts ir.ConversionOptions, provide
 	}
 	appendYAMLNode(root, "rules", rulesSeq)
 
-	return encodeYAMLDocument(root)
+	return encodeYAMLDocumentContext(ctx, root)
 }
 
 // Mihomo requires a proxy resolver pool alongside a nonempty proxy policy.
@@ -1429,7 +1445,13 @@ func buildMihomoRulesNode(plan ir.CompiledPlan, target ir.Target, emitted map[st
 // YAML construction helpers
 
 func encodeYAMLDocument(root *yaml.Node) ([]byte, error) {
-	var buf bytes.Buffer
+	return encodeYAMLDocumentContext(context.Background(), root)
+}
+func encodeYAMLDocumentContext(ctx context.Context, root *yaml.Node) ([]byte, error) {
+	if largeYAML(root) {
+		return encodeLargeYAML(ctx, root)
+	}
+	buf := renderWriter{ctx: ctx}
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(root); err != nil {
@@ -1438,7 +1460,7 @@ func encodeYAMLDocument(root *yaml.Node) ([]byte, error) {
 	if err := enc.Close(); err != nil {
 		return nil, fmt.Errorf("%w: close yaml encoder: %w", ErrTextField, err)
 	}
-	return buf.Bytes(), nil
+	return buf.buf.Bytes(), nil
 }
 
 func appendYAMLNode(mapping *yaml.Node, key string, val *yaml.Node) {
@@ -1485,6 +1507,33 @@ func anyToYAMLNode(v any) *yaml.Node {
 			seq.Content = append(seq.Content, buildPairsMappingNode(item))
 		}
 		return seq
+	case nil:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}
+	case float64:
+		return floatYAMLNode(val, 64)
+	case float32:
+		return floatYAMLNode(float64(val), 32)
+	case uint64:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.FormatUint(val, 10)}
+	case uint:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.FormatUint(uint64(val), 10)}
+	case uint32:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.FormatUint(uint64(val), 10)}
+	case int32:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.FormatInt(int64(val), 10)}
+	case json.Number:
+		if _, err := strconv.ParseInt(string(val), 10, 64); err == nil {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: string(val)}
+		}
+		if _, err := strconv.ParseUint(string(val), 10, 64); err == nil {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: string(val)}
+		}
+		if f, err := val.Float64(); err == nil {
+			return floatYAMLNode(f, 64)
+		}
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: string(val)}
+	case time.Time:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!timestamp", Value: val.Format(time.RFC3339Nano)}
 	case string:
 		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: val}
 	case bool:
@@ -1527,13 +1576,13 @@ func anyToYAMLNode(v any) *yaml.Node {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		node := &yaml.Node{Kind: yaml.MappingNode}
+		node := &yaml.Node{Kind: yaml.MappingNode, Content: make([]*yaml.Node, 0, 2*len(val))}
 		for _, k := range keys {
 			appendYAMLNode(node, k, anyToYAMLNode(val[k]))
 		}
 		return node
 	case []any:
-		seq := &yaml.Node{Kind: yaml.SequenceNode}
+		seq := &yaml.Node{Kind: yaml.SequenceNode, Content: make([]*yaml.Node, 0, len(val))}
 		for _, elem := range val {
 			seq.Content = append(seq.Content, anyToYAMLNode(elem))
 		}
@@ -1630,6 +1679,9 @@ func cloneStringMap(src map[string]string) map[string]string {
 }
 
 func transportHosts(raw string) []string {
+	if strings.Count(raw, ",") >= ir.MaxNodeHTTPPaths {
+		return nil
+	}
 	var hosts []string
 	for host := range strings.SplitSeq(raw, ",") {
 		if host = strings.TrimSpace(host); host != "" {
@@ -1735,4 +1787,17 @@ func hasNonEmptyYAMLList(v any) bool {
 	default:
 		return false
 	}
+}
+
+func floatYAMLNode(v float64, bits int) *yaml.Node {
+	value := strconv.FormatFloat(v, 'g', -1, bits)
+	switch {
+	case math.IsNaN(v):
+		value = ".nan"
+	case math.IsInf(v, 1):
+		value = ".inf"
+	case math.IsInf(v, -1):
+		value = "-.inf"
+	}
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!float", Value: value}
 }

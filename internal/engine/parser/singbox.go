@@ -657,6 +657,9 @@ func singBoxV2RayPlugin(options map[string]string) map[string]any {
 // parseSIP003Options parses the first value for each option, matching the
 // SIP003 plugin API used by sing-box. Reserved characters may be escaped.
 func parseSIP003Options(raw string) (map[string]string, bool) {
+	if len(raw) > ir.MaxNodeExtraBytes || strings.Count(raw, ";") > ir.MaxNodeHeaders {
+		return nil, false
+	}
 	options := make(map[string]string)
 	if !ir.WalkSIP003(raw, func(key, value, _ string) {
 		if _, exists := options[key]; !exists {

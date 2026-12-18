@@ -20,20 +20,35 @@ function mount(): void {
   const currentGeneration = ++generation;
   widgetGeneration = currentGeneration;
   try {
-    widget = window.turnstile.render(box.value, {
+    const rendered = window.turnstile.render(box.value, {
       sitekey: props.siteKey,
       theme: 'dark',
+      retry: 'never',
       callback: (t) => { if (!disposed && generation === currentGeneration) emit('token', t); },
       'expired-callback': () => { if (!disposed && generation === currentGeneration) emit('token', ''); },
       'error-callback': () => {
         if (!disposed && generation === currentGeneration) {
           generation++;
+          if (window.turnstile?.remove) removeWidget();
           emit('token', '');
           loadFailed.value = true;
         }
       },
     });
-    if (generation === currentGeneration) loadFailed.value = false;
+    if (generation !== currentGeneration) {
+      if (rendered && window.turnstile.remove) { try { window.turnstile.remove(rendered); } catch { box.value?.replaceChildren(); } }
+      else box.value?.replaceChildren();
+      return;
+    }
+    if (!rendered) {
+      box.value?.replaceChildren();
+      generation++;
+      emit('token', '');
+      loadFailed.value = true;
+      return;
+    }
+    widget = rendered;
+    loadFailed.value = false;
   } catch {
     generation++;
     emit('token', '');
@@ -69,7 +84,8 @@ function removeWidget(): void {
   const old = widget;
   widget = undefined;
   try {
-    window.turnstile?.remove?.(old);
+    if (window.turnstile?.remove) window.turnstile.remove(old);
+    else box.value?.replaceChildren();
   } catch {
     // The SDK may already have discarded the handle. Never reuse it.
     box.value?.replaceChildren();
@@ -125,7 +141,7 @@ function load(): void {
 
 function reset(): void {
   emit('token', '');
-  if (widget !== undefined) load();
+  load();
 }
 
 defineExpose({ reset });

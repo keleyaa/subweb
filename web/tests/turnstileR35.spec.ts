@@ -101,3 +101,30 @@ it('bounds the wait for an orphaned pending script and ignores a late load', asy
   script.dispatchEvent(new Event('load'));
   expect(render).not.toHaveBeenCalled();
 });
+
+it('reports an undefined render result and reset can recover', async () => {
+  const render = vi.fn((): string | undefined => undefined);
+  const { host, failed, tokens, challenge } = mountChallenge({ render } as Partial<TurnstileApi>);
+  await nextTick();
+  expect(failed.at(-1)).toBe(true);
+  expect(tokens.at(-1)).toBe('');
+  expect(host.querySelector('button')).not.toBeNull();
+  render.mockReturnValue('recovered');
+  challenge.reset();
+  expect(failed.at(-1)).toBe(false);
+  expect(render.mock.calls).toHaveLength(2);
+});
+
+it('disables automatic retry and ignores a late success after failure', async () => {
+  const remove = vi.fn();
+  const { callbacks, tokens, host } = mountChallenge({ remove });
+  expect(callbacks[0]).toHaveProperty('retry', 'never');
+  callbacks[0]['error-callback']!();
+  callbacks[0].callback!('stale');
+  expect(tokens).not.toContain('stale');
+  expect(remove).toHaveBeenCalledWith('1');
+  await nextTick();
+  host.querySelector('button')!.click();
+  callbacks[1].callback!('fresh');
+  expect(tokens.at(-1)).toBe('fresh');
+});

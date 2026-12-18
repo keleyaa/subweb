@@ -319,6 +319,7 @@ type InFlightGate struct {
 	total     int
 	returning int
 	counts    map[string]int
+	netCounts map[string]int
 	recent    map[string]*list.Element
 	success   list.List
 	now       func() time.Time
@@ -338,7 +339,7 @@ func NewInFlightGate(capacity, maxPerClient int) *InFlightGate {
 	}
 	return &InFlightGate{
 		max: capacity, maxPer: maxPerClient, shared: shared,
-		counts: make(map[string]int), recent: make(map[string]*list.Element), now: time.Now,
+		counts: make(map[string]int), netCounts: make(map[string]int), recent: make(map[string]*list.Element), now: time.Now,
 	}
 }
 
@@ -413,11 +414,14 @@ func (g *InFlightGate) TryAcquire(key string) (release func(), clientLimited boo
 // TryAcquireWithReason lets HTTP handlers distinguish per-client throttling
 // from exhaustion of shared capacity, including slots lent to newcomers.
 func (g *InFlightGate) TryAcquireWithReason(key string) (release func(), limit GateLimit) {
+	return g.TryAcquireWithNetwork(key, "")
+}
+func (g *InFlightGate) TryAcquireWithNetwork(key, network string) (release func(), limit GateLimit) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
 	count := g.counts[key]
-	if count >= g.maxPer {
+	if count >= g.maxPer || network != "" && g.netCounts[network] >= g.maxPer {
 		return nil, ClientLimit
 	}
 	if g.total >= g.shared {
@@ -431,6 +435,9 @@ func (g *InFlightGate) TryAcquireWithReason(key string) (release func(), limit G
 	}
 	var returning bool
 	if g.total >= g.shared {
+		if network != "" && g.netCounts[network] > 0 {
+			return nil, GlobalLimit
+		}
 		var allow bool
 		allow, returning = g.admitReserved(key)
 		if !allow {
@@ -442,10 +449,19 @@ func (g *InFlightGate) TryAcquireWithReason(key string) (release func(), limit G
 	}
 	g.total++
 	g.counts[key] = count + 1
+	if network != "" {
+		g.netCounts[network]++
+	}
 	return sync.OnceFunc(func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		g.total--
+		if network != "" {
+			g.netCounts[network]--
+			if g.netCounts[network] == 0 {
+				delete(g.netCounts, network)
+			}
+		}
 		if returning {
 			g.returning--
 		}

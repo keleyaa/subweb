@@ -1,6 +1,7 @@
 [Unit]
 Description=Subweb v1.0.0 Daily Embedded Database Backup
-After=subweb.service
+Requires=docker.service
+After=docker.service subweb.service
 
 [Service]
 NoNewPrivileges=yes

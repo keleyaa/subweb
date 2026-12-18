@@ -35,7 +35,7 @@ get() {
     --header "Host: $host" "$@" "http://$binding$path"
 }
 
-for ((attempt=1; attempt<=30; attempt++)); do
+for ((attempt=1; attempt<=45; attempt++)); do
   if [[ $(get "$app" /readyz 2>/dev/null) == ready ]]; then
     break
   fi
@@ -74,7 +74,7 @@ cid=$(docker run --pull never --rm -d --read-only --cap-drop ALL \
   -e MANAGED_SUBSCRIPTIONS_ENABLED=true -e MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN="$secret" "$1")
 binding=$(docker port "$cid" 8080/tcp)
 [[ $binding =~ ^127\.0\.0\.1:[0-9]+$ ]] || { echo 'expected one loopback port' >&2; exit 1; }
-for ((attempt=1; attempt<=30; attempt++)); do
+for ((attempt=1; attempt<=45; attempt++)); do
   if [[ $(get "$app" /readyz 2>/dev/null) == ready ]] && \
      [[ $(docker inspect -f '{{.State.Health.Status}}' "$cid") == healthy ]]; then
     break

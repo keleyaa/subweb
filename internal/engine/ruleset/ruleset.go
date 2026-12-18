@@ -16,7 +16,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/dlclark/regexp2"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/keleyaa/subweb/internal/engine/ir"
@@ -514,7 +513,13 @@ func (c *Compiler) compileINI(ctx context.Context, opts ir.ConversionOptions, na
 			}
 			indices, cached := matches[m]
 			if !cached {
-				re, err := regexp2.Compile(m, regexp2.None)
+				if err := ctx.Err(); err != nil {
+					return Result{}, err
+				}
+				if len(m) > 4096 {
+					return Result{}, Error{Status: http.StatusBadRequest, Code: "config_invalid", Detail: "group regex exceeds length limit"}
+				}
+				re, err := budget.Compile(ctx, m)
 				if err != nil {
 					return Result{}, Error{Status: http.StatusBadRequest, Code: "config_invalid", Detail: "invalid group regex"}
 				}

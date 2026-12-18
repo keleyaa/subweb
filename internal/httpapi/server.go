@@ -59,20 +59,23 @@ type Server struct {
 	verifier Verifier
 	log      *slog.Logger
 
-	hasher         *ratelimit.IPHasher
-	convLimit      *ratelimit.Limiter
-	shortCreate    *ratelimit.Limiter
-	shortDaily     *ratelimit.Limiter
-	shortVerify    *ratelimit.Limiter
-	shortVerifyNet *ratelimit.Limiter
-	verifyRate     *ratelimit.Limiter
-	verifySlots    chan struct{}
-	shortRes       *ratelimit.Limiter
-	shortCreateNet *ratelimit.Limiter
-	shortResNet    *ratelimit.Limiter
-	managedLim     *ratelimit.Limiter
-	convGate       *ratelimit.InFlightGate
-	managedFirst   managedFirstCache
+	hasher           *ratelimit.IPHasher
+	convLimit        *ratelimit.Limiter
+	convLimitNet     *ratelimit.Limiter
+	managedLimNet    *ratelimit.Limiter
+	managedReadSlots chan struct{}
+	shortCreate      *ratelimit.Limiter
+	shortDaily       *ratelimit.Limiter
+	shortVerify      *ratelimit.Limiter
+	shortVerifyNet   *ratelimit.Limiter
+	verifyRate       *ratelimit.Limiter
+	verifySlots      chan struct{}
+	shortRes         *ratelimit.Limiter
+	shortCreateNet   *ratelimit.Limiter
+	shortResNet      *ratelimit.Limiter
+	managedLim       *ratelimit.Limiter
+	convGate         *ratelimit.InFlightGate
+	managedFirst     managedFirstCache
 }
 
 func New(d Deps) *Server {
@@ -86,6 +89,9 @@ func New(d Deps) *Server {
 	}
 	s.hasher = ratelimit.NewIPHasher(c.IPHashSecret)
 	s.convLimit = ratelimit.NewLimiter(c.ConversionRateLimit, c.ConversionRateWindow, c.ConversionRateMaxKeys)
+	s.convLimitNet = ratelimit.NewLimiter(2*c.ConversionRateLimit, c.ConversionRateWindow, c.ConversionRateMaxKeys)
+	s.managedLimNet = ratelimit.NewLimiter(60, time.Minute, 0)
+	s.managedReadSlots = make(chan struct{}, 8)
 	s.shortCreate = ratelimit.NewLimiter(c.ShortLinkCreateLimit, c.ShortLinkCreateWindow, 0)
 	s.shortDaily = ratelimit.NewLimiter(c.ShortLinkDailyLimit, c.ShortLinkDailyWindow, c.ShortLinkDailyMaxKeys)
 	// Bound third-party validation independently from the creation quota.
@@ -446,8 +452,8 @@ func sanitizeFilename(s string) string {
 	return b.String()
 }
 
-func (s *Server) acquireConversion(w http.ResponseWriter, key string) func() {
-	release, limit := s.convGate.TryAcquireWithReason(key)
+func (s *Server) acquireConversion(w http.ResponseWriter, r *http.Request, key string) func() {
+	release, limit := s.convGate.TryAcquireWithNetwork(key, s.clientNetworkKey(r))
 	if release == nil {
 		if limit == ratelimit.ClientLimit {
 			w.Header().Set("Retry-After", "1")
@@ -482,12 +488,12 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := s.clientKey(r)
-	if ok, retry := s.convLimit.Allow(key); !ok {
+	if denied, retry := ratelimit.AllowAll(s.shortNetwork(r, s.convLimitNet), s.convLimit.For(key)); denied != nil {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many requests")
 		return
 	}
-	release := s.acquireConversion(w, key)
+	release := s.acquireConversion(w, r, key)
 	if release == nil {
 		return
 	}
@@ -847,11 +853,18 @@ func effectivePort(u *url.URL) string {
 
 // shortNetwork returns a disabled quota for IPv4, including mapped addresses.
 func (s *Server) shortNetwork(r *http.Request, limit *ratelimit.Limiter) ratelimit.Quota {
-	addr, err := netip.ParseAddr(s.clientIP(r))
-	if err != nil || !addr.Unmap().Is6() {
+	key := s.clientNetworkKey(r)
+	if key == "" {
 		return ratelimit.Quota{}
 	}
-	return limit.For(s.hasher.Hash(netip.PrefixFrom(addr, 48).Masked().String()))
+	return limit.For(key)
+}
+func (s *Server) clientNetworkKey(r *http.Request) string {
+	addr, err := netip.ParseAddr(s.clientIP(r))
+	if err != nil || !addr.Unmap().Is6() {
+		return ""
+	}
+	return s.hasher.Hash(netip.PrefixFrom(addr, 48).Masked().String())
 }
 
 func shortLimitError(w http.ResponseWriter, retry int, detail string) {
@@ -1017,7 +1030,7 @@ func (s *Server) handleManagedAPI(w http.ResponseWriter, r *http.Request) {
 		rejectUnreadBody(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 		return
 	}
-	if ok, retry := s.managedLim.Allow(s.clientKey(r)); !ok {
+	if denied, retry := ratelimit.AllowAll(s.shortNetwork(r, s.managedLimNet), s.managedLim.For(s.clientKey(r))); denied != nil {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		rejectUnreadBody(w, r, http.StatusTooManyRequests, "rate_limited", "too many requests")
 		return
@@ -1036,10 +1049,20 @@ func (s *Server) handleManagedAPI(w http.ResponseWriter, r *http.Request) {
 		OwnerToken   string `json:"ownerToken"`
 	}
 	maxBodyBytes := int64(16 << 10)
-	maxQueryBytes := max(s.cfg.ConversionMaxRequestBytes, maxBodyBytes)
+	maxQueryBytes := s.cfg.ConversionMaxRequestBytes
+	if maxQueryBytes <= 0 {
+		maxQueryBytes = 64 << 10
+	}
 	if r.Method == http.MethodPost && (sub == "links" || sub == "links/rotate") {
 		// JSON can expand a single byte into a six-byte Unicode escape.
 		maxBodyBytes += 6 * maxQueryBytes
+	}
+	select {
+	case s.managedReadSlots <- struct{}{}:
+		defer func() { <-s.managedReadSlots }()
+	default:
+		rejectUnreadBody(w, r, http.StatusServiceUnavailable, "busy", "request reader busy")
+		return
 	}
 	if !s.readJSON(w, r, &body, maxBodyBytes, 5*time.Second) {
 		return
@@ -1177,7 +1200,7 @@ func (s *Server) validateManagedQuery(w http.ResponseWriter, r *http.Request, ra
 	if !validateNodeFilters(w, r, opts) {
 		return nil, false
 	}
-	release := s.acquireConversion(w, s.clientKey(r))
+	release := s.acquireConversion(w, r, s.clientKey(r))
 	if release == nil {
 		return nil, false
 	}
@@ -1207,7 +1230,7 @@ func (s *Server) handleManagedFetch(w http.ResponseWriter, r *http.Request, toke
 		return
 	}
 	key := s.clientKey(r)
-	if ok, retry := s.convLimit.Allow(key); !ok {
+	if denied, retry := ratelimit.AllowAll(s.shortNetwork(r, s.convLimitNet), s.convLimit.For(key)); denied != nil {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many requests")
 		return
@@ -1217,7 +1240,7 @@ func (s *Server) handleManagedFetch(w http.ResponseWriter, r *http.Request, toke
 		writeStoreLookupError(w, err)
 		return
 	}
-	release := s.acquireConversion(w, key)
+	release := s.acquireConversion(w, r, key)
 	if release == nil {
 		return
 	}

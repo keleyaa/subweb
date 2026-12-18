@@ -1,6 +1,8 @@
 package netguard
 
 import (
+	"bufio"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -15,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keleyaa/subweb/internal/config"
 	"github.com/keleyaa/subweb/internal/submeta"
 )
 
@@ -159,6 +162,18 @@ func (f *Fetcher) ValidateURL(ctx context.Context, rawURL string) (*url.URL, []n
 		return parsed, []netip.Addr{literalIP}, port, nil
 	}
 
+	if !f.opts.AllowLoopbackHTTP {
+		lower := strings.ToLower(host)
+		internal := false
+		for _, suffix := range []string{".local", ".internal", ".localhost", ".home.arpa"} {
+			if strings.HasSuffix(lower, suffix) {
+				internal = true
+			}
+		}
+		if !strings.Contains(host, ".") || !config.ValidHostname(host) || internal {
+			return nil, nil, 0, Error{Code: "url_not_allowed", Status: http.StatusForbidden, Detail: "public hostname required"}
+		}
+	}
 	dnsCtx, cancel := context.WithTimeout(ctx, f.opts.DNSTimeout)
 	defer cancel()
 	addrs, err := f.opts.Resolver.LookupNetIP(dnsCtx, "ip", host)
@@ -252,6 +267,7 @@ func (f *Fetcher) fetchOneHop(ctx context.Context, target *url.URL, addrs []neti
 	transport := &http.Transport{
 		Proxy:                  nil,
 		DisableKeepAlives:      true,
+		DisableCompression:     true,
 		MaxResponseHeaderBytes: maxResponseHeaderBytes,
 		TLSClientConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
@@ -273,6 +289,7 @@ func (f *Fetcher) fetchOneHop(ctx context.Context, target *url.URL, addrs []neti
 		return FetchResult{}, "", Error{Code: "url_not_allowed", Status: http.StatusForbidden}
 	}
 	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept-Encoding", "gzip")
 	req.Header.Set("Accept", "application/yaml, text/yaml, application/json, text/plain, */*")
 
 	resp, err := client.Do(req)
@@ -318,8 +335,41 @@ func (f *Fetcher) fetchOneHop(ctx context.Context, target *url.URL, addrs []neti
 		return FetchResult{}, "", Error{Code: "upstream_http_error", Status: http.StatusBadGateway, Detail: "unexpected partial response"}
 	}
 
-	limited := io.LimitReader(resp.Body, f.opts.MaxResponse+1)
-	body, err := io.ReadAll(limited)
+	wire := &wireReader{reader: io.LimitReader(resp.Body, f.opts.MaxResponse+1)}
+	var reader io.Reader = wire
+	var gz *gzip.Reader
+	var buffered *bufio.Reader
+	if strings.EqualFold(strings.TrimSpace(resp.Header.Get("Content-Encoding")), "gzip") {
+		buffered = bufio.NewReader(wire)
+		gz, err = gzip.NewReader(buffered)
+		if err == nil {
+			gz.Multistream(false)
+			reader = gz
+			defer gz.Close()
+		}
+	}
+	var body []byte
+	if err == nil {
+		body, err = io.ReadAll(io.LimitReader(reader, f.opts.MaxResponse+1))
+	}
+	if ctx.Err() == nil && (wire.bytes > f.opts.MaxResponse || int64(len(body)) > f.opts.MaxResponse) {
+		return FetchResult{}, "", Error{Code: "response_too_large", Status: http.StatusBadGateway}
+	}
+	// A single member is accepted. Reject trailing members without draining them.
+	if err == nil && buffered != nil {
+		_, tailErr := buffered.ReadByte()
+		if tailErr != io.EOF {
+			if wire.bytes > f.opts.MaxResponse {
+				return FetchResult{}, "", Error{Code: "response_too_large", Status: http.StatusBadGateway}
+			}
+			if tailErr != nil {
+				err = tailErr
+			} else {
+				err = errors.New("trailing gzip data")
+			}
+		}
+	}
+
 	if err != nil {
 		var networkErr net.Error
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -369,4 +419,15 @@ func sanitizeDisposition(v string) string {
 		return ""
 	}
 	return v
+}
+
+type wireReader struct {
+	reader io.Reader
+	bytes  int64
+}
+
+func (r *wireReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	r.bytes += int64(n)
+	return n, err
 }

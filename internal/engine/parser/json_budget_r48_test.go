@@ -35,7 +35,7 @@ func TestR48JSONBudget(t *testing.T) {
 	}
 	t.Run("vmess", func(t *testing.T) {
 		body := `{"add":"proxy.example","port":443,"extra":[` + objects + `,{}]}`
-		if _, err := ParseShareURI("vmess://" + base64.StdEncoding.EncodeToString([]byte(body))); err == nil || err.Error() != limit {
+		if _, err := ParseShareURI("vmess://" + base64.StdEncoding.EncodeToString([]byte(body))); err == nil || (err.Error() != limit && !errors.Is(err, errNodeFields)) {
 			t.Fatalf("VMess structure: %v", err)
 		}
 	})

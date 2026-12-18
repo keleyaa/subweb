@@ -89,7 +89,7 @@ func run(cmd string, args []string) error {
 	// Leave them the default signal disposition. For a graceful shutdown,
 	// unregister on first cancellation so a second signal can force exit.
 	switch cmd {
-	case "serve", "up", "down", "status", "logs", "verify", "doctor", "upgrade", "backup", "restore", "migrate-redis":
+	case "serve", "up", "down", "status", "logs", "verify", "doctor", "upgrade", "backup", "verify-backup", "restore", "migrate-redis", "__dump-db", "__write-db", "__import-legacy-links":
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -199,15 +199,15 @@ func run(cmd string, args []string) error {
 		}
 		return rt.Upgrade(ctx, o)
 	case "__dump-db":
-		return app.DumpDB(envOr("DATA_DIR", config.DefaultDataDir), os.Stdout)
+		return app.DumpDBContext(ctx, envOr("DATA_DIR", config.DefaultDataDir), os.Stdout)
 	case "__write-db":
-		return app.WriteDB(envOr("DATA_DIR", config.DefaultDataDir), os.Stdin)
+		return app.InstallDBContext(ctx, app.DBPath(envOr("DATA_DIR", config.DefaultDataDir)), os.Stdin)
 	case "__import-legacy-links":
 		entries, err := readMigrationEntries(os.Stdin)
 		if err != nil {
 			return err
 		}
-		return importLegacyLinks(envOr("DATA_DIR", config.DefaultDataDir), entries)
+		return importLegacyLinksContext(ctx, envOr("DATA_DIR", config.DefaultDataDir), entries)
 	case "backup":
 		fs := flag.NewFlagSet("backup", flag.ContinueOnError)
 		out := fs.String("output", "", "absolute snapshot path (default ./backups/subweb-data-YYYYMMDDTHHMMSSZ.db in UTC). Custom names outside this pattern require restore --input and skip automatic verification and retention")
@@ -232,7 +232,7 @@ func run(cmd string, args []string) error {
 				return err
 			}
 		} else {
-			if err := ctl.BackupLocalDir(dir, *out, *ret, 10240); err != nil {
+			if err := ctl.BackupLocalDirContext(ctx, dir, *out, *ret, 10240); err != nil {
 				return err
 			}
 		}
@@ -244,7 +244,7 @@ func run(cmd string, args []string) error {
 		if err := parseFlags(fs, args); err != nil {
 			return err
 		}
-		latest, err := ctl.VerifyLatestBackup(*dir, os.Stderr)
+		latest, err := ctl.VerifyLatestBackupContext(ctx, *dir, os.Stderr)
 		if err != nil {
 			return err
 		}
@@ -268,7 +268,7 @@ func run(cmd string, args []string) error {
 		if mode == "container" {
 			return rt.RestoreContainer(ctx, *in)
 		}
-		return ctl.RestoreLocalDB(*in, app.DBPath(dir))
+		return ctl.RestoreLocalDBContext(ctx, *in, app.DBPath(dir))
 	case "migrate-redis":
 		fs := flag.NewFlagSet("migrate-redis", flag.ContinueOnError)
 		addr := fs.String("redis-addr", "", "")
@@ -326,7 +326,7 @@ func run(cmd string, args []string) error {
 		if mode == "container" {
 			return rt.MigrateContainer(ctx, entries)
 		}
-		return importLegacyLinks(dir, entries)
+		return importLegacyLinksContext(ctx, dir, entries)
 	}
 	fmt.Fprintf(os.Stderr, usage, buildVersion)
 	return fmt.Errorf("unknown command %q", cmd)
@@ -434,6 +434,12 @@ func readMigrationEntriesWithLimits(r io.Reader, maxBytes int64, maxEntries int)
 }
 
 func importLegacyLinks(dir string, entries []store.LegacyLinkEntry) error {
+	return importLegacyLinksContext(context.Background(), dir, entries)
+}
+func importLegacyLinksContext(ctx context.Context, dir string, entries []store.LegacyLinkEntry) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	allowEmpty, err := config.ParseAllowEmptyDatabase(os.Getenv("SUBWEB_ALLOW_EMPTY_DB"))
 	if err != nil {
 		return err
@@ -443,7 +449,7 @@ func importLegacyLinks(dir string, entries []store.LegacyLinkEntry) error {
 		return err
 	}
 	defer db.Close()
-	n, err := db.ImportLegacyLinks(entries)
+	n, err := db.ImportLegacyLinksContext(ctx, entries)
 	if err != nil {
 		return err
 	}

@@ -75,6 +75,8 @@ type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, spec CommandSpec) error {
 	cmd := exec.CommandContext(ctx, spec.Name, spec.Args...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 10 * time.Second
 	cmd.Dir = spec.Dir
 	if len(spec.Env) > 0 {
 		cmd.Env = spec.Env
@@ -556,6 +558,10 @@ func RunInit(ctx context.Context, opts InitOptions) (InitResult, error) {
 		if config.IsPlaceholderHex64(existing[key]) {
 			// Treat copied example values as missing. Only enabled services need a new secret.
 			delete(existing, key)
+		} else if (key == "IP_HASH_SECRET" && !opts.ShortLinksEnabled) || (key == "MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN" && !opts.ManagedEnabled) {
+			if opts.RotateSecrets || !config.IsHex64(existing[key]) {
+				delete(existing, key)
+			}
 		} else if !opts.RotateSecrets && existing[key] != "" && !config.IsHex64(existing[key]) {
 			return InitResult{}, fmt.Errorf("invalid existing %s", key)
 		}
@@ -1196,6 +1202,14 @@ func (r *Runtime) Upgrade(ctx context.Context, opts UpgradeOptions) error {
 		return errors.Join(fmt.Errorf("sync upgraded configuration: %w", err), WriteFileAtomic(r.EnvFile, previousEnv, 0o600))
 	}
 	rollback := func(cause error) error {
+		if ctx.Err() != nil {
+			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+			err := r.runCompose(stopCtx, r.EnvFile, r.Stdout, r.Stderr, "stop", "subweb")
+			cancel()
+			if err != nil {
+				return errors.Join(cause, fmt.Errorf("stop interrupted upgrade before rollback: %w", err))
+			}
+		}
 		if err := WriteFileAtomic(r.EnvFile, previousEnv, 0o600); err != nil {
 			return fmt.Errorf("upgrade failed: %w; restore previous configuration also failed: %v", cause, err)
 		}
@@ -1217,6 +1231,12 @@ const backupLockName = ".subweb-backup"
 
 // publishBackup stages a verified snapshot before publishing it and its checksum.
 func publishBackup(outputPath string, retention int, minFreeKiB uint64, stream func(io.Writer) error) error {
+	return publishBackupContext(context.Background(), outputPath, retention, minFreeKiB, stream)
+}
+func publishBackupContext(ctx context.Context, outputPath string, retention int, minFreeKiB uint64, stream func(io.Writer) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !filepath.IsAbs(outputPath) {
 		return errors.New("backup --output must be an absolute path")
 	}
@@ -1224,7 +1244,7 @@ func publishBackup(outputPath string, retention int, minFreeKiB uint64, stream f
 	if err := os.MkdirAll(outDir, 0o700); err != nil {
 		return err
 	}
-	lock, err := AcquireLock(filepath.Join(outDir, backupLockName))
+	lock, err := lockFileContext(ctx, filepath.Join(outDir, backupLockName+".lock"), syscall.LOCK_EX)
 	if err != nil {
 		return fmt.Errorf("lock backup directory: %w", err)
 	}
@@ -1296,7 +1316,7 @@ func publishBackup(outputPath string, retention int, minFreeKiB uint64, stream f
 	defer os.Remove(stage.Name())
 	defer os.Remove(stage.Name() + ".sha256")
 	sum := sha256.New()
-	if err := stream(io.MultiWriter(stage, sum)); err != nil {
+	if err := stream(contextWriter{ctx, io.MultiWriter(stage, sum)}); err != nil {
 		return err
 	}
 	if err := stage.Sync(); err != nil {
@@ -1310,6 +1330,9 @@ func publishBackup(outputPath string, retention int, minFreeKiB uint64, stream f
 		return err
 	}
 	if err := store.VerifySnapshotFile(stage.Name()); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if reuseChecksum {
@@ -1597,19 +1620,25 @@ func BackupLocalDB(dbPath, outputPath string, retention int, minFreeKiB uint64) 
 
 // BackupLocalDir snapshots the local service through its socket when running.
 func BackupLocalDir(dataDir, outputPath string, retention int, minFreeKiB uint64) error {
-	return publishBackup(outputPath, retention, minFreeKiB, func(w io.Writer) error {
-		return app.DumpDB(dataDir, w)
+	return BackupLocalDirContext(context.Background(), dataDir, outputPath, retention, minFreeKiB)
+}
+func BackupLocalDirContext(ctx context.Context, dataDir, outputPath string, retention int, minFreeKiB uint64) error {
+	return publishBackupContext(ctx, outputPath, retention, minFreeKiB, func(w io.Writer) error {
+		return app.DumpDBContext(ctx, dataDir, w)
 	})
 }
 
 // RestoreLocalDB verifies snapshotPath and atomically installs it at dbPath.
 func RestoreLocalDB(snapshotPath, dbPath string) error {
-	f, cleanup, err := stageRestoreInput(snapshotPath)
+	return RestoreLocalDBContext(context.Background(), snapshotPath, dbPath)
+}
+func RestoreLocalDBContext(ctx context.Context, snapshotPath, dbPath string) error {
+	f, cleanup, err := stageRestoreInputContext(ctx, snapshotPath)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	return app.InstallDB(dbPath, f)
+	return app.InstallDBContext(ctx, dbPath, f)
 }
 
 // BackupContainer selects a single source before streaming. Never append
@@ -1621,10 +1650,10 @@ func (r *Runtime) BackupContainer(ctx context.Context, outputPath string, retent
 		return err
 	}
 	defer lock.Release()
-	if _, err := r.loadContainerEnv(""); err != nil {
+	if _, err := r.loadMaintenanceEnv(); err != nil {
 		return err
 	}
-	return publishBackup(outputPath, retention, minFreeKiB, func(w io.Writer) error {
+	return publishBackupContext(ctx, outputPath, retention, minFreeKiB, func(w io.Writer) error {
 		var state bytes.Buffer
 		if err := r.runCompose(ctx, r.EnvFile, &state, r.Stderr, "ps", "--all", "--format", "{{.State}}", "subweb"); err != nil {
 			return fmt.Errorf("check backup service state: %w", err)
@@ -1648,7 +1677,7 @@ func (r *Runtime) BackupContainer(ctx context.Context, outputPath string, retent
 // RestoreContainer verifies snapshotPath on the host, stops the container, installs
 // the snapshot into the Docker volume via /subweb __write-db, and restarts the stack.
 func (r *Runtime) RestoreContainer(ctx context.Context, snapshotPath string) error {
-	f, cleanup, err := stageRestoreInput(snapshotPath)
+	f, cleanup, err := stageRestoreInputContext(ctx, snapshotPath)
 	if err != nil {
 		return err
 	}
@@ -1659,6 +1688,12 @@ func (r *Runtime) RestoreContainer(ctx context.Context, snapshotPath string) err
 // stageRestoreInput checks the private copy that will actually be installed.
 // A backup may be replaced or changed while the service is being stopped.
 func stageRestoreInput(snapshotPath string) (file *os.File, cleanup func(), err error) {
+	return stageRestoreInputContext(context.Background(), snapshotPath)
+}
+func stageRestoreInputContext(ctx context.Context, snapshotPath string) (file *os.File, cleanup func(), err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	info, err := os.Lstat(snapshotPath)
 	if err != nil {
 		return nil, nil, err
@@ -1695,10 +1730,13 @@ func stageRestoreInput(snapshotPath string) (file *os.File, cleanup func(), err 
 			discard()
 		}
 	}()
-	if err := store.VerifySnapshotDigest(io.TeeReader(source, tmp), checksum); err != nil {
+	if err := store.VerifySnapshotDigest(io.TeeReader(contextReader{ctx, source}, tmp), checksum); err != nil {
 		return nil, nil, err
 	}
 	if err := store.VerifySnapshotStructure(tmp.Name()); err != nil {
+		return nil, nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
@@ -1731,16 +1769,33 @@ func (r *Runtime) updateContainerDB(ctx context.Context, command string, input i
 		return err
 	}
 	defer lock.Release()
-	if _, err := r.loadContainerEnv(""); err != nil {
+	if _, err := r.loadMaintenanceEnv(); err != nil {
 		return err
 	}
 	var running bytes.Buffer
-	if err := r.runCompose(ctx, r.EnvFile, &running, r.Stderr, "ps", "-q", "subweb"); err != nil {
+	if err := r.runCompose(ctx, r.EnvFile, &running, r.Stderr, "ps", "--all", "--format", "{{.State}}", "subweb"); err != nil {
 		return fmt.Errorf("check subweb state before database update: %w", err)
 	}
-	wasRunning := strings.TrimSpace(running.String()) != ""
-	if wasRunning {
+	mustStop, shouldRestart := false, false
+	switch strings.TrimSpace(running.String()) {
+	case "", "exited", "created", "dead":
+	case "running", "restarting":
+		mustStop, shouldRestart = true, true
+	case "paused":
+		mustStop = true
+	default:
+		return errors.New("database update requires one service with a recognized state")
+	}
+	var random [12]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return err
+	}
+	oneOffName := "subweb-dbop-" + hex.EncodeToString(random[:])
+	if mustStop {
 		if err := r.runCompose(ctx, r.EnvFile, r.Stdout, r.Stderr, "stop", "subweb"); err != nil {
+			if !shouldRestart {
+				return fmt.Errorf("stop paused service before database update: %w", err)
+			}
 			// A failed or canceled Compose command can still have stopped the service.
 			// Attempt recovery independently of the canceled caller context.
 			restartCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
@@ -1752,7 +1807,7 @@ func (r *Runtime) updateContainerDB(ctx context.Context, command string, input i
 			return errors.Join(fmt.Errorf("stop subweb before updating its database: %w", err), upErr)
 		}
 	}
-	args := []string{"compose", "--env-file", r.EnvFile, "-f", "compose.yaml", "run", "--rm", "--no-deps", "-T", "--pull", "never", "--entrypoint", "/subweb"}
+	args := []string{"compose", "--env-file", r.EnvFile, "-f", "compose.yaml", "run", "--name", oneOffName, "--rm", "--no-deps", "-T", "--pull", "never", "--entrypoint", "/subweb"}
 	args = append(args, options...)
 	writeErr := r.Runner.Run(ctx, CommandSpec{
 		Dir:    r.WorkDir,
@@ -1763,8 +1818,18 @@ func (r *Runtime) updateContainerDB(ctx context.Context, command string, input i
 		Stdout: r.Stdout,
 		Stderr: r.Stderr,
 	})
+	if ctx.Err() != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		var diagnostics bytes.Buffer
+		cleanupErr := r.Runner.Run(cleanupCtx, CommandSpec{Dir: r.WorkDir, Name: "docker", Args: []string{"rm", "-f", oneOffName}, Env: sanitizedEnv(), Stdout: io.Discard, Stderr: &diagnostics})
+		cancel()
+		if cleanupErr != nil && !strings.Contains(diagnostics.String(), "No such container") {
+			return errors.Join(writeErr, ctx.Err(), fmt.Errorf("one-off cleanup failed, service left stopped: %w", cleanupErr))
+		}
+		writeErr = errors.Join(writeErr, ctx.Err())
+	}
 	var upErr error
-	if wasRunning {
+	if shouldRestart {
 		restartCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 		upErr = r.runCompose(restartCtx, r.EnvFile, r.Stdout, r.Stderr, "up", "-d", "--no-build", "--pull", "never", "--wait", "subweb")
@@ -1782,8 +1847,11 @@ func (r *Runtime) updateContainerDB(ctx context.Context, command string, input i
 // any newer snapshots whose checksum files are missing and staged checksums
 // left behind by an interrupted backup publication.
 func VerifyLatestBackup(backupDir string, diagnostics io.Writer) (string, error) {
+	return VerifyLatestBackupContext(context.Background(), backupDir, diagnostics)
+}
+func VerifyLatestBackupContext(ctx context.Context, backupDir string, diagnostics io.Writer) (string, error) {
 	// Wait for a concurrent publisher to finish the snapshot and its sidecar.
-	lock, err := lockFile(filepath.Join(backupDir, backupLockName+".lock"), syscall.LOCK_SH)
+	lock, err := lockFileContext(ctx, filepath.Join(backupDir, backupLockName+".lock"), syscall.LOCK_SH)
 	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.EROFS) {
 		return "", fmt.Errorf("lock backup directory for verification: %w", err)
 	}
@@ -1825,7 +1893,7 @@ func VerifyLatestBackup(backupDir string, diagnostics io.Writer) (string, error)
 		} else if err != nil {
 			return path, err
 		}
-		return path, verifyBackupFile(path)
+		return path, verifyBackupFileContext(ctx, path)
 	}
 	if newestIncomplete != "" {
 		return newestIncomplete, fmt.Errorf("backup %q: missing checksum and no complete automatic backup: %w", newestIncomplete, os.ErrNotExist)
@@ -1834,7 +1902,10 @@ func VerifyLatestBackup(backupDir string, diagnostics io.Writer) (string, error)
 }
 
 func verifyBackupFile(snapshotPath string) error {
-	_, cleanup, err := stageRestoreInput(snapshotPath)
+	return verifyBackupFileContext(context.Background(), snapshotPath)
+}
+func verifyBackupFileContext(ctx context.Context, snapshotPath string) error {
+	_, cleanup, err := stageRestoreInputContext(ctx, snapshotPath)
 	if err == nil {
 		cleanup()
 	}

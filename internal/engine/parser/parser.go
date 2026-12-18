@@ -136,6 +136,10 @@ func ParseSubscriptionContext(ctx context.Context, body []byte, meta ir.SourceMe
 			}
 			for i := range profile.Nodes {
 				n := &profile.Nodes[i]
+				if fieldErr := n.CheckFieldLimits(); fieldErr != nil {
+					profile, err = ir.Profile{}, fieldErr
+					return
+				}
 				if (n.Protocol == ir.ProtoVMess || n.Protocol == ir.ProtoVLESS) && n.PacketEncoding != "" && n.CanonicalPacketEncoding() == "" {
 					n.PacketEncoding, n.PacketEncodingSet = "", false
 					profile.Meta.AddWarning("已省略 " + string(n.Protocol) + " 节点未知的 packetEncoding 值")

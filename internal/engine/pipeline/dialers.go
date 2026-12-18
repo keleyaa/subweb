@@ -449,8 +449,17 @@ func (d *Dialers) prepareDNSGroups(ctx context.Context) {
 }
 
 func staticMatches(ctx context.Context, budget *regexbudget.Budget, field, pattern string, members []string) ([]bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if strings.Count(pattern, "`") >= 128 {
+		return nil, regexbudget.ErrLimit
+	}
 	matched := make([]bool, len(members))
 	for part := range strings.SplitSeq(pattern, "`") {
+		if err := budget.ChargeCompile(ctx); err != nil {
+			return nil, err
+		}
 		re, err := compilePCRE(field, part)
 		if err != nil {
 			return nil, err

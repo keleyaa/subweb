@@ -15,7 +15,7 @@ func parseRequestHeaders(tr *ir.TransportConfig, raw any) bool {
 		return true
 	}
 	fields := asMap(raw)
-	if fields == nil {
+	if fields == nil || len(fields) > ir.MaxNodeHeaders {
 		return false
 	}
 	tr.Headers = make(map[string]string, len(fields))
@@ -28,6 +28,9 @@ func parseRequestHeaders(tr *ir.TransportConfig, raw any) bool {
 		items, list := value.([]any)
 		if !list {
 			items = []any{value}
+		}
+		if len(items) > ir.MaxNodeALPN {
+			return false
 		}
 		values := make([]string, 0, len(items))
 		for _, item := range items {

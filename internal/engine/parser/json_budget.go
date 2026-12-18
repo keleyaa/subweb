@@ -28,6 +28,7 @@ var (
 func scanJSON(ctx context.Context, r io.Reader, probe *singBoxProbe) error {
 	dec := jsontext.NewDecoder(subscriptionReader{ctx, r}, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 	containers := 0
+	var fields jsonFieldCheck
 	for tokens := 1; ; tokens++ {
 		if tokens%1024 == 1 {
 			if err := ctx.Err(); err != nil {
@@ -53,6 +54,13 @@ func scanJSON(ctx context.Context, r io.Reader, probe *singBoxProbe) error {
 			probe.observe(dec, tok, parent)
 			if probe.outbounds && probe.dnsExceeded {
 				return ir.ErrTooManyDNSPolicies
+			}
+		}
+		if probe != nil && !probe.inNodes {
+			fields = jsonFieldCheck{}
+		} else {
+			if err := fields.token(tok, dec.StackDepth()); err != nil {
+				return err
 			}
 		}
 		if dec.StackDepth() == 0 {

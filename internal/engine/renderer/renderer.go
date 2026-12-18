@@ -5,6 +5,7 @@
 package renderer
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -56,6 +57,27 @@ func Render(plan ir.CompiledPlan, opts ir.ConversionOptions) (body []byte, conte
 // RenderWithDiagnostics publishes warnings for groups that lost their last
 // usable member during filtering. It also records the effective DNS map for inspection.
 func RenderWithDiagnostics(source *ir.CompiledPlan, opts ir.ConversionOptions) (body []byte, contentType string, err error) {
+	return RenderContext(context.Background(), source, opts)
+}
+
+func RenderContext(ctx context.Context, source *ir.CompiledPlan, opts ir.ConversionOptions) (body []byte, contentType string, err error) {
+	if err := checkRenderBudget(ctx, source); err != nil {
+		return nil, "", err
+	}
+	for _, n := range source.Nodes {
+		if err := n.CheckFieldLimits(); err != nil {
+			return nil, "", err
+		}
+	}
+	defer func() {
+		if err == nil {
+			if ctx.Err() != nil {
+				body, err = nil, ctx.Err()
+			} else if len(body) > maxRenderBytes {
+				body, err = nil, ErrRenderLimit
+			}
+		}
+	}()
 	plan := *source
 	if err := plan.DNS.CheckLimits(); err != nil {
 		return nil, "", err
@@ -185,25 +207,25 @@ func RenderWithDiagnostics(source *ir.CompiledPlan, opts ir.ConversionOptions) (
 
 	switch target {
 	case ir.TargetClash, ir.TargetStash, ir.TargetClashR:
-		b, err := renderMihomoFamily(plan, opts, providers, emitted)
+		b, err := renderMihomoFamilyContext(ctx, plan, opts, providers, emitted)
 		return b, contentTypeYAML, err
 	case ir.TargetSingBox:
-		b, err := renderSingBox(plan, opts)
+		b, err := renderSingBoxContext(ctx, plan, opts)
 		return b, contentTypeJSON, err
 	case ir.TargetSurge6, ir.TargetSurge4, ir.TargetSurfboard:
-		b, err := renderSurgeFamily(plan, opts)
+		b, err := renderSurgeFamilyContext(ctx, plan, opts)
 		return b, contentTypeText, err
 	case ir.TargetLoon:
-		b, err := renderLoon(plan, opts)
+		b, err := renderLoonContext(ctx, plan, opts)
 		return b, contentTypeText, err
 	case ir.TargetQuanX:
-		b, err := renderQuanX(plan, opts)
+		b, err := renderQuanXContext(ctx, plan, opts)
 		return b, contentTypeText, err
 	case ir.TargetQuan:
-		b, err := renderQuan(plan, opts)
+		b, err := renderQuanContext(ctx, plan, opts)
 		return b, contentTypeText, err
 	case ir.TargetShadowrocket, ir.TargetV2RayN, ir.TargetV2RayNG, ir.TargetMixed:
-		b, err := renderURIList(plan, opts)
+		b, err := renderURIListContext(ctx, plan, opts)
 		return b, contentTypeText, err
 	default:
 		return nil, "", fmt.Errorf("renderer: unsupported target %q", target)

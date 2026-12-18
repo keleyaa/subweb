@@ -20,7 +20,10 @@ type key struct{}
 
 // Budget is local to the sequential filtering and group compilation phases.
 // Account only time inside regexp2, never subscription or ruleset fetches.
-type Budget struct{ used time.Duration }
+type Budget struct {
+	used         time.Duration
+	compilations int
+}
 
 func WithBudget(ctx context.Context) context.Context {
 	return context.WithValue(ctx, key{}, new(Budget))
@@ -53,4 +56,40 @@ func (b *Budget) Match(ctx context.Context, re *regexp2.Regexp, name string) (bo
 		return false, ErrLimit
 	}
 	return matched, err
+}
+
+// Compile charges both the count and elapsed CPU time of a selector compilation.
+func (b *Budget) Compile(ctx context.Context, pattern string) (*regexp2.Regexp, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(pattern) > 4096 || b.compilations >= 2048 || b.used >= total {
+		return nil, ErrLimit
+	}
+	b.compilations++
+	start := time.Now()
+	re, err := regexp2.Compile(pattern, regexp2.None)
+	b.used += time.Since(start)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if b.used >= total {
+		return nil, ErrLimit
+	}
+	if re != nil {
+		re.MatchTimeout = MatchTimeout
+	}
+	return re, err
+}
+
+// ChargeCompile reserves a compilation in callers with dialect-specific handling.
+func (b *Budget) ChargeCompile(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if b.compilations >= 2048 || b.used >= total {
+		return ErrLimit
+	}
+	b.compilations++
+	return nil
 }

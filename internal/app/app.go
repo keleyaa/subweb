@@ -44,7 +44,7 @@ func adminSocketPath(dataDir string) (string, error) {
 		return "", err
 	}
 	parent := filepath.Dir(path)
-	if filepath.Dir(parent) != "/tmp" || !strings.HasPrefix(filepath.Base(parent), backupSocketDirPrefix) || filepath.Base(path) != "db.sock" || len(path) > 103 {
+	if path != filepath.Join("/tmp", filepath.Base(parent), "db.sock") || filepath.Dir(parent) != "/tmp" || !strings.HasPrefix(filepath.Base(parent), backupSocketDirPrefix) || filepath.Base(path) != "db.sock" || len(path) > 103 {
 		return "", errors.New("invalid live backup socket locator")
 	}
 	return path, nil
@@ -235,12 +235,27 @@ func startAdminBackupSocket(sockPath string, db *store.DB) (net.Listener, error)
 // The accept loop holds one reference until it can no longer start a backup.
 type backupListener struct {
 	net.Listener
-	workers sync.WaitGroup
+	workers     sync.WaitGroup
+	mu          sync.Mutex
+	connections map[net.Conn]struct{}
+	closing     bool
 }
 
 func (l *backupListener) Close() error {
 	err := l.Listener.Close()
+	l.mu.Lock()
+	l.closing = true
+	// Give an in-progress snapshot a short grace period to finish its trailer.
+	// Closing the connection then wakes blocked socket writes during shutdown.
+	timers := make([]*time.Timer, 0, len(l.connections))
+	for c := range l.connections {
+		timers = append(timers, time.AfterFunc(5*time.Second, func() { _ = c.Close() }))
+	}
+	l.mu.Unlock()
 	l.workers.Wait()
+	for _, timer := range timers {
+		timer.Stop()
+	}
 	return err
 }
 
@@ -270,7 +285,7 @@ func serveAdminBackupSocket(sockPath string, backup func(io.Writer) (int64, erro
 		_ = ln.Close()
 		return nil, err
 	}
-	listener := &backupListener{Listener: ln}
+	listener := &backupListener{Listener: ln, connections: make(map[net.Conn]struct{})}
 	listener.workers.Go(func() {
 		active := make(chan net.Conn, 1)
 		for {
@@ -284,21 +299,29 @@ func serveAdminBackupSocket(sockPath string, backup func(io.Writer) (int64, erro
 				_ = conn.Close()
 				continue
 			}
+			listener.mu.Lock()
+			if listener.closing {
+				listener.mu.Unlock()
+				<-active
+				_ = conn.Close()
+				return
+			}
+			listener.connections[conn] = struct{}{}
+			listener.mu.Unlock()
 			listener.workers.Go(func() {
+				defer func() { listener.mu.Lock(); delete(listener.connections, conn); listener.mu.Unlock() }()
 				defer func() { <-active }()
 				defer conn.Close()
-				const timeout = 30 * time.Second
+				const timeout = 10 * time.Minute
 				// Bound a blocked writer even while Close waits for the trailer.
 				timer := time.AfterFunc(timeout, func() { _ = conn.Close() })
 				defer timer.Stop()
-				if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
-					return
-				}
+				progress := &idleConn{Conn: conn, idle: 30 * time.Second, end: time.Now().Add(timeout)}
 				hash := sha256.New()
-				if _, err := backup(io.MultiWriter(conn, hash)); err != nil {
+				if _, err := backup(io.MultiWriter(progress, hash)); err != nil {
 					return
 				}
-				_, _ = conn.Write(append([]byte(backupTrailerMagic), hash.Sum(nil)...))
+				_, _ = progress.Write(append([]byte(backupTrailerMagic), hash.Sum(nil)...))
 			})
 		}
 	})
@@ -308,6 +331,13 @@ func serveAdminBackupSocket(sockPath string, backup func(io.Writer) (int64, erro
 // DumpDB streams a consistent bbolt snapshot to w. When a live server owns the DB
 // in the same container, it streams lock-free over AdminSocketPath; otherwise it opens DBPath directly.
 func DumpDB(dataDir string, w io.Writer) error {
+	return DumpDBContext(context.Background(), dataDir, w)
+}
+func DumpDBContext(ctx context.Context, dataDir string, w io.Writer) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	w = contextWriter{ctx, w}
 	sockPath, err := adminSocketPath(dataDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return store.BackupExisting(DBPath(dataDir), w)
@@ -323,8 +353,16 @@ func DumpDB(dataDir string, w io.Writer) error {
 		return fmt.Errorf("live database backup socket: %w", err)
 	}
 	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
-	return readLiveBackup(conn, w)
+	end := time.Now().Add(10 * time.Minute)
+	timer := time.AfterFunc(time.Until(end), func() { _ = conn.Close() })
+	defer timer.Stop()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	err = readLiveBackup(&idleConn{Conn: conn, idle: 30 * time.Second, end: end}, w)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 func dialAdminBackup(sockPath string) (net.Conn, error) {
@@ -386,10 +424,20 @@ func WriteDB(dataDir string, r io.Reader) error {
 
 // InstallDB installs a verified snapshot. Stop all database users before calling it.
 func InstallDB(dbPath string, r io.Reader) error {
-	return installDB(dbPath, r, syncDatabaseDirectory)
+	return InstallDBContext(context.Background(), dbPath, r)
 }
 
+func InstallDBContext(ctx context.Context, dbPath string, r io.Reader) error {
+	return installDBContext(ctx, dbPath, r, syncDatabaseDirectory)
+}
 func installDB(dbPath string, r io.Reader, syncDir func(string) error) error {
+	return installDBContext(context.Background(), dbPath, r, syncDir)
+}
+func installDBContext(ctx context.Context, dbPath string, r io.Reader, syncDir func(string) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r = contextReader{ctx, r}
 	dataDir := filepath.Dir(dbPath)
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
@@ -443,7 +491,17 @@ func installDB(dbPath string, r io.Reader, syncDir func(string) error) error {
 			return fmt.Errorf("database is in use, stop all database writers before restoring: %w", err)
 		}
 		defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+			// A non-root operator may lack chown permission. Preserve ownership
+			// wherever the filesystem and current credentials permit it.
+			if err := os.Chown(tmpName, int(stat.Uid), int(stat.Gid)); err != nil && !errors.Is(err, syscall.EPERM) {
+				return err
+			}
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := os.Rename(tmpName, dbPath); err != nil {

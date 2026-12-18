@@ -256,3 +256,5 @@ systemd_output=$(SYSTEMD_UNIT_PATH="$check_dir/units" \
     "$check_dir"/units/subweb-backup-verify.service "$check_dir"/units/subweb-backup.timer \
     "$check_dir"/units/subweb-backup-verify.timer 2>&1) || { printf '%s\n' "$systemd_output" >&2; exit 1; }
 if [[ -n $systemd_output ]]; then printf '%s\n' "$systemd_output" >&2; exit 1; fi
+
+bash scripts/verify-nginx-r50.sh

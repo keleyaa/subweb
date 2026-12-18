@@ -636,7 +636,7 @@ func (e *Engine) Convert(ctx context.Context, opts ir.ConversionOptions) (Output
 	if err != nil {
 		return Output{}, err
 	}
-	body, ct, err := renderer.RenderWithDiagnostics(&plan, opts)
+	body, ct, err := renderer.RenderContext(ctx, &plan, opts)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return Output{}, ctxErr
 	}
@@ -663,7 +663,7 @@ func (e *Engine) Inspect(ctx context.Context, opts ir.ConversionOptions) (Output
 		}
 		plan.Meta.Warnings = append(plan.Meta.Warnings, renderer.UnrenderedDNSWarnings(plan, opts)...)
 		plan.Meta.Warnings = append(plan.Meta.Warnings, "没有可用于目标客户端的节点，无法生成订阅配置")
-	} else if _, _, err := renderer.RenderWithDiagnostics(&plan, opts); err != nil {
+	} else if _, _, err := renderer.RenderContext(ctx, &plan, opts); err != nil {
 		return Output{}, renderError(err)
 	}
 	if omitted := parsed - len(plan.Nodes) - inspect.MaxFilteredNodes; omitted > 0 {

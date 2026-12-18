@@ -10,13 +10,14 @@ interface TurnstileRenderOptions {
   sitekey: string;
   action?: string;
   theme?: 'dark' | 'light' | 'auto';
+  retry?: 'auto' | 'never';
   callback?: (token: string) => void;
   'error-callback'?: () => void;
   'expired-callback'?: () => void;
 }
 
 interface TurnstileApi {
-  render: (container: HTMLElement, options: TurnstileRenderOptions) => string;
+  render: (container: HTMLElement, options: TurnstileRenderOptions) => string | undefined;
   remove?: (widgetId: string) => void;
   reset?: (widgetId?: string) => void;
 }

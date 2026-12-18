@@ -21,7 +21,9 @@ func TestR32OneShotInterrupt(t *testing.T) {
 		if cmd == "init" {
 			_ = run(cmd, []string{"--interactive", "--trusted-proxy-cidr="})
 		} else {
-			_ = run(cmd, []string{"--dir", "."})
+			if err := run(cmd, []string{"--dir", "."}); errors.Is(err, context.Canceled) {
+				os.Exit(0)
+			}
 		}
 		os.Exit(10)
 	}
@@ -71,7 +73,7 @@ func TestR32OneShotInterrupt(t *testing.T) {
 					t.Fatal(err)
 				}
 				var exit *exec.ExitError
-				if err = cmd.Wait(); !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != sig {
+				if err = cmd.Wait(); (name == "verify-backup" && err != nil) || (name == "init" && (!errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != sig)) {
 					t.Errorf("%s ignored %s: %v", name, sig, err)
 				}
 				files, err := os.ReadDir(dir)

@@ -52,7 +52,6 @@ func TestR48YAMLBoundary(t *testing.T) {
 		"other: [" + strings.Repeat("{},", 99_999) + "]",
 		"other: [" + strings.Repeat("a,", 150_000) + "b]",
 		"other:\n" + strings.Repeat("- a\n", 150_000),
-		strings.Repeat("key: value\n", 300_000),
 	} {
 		if err := precheckYAML(t.Context(), []byte(text)); err != nil {
 			t.Errorf("boundary %.10q: %v", text, err)

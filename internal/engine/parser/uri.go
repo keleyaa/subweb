@@ -173,7 +173,15 @@ func ParseShareURI(raw string) (ir.ProxyNode, error) {
 	return parseShareURI(context.Background(), raw)
 }
 
-func parseShareURI(ctx context.Context, raw string) (ir.ProxyNode, error) {
+func parseShareURI(ctx context.Context, raw string) (node ir.ProxyNode, err error) {
+	defer func() {
+		if err == nil {
+			err = node.CheckFieldLimits()
+			if err != nil {
+				node = ir.ProxyNode{}
+			}
+		}
+	}()
 	raw = strings.TrimSpace(raw)
 	i := strings.Index(raw, "://")
 	if i <= 0 {
@@ -188,7 +196,7 @@ func parseShareURI(ctx context.Context, raw string) (ir.ProxyNode, error) {
 	case "vmess":
 		return parseVMess(ctx, raw)
 	case "vless", "trojan", "hysteria2", "hy2", "hysteria", "hy", "tuic", "anytls", "socks", "socks5", "http", "https":
-		return parseGenericURI(scheme, raw)
+		return parseGenericURIContext(ctx, scheme, raw)
 	case "wireguard", "wg":
 		return parseWireGuardURI(raw)
 	}
@@ -239,8 +247,17 @@ func parseSSQuery(raw string) (url.Values, error) {
 // URI query parameters use percent escapes. A literal plus is data, unlike
 // application/x-www-form-urlencoded, so it must not become a space.
 func parseURIQuery(raw string, allowSemicolon bool) (url.Values, error) {
+	return parseURIQueryContext(context.Background(), raw, allowSemicolon)
+}
+func parseURIQueryContext(ctx context.Context, raw string, allowSemicolon bool) (url.Values, error) {
+	if strings.Count(raw, "&") >= 256 {
+		return nil, errNodeFields
+	}
 	q := make(url.Values)
 	for item := range strings.SplitSeq(raw, "&") {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if item == "" {
 			continue
 		}
@@ -257,6 +274,12 @@ func parseURIQuery(raw string, allowSemicolon bool) (url.Values, error) {
 		value, err = url.PathUnescape(value)
 		if err != nil {
 			return nil, err
+		}
+		if err := checkNodeScalar(key, value); err != nil {
+			return nil, err
+		}
+		if key == "extra" && len(value) > ir.MaxNodeExtraBytes {
+			return nil, errNodeFields
 		}
 		q.Add(key, uriText(value))
 	}
@@ -427,13 +450,13 @@ func parseSSR(raw string) (ir.ProxyNode, error) {
 func parseVMess(ctx context.Context, raw string) (ir.ProxyNode, error) {
 	d, ok := tryDecodeBase64String(raw[len("vmess://"):])
 	if !ok {
-		return parseGenericURI("vmess", raw) // Shadowrocket-style plain URI
+		return parseGenericURIContext(ctx, "vmess", raw) // Shadowrocket-style plain URI
 	}
 	d = uriText(d)
 	// Each container and token consumes at least one byte.
-	if len(d) >= min(maxJSONContainers, maxJSONTokens) {
+	if len(d) > 0 {
 		if err := scanJSON(ctx, strings.NewReader(d), nil); err != nil {
-			if errors.Is(err, errJSONStructure) || ctx.Err() != nil {
+			if errors.Is(err, errJSONStructure) || errors.Is(err, errNodeFields) || ctx.Err() != nil {
 				return ir.ProxyNode{}, err
 			}
 			return ir.ProxyNode{}, fmt.Errorf("invalid vmess json")
@@ -589,7 +612,7 @@ func shareNetwork(network string) string {
 	return network
 }
 
-func applyTransportQuery(n *ir.ProxyNode, q url.Values) {
+func applyTransportQuery(ctx context.Context, n *ir.ProxyNode, q url.Values) error {
 	t := shareNetwork(firstNonEmpty(q.Get("type"), q.Get("network")))
 	n.Transport.Network = t
 	n.Transport.Path = q.Get("path")
@@ -600,17 +623,31 @@ func applyTransportQuery(n *ir.ProxyNode, q url.Values) {
 		n.Transport.XHTTPMode = q.Get("mode")
 		if ex := q.Get("extra"); ex != "" {
 			var m map[string]any
-			if json.Unmarshal([]byte(ex), &m) == nil {
-				n.Transport.XHTTPExtra = m
+			if len(ex) > ir.MaxNodeExtraBytes {
+				return errNodeFields
 			}
+			if err := scanExtraJSON(ctx, ex); err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(ex), &m); err != nil {
+				return errNodeFields
+			}
+			if err := ir.CheckExtraLimits(m); err != nil {
+				return err
+			}
+			n.Transport.XHTTPExtra = m
 		}
 	}
 	if t == "tcp" && q.Get("headerType") == "http" {
 		n.Transport.Network = "http"
 	}
+	return nil
 }
 
 func parseGenericURI(scheme, raw string) (ir.ProxyNode, error) {
+	return parseGenericURIContext(context.Background(), scheme, raw)
+}
+func parseGenericURIContext(ctx context.Context, scheme, raw string) (ir.ProxyNode, error) {
 	// Pre-extract Hysteria2 authority port-hopping (e.g. host:443,5000-6000) before url.Parse,
 	// because Go's net/url rejects non-numeric port lists.
 	rawForParse := raw
@@ -629,7 +666,7 @@ func parseGenericURI(scheme, raw string) (ir.ProxyNode, error) {
 	if err != nil {
 		return ir.ProxyNode{}, err
 	}
-	q, err := parseShareQuery(u.RawQuery)
+	q, err := parseURIQueryContext(ctx, u.RawQuery, false)
 	if err != nil {
 		return ir.ProxyNode{}, fmt.Errorf("invalid %s link query", scheme)
 	}
@@ -641,12 +678,16 @@ func parseGenericURI(scheme, raw string) (ir.ProxyNode, error) {
 	switch scheme {
 	case "vless":
 		n.Protocol, n.UUID, n.Flow, n.PacketEncoding = ir.ProtoVLESS, user, q.Get("flow"), q.Get("packetEncoding")
-		applyTransportQuery(&n, q)
+		if err := applyTransportQuery(ctx, &n, q); err != nil {
+			return n, err
+		}
 		applyTLSQuery(&n, q)
 	case "vmess":
 		n.Protocol, n.UUID, n.Cipher = ir.ProtoVMess, user, firstNonEmpty(q.Get("encryption"), "auto")
 		n.PacketEncoding = q.Get("packetEncoding")
-		applyTransportQuery(&n, q)
+		if err := applyTransportQuery(ctx, &n, q); err != nil {
+			return n, err
+		}
 		applyTLSQuery(&n, q)
 	case "trojan":
 		n.Protocol = ir.ProtoTrojan
@@ -654,7 +695,9 @@ func parseGenericURI(scheme, raw string) (ir.ProxyNode, error) {
 		if hasPass {
 			n.Password = user + ":" + pass
 		}
-		applyTransportQuery(&n, q)
+		if err := applyTransportQuery(ctx, &n, q); err != nil {
+			return n, err
+		}
 		applyTLSQuery(&n, q)
 	case "anytls":
 		n.Protocol = ir.ProtoAnyTLS

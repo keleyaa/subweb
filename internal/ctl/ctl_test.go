@@ -185,11 +185,14 @@ func TestMigrateContainerImportsInPlaceAndRestartsOnFailure(t *testing.T) {
 	restartFailure := errors.New("restart failed")
 	rt := &Runtime{WorkDir: dir, Stdout: io.Discard, Stderr: io.Discard}
 	rt.Runner = migrationTestRunner(func(ctx context.Context, spec CommandSpec) error {
-		action := spec.Args[5]
+		action := spec.Args[0]
+		if action == "compose" {
+			action = spec.Args[5]
+		}
 		actions = append(actions, action)
 		switch action {
 		case "ps":
-			_, _ = io.WriteString(spec.Stdout, "container-id\n")
+			_, _ = io.WriteString(spec.Stdout, "running\n")
 		case "run":
 			if spec.Args[len(spec.Args)-1] != "__import-legacy-links" {
 				t.Fatalf("expected in-volume import, got %v", spec.Args)
@@ -212,7 +215,7 @@ func TestMigrateContainerImportsInPlaceAndRestartsOnFailure(t *testing.T) {
 	if !errors.Is(err, writeFailure) || !errors.Is(err, restartFailure) {
 		t.Fatalf("must report both failures, got %v", err)
 	}
-	if got := strings.Join(actions, " "); got != "ps stop run up" {
+	if got := strings.Join(actions, " "); got != "ps stop run rm up" {
 		t.Fatalf("unexpected Compose operations: %s", got)
 	}
 }
@@ -255,7 +258,7 @@ func TestMigrateContainerRecoversAfterStopFailure(t *testing.T) {
 		actions = append(actions, action)
 		switch action {
 		case "ps":
-			_, _ = io.WriteString(spec.Stdout, "container-id\n")
+			_, _ = io.WriteString(spec.Stdout, "running\n")
 		case "stop":
 			cancel()
 			return stopFailure
@@ -435,7 +438,7 @@ func TestContainerRestoresTheVerifiedSnapshot(t *testing.T) {
 	rt.Runner = migrationTestRunner(func(_ context.Context, spec CommandSpec) error {
 		switch spec.Args[5] {
 		case "ps":
-			_, _ = io.WriteString(spec.Stdout, "container-id\n")
+			_, _ = io.WriteString(spec.Stdout, "running\n")
 		case "stop":
 			return os.WriteFile(path, []byte("input changed after verification"), 0o600)
 		case "run":

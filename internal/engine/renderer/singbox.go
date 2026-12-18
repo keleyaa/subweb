@@ -2,6 +2,7 @@ package renderer
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -26,11 +27,15 @@ const (
 // renderSingBox emits a strict sing-box 1.14+ configuration (typed DNS servers,
 // route actions, rule-sets, no legacy fields).
 func renderSingBox(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
+	return renderSingBoxContext(context.Background(), plan, opts)
+}
+
+func renderSingBoxContext(ctx context.Context, plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
 	cfg, err := buildSingBoxConfig(plan, opts)
 	if err != nil {
 		return nil, err
 	}
-	return marshalIndent(cfg)
+	return marshalIndentContext(ctx, cfg)
 }
 
 // A reject action has no selectable outbound. Resolve references before
@@ -1637,4 +1642,15 @@ func proxyPolicyResolver(policies []ir.DNSPolicyRule, host string) string {
 		}
 	}
 	return ""
+}
+
+func marshalIndentContext(ctx context.Context, v any) ([]byte, error) {
+	w := renderWriter{ctx: ctx}
+	e := json.NewEncoder(&w)
+	e.SetIndent("", "  ")
+	e.SetEscapeHTML(false)
+	if err := e.Encode(v); err != nil {
+		return nil, err
+	}
+	return w.buf.Bytes(), nil
 }

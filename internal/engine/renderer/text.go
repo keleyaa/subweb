@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -770,6 +771,10 @@ func surgeRules(plan ir.CompiledPlan, ruleSetURL func(ir.RemoteRuleSet) string) 
 }
 
 func renderSurgeFamily(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
+	return renderSurgeFamilyContext(context.Background(), plan, opts)
+}
+
+func renderSurgeFamilyContext(ctx context.Context, plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
 	if err := validateTextCertificatePins(plan.Nodes, plan.Target); err != nil {
 		return nil, err
 	}
@@ -777,6 +782,9 @@ func renderSurgeFamily(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte,
 	var proxyLines []string
 	okNodes := map[string]bool{}
 	for _, n := range plan.Nodes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if l, ok := surgeProxyLine(n, target); ok {
 			proxyLines = append(proxyLines, l)
 			okNodes[n.Name] = true
@@ -805,6 +813,9 @@ func renderSurgeFamily(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte,
 		valid[k] = true
 	}
 	for _, g := range plan.Groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		valid[g.Name] = true
 	}
 	tm := func(t string) string {
@@ -997,12 +1008,19 @@ func loonProxyLine(n ir.ProxyNode) (string, bool) {
 }
 
 func renderLoon(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
+	return renderLoonContext(context.Background(), plan, opts)
+}
+
+func renderLoonContext(ctx context.Context, plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
 	if err := validateTextCertificatePins(plan.Nodes, plan.Target); err != nil {
 		return nil, err
 	}
 	var proxyLines []string
 	valid := map[string]bool{}
 	for _, n := range plan.Nodes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if l, ok := loonProxyLine(n); ok {
 			proxyLines = append(proxyLines, l)
 			valid[n.Name] = true
@@ -1012,6 +1030,9 @@ func renderLoon(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error)
 		return []byte(strings.Join(proxyLines, "\n") + "\n"), nil
 	}
 	for _, g := range plan.Groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		valid[g.Name] = true
 	}
 	var sb strings.Builder
@@ -1061,8 +1082,14 @@ func renderLoon(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error)
 	}), "\n"))
 	sb.WriteString("\n\n[Remote Rule]\n")
 	for _, r := range plan.Rules {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if strings.EqualFold(r.Type, "RULE-SET") {
 			for _, rs := range plan.RemoteRuleSets {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 				if rs.Tag == r.Payload && rs.SurgeURL != "" {
 					sb.WriteString(rs.SurgeURL + ", policy=" + policyTarget(r.Target, plan.Target) + ", tag=" + cleanName(rs.Tag) + ", enabled=true\n")
 				}
@@ -1150,12 +1177,19 @@ func quanxProxyLine(n ir.ProxyNode) (string, bool) {
 }
 
 func renderQuanX(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
+	return renderQuanXContext(context.Background(), plan, opts)
+}
+
+func renderQuanXContext(ctx context.Context, plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
 	if err := validateTextCertificatePins(plan.Nodes, plan.Target); err != nil {
 		return nil, err
 	}
 	var lines []string
 	valid := map[string]bool{}
 	for _, n := range plan.Nodes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if l, ok := quanxProxyLine(n); ok {
 			lines = append(lines, l)
 			valid[n.Name] = true
@@ -1165,6 +1199,9 @@ func renderQuanX(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error
 		return []byte(strings.Join(lines, "\n") + "\n"), nil
 	}
 	for _, g := range plan.Groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		valid[g.Name] = true
 	}
 	var sb strings.Builder
@@ -1187,6 +1224,9 @@ func renderQuanX(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error
 	}
 	sb.WriteString("\n[policy]\n")
 	for _, g := range plan.Groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var members []string
 		for _, p := range g.Proxies {
 			if isRejectTarget(p) {
@@ -1211,6 +1251,9 @@ func renderQuanX(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error
 	sb.WriteString("\n[server_local]\n" + strings.Join(lines, "\n") + "\n\n[filter_remote]\n")
 	var local []string
 	for _, r := range plan.Rules {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		tgt := policyTarget(r.Target, plan.Target)
 		if isDirectTarget(r.Target) {
 			tgt = "direct"
@@ -1221,6 +1264,9 @@ func renderQuanX(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error
 		switch t {
 		case "RULE-SET":
 			for _, rs := range plan.RemoteRuleSets {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 				if rs.Tag == r.Payload && rs.SurgeURL != "" {
 					sb.WriteString(rs.SurgeURL + ", tag=" + cleanName(rs.Tag) + ", force-policy=" + tgt + ", enabled=true\n")
 				}
@@ -1253,12 +1299,20 @@ func renderQuanX(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error
 // ---------- Quantumult (legacy) & URI lists ----------
 
 func renderQuan(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
-	return renderURIList(plan, opts)
+	return renderQuanContext(context.Background(), plan, opts)
+}
+
+func renderQuanContext(ctx context.Context, plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
+	return renderURIListContext(ctx, plan, opts)
 }
 
 var expiryLocation, expiryLocationErr = time.LoadLocation("Asia/Shanghai")
 
 func renderURIList(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
+	return renderURIListContext(context.Background(), plan, opts)
+}
+
+func renderURIListContext(ctx context.Context, plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, error) {
 	if err := validateTextCertificatePins(plan.Nodes, plan.Target); err != nil {
 		return nil, err
 	}
@@ -1283,6 +1337,9 @@ func renderURIList(plan ir.CompiledPlan, opts ir.ConversionOptions) ([]byte, err
 		}
 	}
 	for _, n := range plan.Nodes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !ir.ValidShareServer(n.Server) {
 			return nil, fmt.Errorf("%w: invalid share server", ErrNodeIncompatible)
 		}

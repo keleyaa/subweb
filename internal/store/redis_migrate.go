@@ -30,9 +30,10 @@ const (
 
 // LegacyLinkEntry represents one short-link record migrated from a legacy Linkvirel Redis store.
 type LegacyLinkEntry struct {
-	Code        string
-	URL         string
-	ExpiresAtMS int64 // Unix milliseconds; 0 or -1 means no expiration
+	Code            string
+	URL             string
+	ExpiryEstimated bool  `json:",omitempty"` // Set only for Redis TIME + PTTL estimates.
+	ExpiresAtMS     int64 // Unix milliseconds; 0 or -1 means no expiration
 }
 
 // migrationBudget bounds retained records independently of serialization.
@@ -110,11 +111,17 @@ func ValidLegacyExpiry(expiryMS int64) bool {
 
 // ImportLegacyLinks writes migrated short links atomically without replacing active links.
 func (s *DB) ImportLegacyLinks(entries []LegacyLinkEntry) (int, error) {
+	return s.ImportLegacyLinksContext(context.Background(), entries)
+}
+func (s *DB) ImportLegacyLinksContext(ctx context.Context, entries []LegacyLinkEntry) (int, error) {
 	imported := 0
-	err := updateIndexed(s.db, func(tx *bolt.Tx) error {
-		now := s.now().UTC()
+	err := s.updateContext(ctx, func(tx *bolt.Tx) error {
+		now := s.now().UTC().Round(0)
 		b := tx.Bucket(bucketShortLinks)
 		for _, item := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			code := item.Code
 			target := item.URL
 			if !ValidShortCode(code) || !utf8.ValidString(target) || strings.TrimSpace(target) == "" || !ValidLegacyExpiry(item.ExpiresAtMS) {
@@ -133,7 +140,12 @@ func (s *DB) ImportLegacyLinks(entries []LegacyLinkEntry) (int, error) {
 					return fmt.Errorf("existing short link %q is invalid", code)
 				}
 				if old.ExpiresAt.IsZero() || old.ExpiresAt.After(now) {
-					if old.URL != target || !old.ExpiresAt.Equal(exp) {
+					sameExpiry := old.ExpiresAt.Equal(exp)
+					if item.ExpiryEstimated && !old.ExpiresAt.IsZero() && !exp.IsZero() {
+						delta := old.ExpiresAt.Sub(exp)
+						sameExpiry = delta >= -2*time.Millisecond && delta <= 2*time.Millisecond
+					}
+					if old.URL != target || !sameExpiry {
 						return fmt.Errorf("existing short link %q conflicts with migration", code)
 					}
 					imported++
@@ -407,7 +419,7 @@ return now[1] * 1000 + math.floor(now[2] / 1000) + ttl`
 		if !ValidLegacyExpiry(expMS) {
 			return nil, 0, fmt.Errorf("redis expiry lookup for %q returned an unrepresentable expiry", key)
 		}
-		entry := LegacyLinkEntry{Code: key, URL: urlStr, ExpiresAtMS: expMS}
+		entry := LegacyLinkEntry{Code: key, URL: urlStr, ExpiresAtMS: expMS, ExpiryEstimated: expiryCommand == "EVAL"}
 		if err := budget.add(entry); err != nil {
 			return nil, 0, err
 		}

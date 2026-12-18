@@ -336,7 +336,7 @@ func (s *DB) CreateShortLinkContext(ctx context.Context, targetURL, alias string
 
 	var created ShortLink
 	err := s.updateContext(ctx, func(tx *bolt.Tx) error {
-		now := s.now().UTC()
+		now := s.now().UTC().Round(0)
 		if err := s.reserveShortLink(tx, now); err != nil {
 			return err
 		}
@@ -410,7 +410,7 @@ func (s *DB) ResolveShortLink(code string) (ShortLink, error) {
 		if err := json.Unmarshal(raw, &out); err != nil || out.Code != code {
 			return ErrNotFound
 		}
-		if !out.ExpiresAt.IsZero() && !out.ExpiresAt.After(s.now()) {
+		if !out.ExpiresAt.IsZero() && !out.ExpiresAt.After(s.now().UTC().Round(0)) {
 			return ErrNotFound
 		}
 		return nil
@@ -433,7 +433,7 @@ func (s *DB) ShortLinkCount() (int, error) {
 
 // PurgeExpired removes expired short links and hosted subscriptions.
 func (s *DB) PurgeExpired() error {
-	now := s.now()
+	now := s.now().UTC().Round(0)
 	var short, managed expirySweep
 	for !short.done || !managed.done {
 		select {

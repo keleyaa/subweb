@@ -76,7 +76,7 @@ restore_dir=$(mktemp -d) &&
 ### 恢复正式实例
 
 1. 确认回退备份已保存在本次恢复范围外，核实维护窗口和镜像可用性。容器模式不会为数据写入临时拉取镜像。
-2. 在正确项目目录执行 `./subweb restore --target container --input "$snapshot"`。运行中的服务会暂时停止，通过一次性容器将快照写入数据卷，随后尝试重新启动。原先停止的服务不会自动启动。独立模式须先停止 `subweb serve`，释放数据库锁再恢复。
+2. 在正确项目目录执行 `./subweb restore --target container --input "$snapshot"`。运行中的服务会暂时停止，通过一次性容器将快照写入数据卷，随后尝试重新启动。运行中和持续重启中的实例均先停止，写入后尝试恢复运行。暂停中的实例先停止，维护结束后保持停止，操作员核查后再决定启动。原先停止、仅创建、已退出或已移除的服务不会自动启动。独立模式须先停止 `subweb serve`，释放数据库锁再恢复。
 3. 检查命令退出码和启动状态。如果原服务已停止且现在需要启动，使用 `./subweb up --no-pull`。运行 `./subweb verify`，复核已知链接、绝对到期时间和托管状态，确认后再切流量。
 4. 若报错，分辨失败发生在校验、写入还是重启。重启失败时数据可能已经写入，不要盲目重复覆盖。
 
@@ -91,15 +91,36 @@ restore_dir=$(mktemp -d) &&
 | 已有隔离目录又发现缺少校验和的快照，或有多份不完整快照 | 自动保留最多建立一个隔离目录。备份会在发布新快照前停止并报告路径。先核对并另存需要恢复的文件和隔离目录，再重试 |
 | 校验或恢复时报空间不足 | 宿主机临时目录须能暂存一份完整快照。另查目标数据库和备份目录所在磁盘 |
 
-`verify-backup` 会以只读方式对已有的 `.subweb-backup.lock` 加共享锁，等待正在发布的快照和校验和写完。若中断时已发布两个文件，仍有同摘要的 `.subweb-pending.sha256`，使用相同输出路径重试会先核验快照，成功后完成发布并清理临时校验和。
+备份发布的独占锁与 `verify-backup` 的共享锁均可中断，冲突时每 25 ms 重试，最多等待 45 秒。`verify-backup` 对已有的 `.subweb-backup.lock` 加共享锁，等待正在发布的快照和校验和写完。若中断时已发布两个文件，仍有同摘要的 `.subweb-pending.sha256`，使用相同输出路径重试会先核验快照，成功后完成发布并清理临时校验和。
+
+### 维护模式的边界
+
+容器备份、恢复与 Redis 迁移仍要求 `.env` 为受保护文件，并校验不可变 `SUBWEB_IMAGE`、Compose 项目名和固定 `compose.yaml`。这些维护入口不再被旧版宽 `TRUSTED_PROXY_CIDR` 等无关运行参数阻塞。正常启动、升级、`doctor` 和 `verify` 继续完整校验运行配置，恢复数据后仍需修正旧设置再启动。
+
+恢复或迁移被 SIGINT / SIGTERM 取消时，先以独立超时清理有唯一名称的一次性写容器，确认退出后才恢复原先运行的服务。清理失败时保持服务停止并报错，避免数据库并发写入。外部命令先收到 SIGINT，10 秒后仍未退出才强制终止。检查 CLI 退出码，取消可能发生在数据已经替换之后。
+
+本地备份、恢复、校验及迁移在复制和数据库事务中响应取消，清理本次暂存的明文数据库。已有目标数据库的 UID/GID 会尽力保留，权限不足时无法保证跨 UID 恢复后的服务可访问性。启用 `PrivateTmp=yes` 的独立 systemd 服务与宿主 CLI 不共享 `/tmp`，本地热备应在可访问同一 socket 的命名空间及兼容 UID 下执行。否则先停止服务并离线维护。
+
+Redis 7 的 `PEXPIRETIME` 与显式导入时间保持精确比较。旧 Redis 的 `EVAL` 估算过期时间会携带估算标记，仅对相同 code、相同 URL、均为正过期时间且相差不超过 2 ms 的记录视为幂等，保留库中原有到期时间。
 
 ## 升级与回退
 
 **v1.0.0 审计修复升级清单**　升级已有站点前，逐项核对实际配置。仓库模板通过检查不能证明宿主机已同步。
 
 1. 按[反向代理与端口](deployment.md#反向代理与端口)确认容器看到的代理来源，特别是 Docker bridge 的实际网关。`TRUSTED_PROXY_CIDR` 仅接受空值或单个地址，IPv4 用 `/32`，IPv6 和 `::ffff:` 映射地址用 `/128`。例如实际对端是 `172.18.0.1` 时填 `172.18.0.1/32`。旧的 `/8`、`/16`、`/24` 等网段会导致 `init`、`upgrade`、`doctor` 和 `verify` 校验失败。留空会忽略转发头，后方用户可能共用限流额度。
-2. 宿主机 Nginx 的 `client_max_body_size` 模板已从 `8m` 收紧为 `128k`。默认查询串上限 16,384 字节，托管 JSON 最多 112 KiB。若提高 `CONVERSION_MAX_REQUEST_BYTES`，请调整 `large_client_header_buffers`，使单个缓冲区能容纳完整请求行（含路径和 HTTP 版本），并将请求体上限设为至少 `16 KiB + 6 × 查询串上限`。否则托管创建或轮换可能在到达应用前收到 HTTP 413。
+2. 宿主机 Nginx 的 `client_max_body_size` 模板已从 `8m` 收紧为 `128k`。默认查询串上限 16,384 字节，托管 JSON 最多 112 KiB。若提高 `CONVERSION_MAX_REQUEST_BYTES`，请调整 `large_client_header_buffers`，使单个缓冲区能容纳完整请求行（含路径和 HTTP 版本），并将 `client_max_body_size` 与 `client_body_buffer_size` 同步设为至少 `16 KiB + 6 × 查询串上限`。否则托管创建或轮换可能在到达应用前收到 HTTP 413。
 3. 重新执行 `init --turnstile=true` 时，即使短链关闭，也需有一对匹配的 Turnstile 密钥。确认可复用已保存的配置，或用 `--turnstile-site-key` 和 `--turnstile-secret-stdin` 同时提供新值，通过受保护的标准输入传入服务端密钥。缺少任一项会终止初始化。
+
+### 香港线上 R50 必须同步宿主机配置
+
+本次镜像升级须配套更新两个宿主机文件。`upgrade` 不会替换宿主机模板，仅更新镜像无法应用这些修复。保留当前站点域名、证书、上游端口及本机安装路径，对照新发行包合并配置。
+
+- 将 `deploy/nginx/subweb.conf` 的改动同步到宿主机已启用的 Subweb Nginx 配置。确认 `keepalive_timeout 50s`、`client_body_buffer_size 128k`、`proxy_buffer_size 24k`、`proxy_buffering on`、`proxy_max_temp_file_size 0`、`proxy_buffers 64 128k`、`proxy_busy_buffers_size 256k` 均已生效。随后执行 `nginx -t && systemctl reload nginx`。
+- 将 `deploy/systemd/subweb-backup.service` 同步到 `/etc/systemd/system/subweb-backup.service`，保留本机安装路径。确认 `Requires=docker.service` 与 `After=docker.service subweb.service`，随后执行 `systemctl daemon-reload` 并核对备份单元和 timer 状态。
+- 核对 `TRUSTED_PROXY_CIDR` 为实际代理单地址。公开站点不需要自定义后端时，可设 `CUSTOM_BACKEND_ENABLED=false`。该功能继续保持兼容默认值 `true`。
+- 使用合成数据验证长目标短链的 302、托管写入、备份与 `verify-backup`。上线验收和生产变更需另行授权，本轮代码验收未连接或修改香港线上服务。
+
+Nginx 纯内存响应缓冲每请求最多约 8 MiB。超过缓冲的响应仍可能受到慢客户端背压，调高订阅规模或并发时需另做容量验收。`error_log crit` 继续保留，4xx/5xx 由不含请求行的专用失败日志诊断，避免订阅凭据写入错误日志。
 
 先确认目标版本的发行清单，保存当前 CLI、模板、受保护的 `.env` 和原镜像摘要。启用存储时还要完成上面的备份验证。维护窗口结束前保留旧镜像。
 
@@ -131,6 +152,8 @@ restore_dir=$(mktemp -d) &&
 
 ## 更新现有配置
 
+`init --rotate-secrets` 会为已启用功能生成新密钥，同时删除已禁用短链和托管功能的休眠密钥。未请求轮换时，合法的休眠值可以保留，非法的休眠管理令牌会清理。
+
 应用启动时拒绝全零的 `IP_HASH_SECRET` 或 `MANAGED_SUBSCRIPTIONS_ADMIN_TOKEN`。从 `.env.example` 初始化时，请先指定有效镜像并运行 `subweb init`。对已开启的服务，`init` 会将全零占位值替换为独立随机值，保留已有的有效值。未启用的服务不写入全零占位值。原来使用占位值的托管服务需要同步更新管理端配置。
 
 首次非交互式运行 `./subweb init` 时需要指定 `--app-domain` 和 `--api-domain`，两个域名必须不同。已有 `.env` 时，省略的域名沿用原值，显式传入空域名会导致校验失败。修改 API 域名后，省略 `--api-url` 会使用新域名的默认 HTTPS 地址。
@@ -151,7 +174,7 @@ restore_dir=$(mktemp -d) &&
 
 `init` 在等待输入时、`verify-backup` 在等待锁时，可用 SIGINT 或 SIGTERM 退出。服务进程收到第一条终止信号会请求正常关闭，再次发送可强制退出。
 
-服务收到停止信号后，启动过程中也会检查取消状态。停止时同时停止接收新备份并等待在途快照写完，备份连接的写入时限为 30 秒。HTTP 服务默认最多等待 50 秒让在途请求完成。调高抓取超时会相应延长等待时间，上限为 85 秒。之后服务会取消剩余请求并关闭 HTTP 连接。Compose 的停止宽限期为 90 秒，systemd 的停止超时为 105 秒。
+服务收到停止信号后，启动过程中也会检查取消状态。热备连接每次成功读写后刷新 30 秒空闲超时，总时长最多 10 分钟。停止时拒绝新备份，给予在途快照 5 秒退出窗口，随后关闭连接唤醒剩余读写。HTTP 服务默认最多等待 50 秒让在途请求完成。调高抓取超时会相应延长等待时间，上限为 85 秒。之后服务会取消剩余请求并关闭 HTTP 连接。Compose 的停止宽限期为 90 秒，systemd 的停止超时为 105 秒。
 
 ## 常见故障排查
 
