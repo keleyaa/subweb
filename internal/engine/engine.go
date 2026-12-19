@@ -25,6 +25,7 @@ import (
 	"github.com/keleyaa/subweb/internal/engine/regexbudget"
 	"github.com/keleyaa/subweb/internal/engine/renderer"
 	"github.com/keleyaa/subweb/internal/engine/ruleset"
+	"github.com/keleyaa/subweb/internal/engine/yamlcheck"
 	"github.com/keleyaa/subweb/internal/netguard"
 )
 
@@ -251,6 +252,9 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 				if ctxErr := gctx.Err(); ctxErr != nil {
 					return ctxErr
 				}
+				if errors.Is(err, yamlcheck.ErrLineBOMStructure) {
+					return Error{http.StatusUnprocessableEntity, "config_invalid", "YAML configuration exceeds structure limit"}
+				}
 				var limit ir.DNSLimitError
 				if errors.As(err, &limit) {
 					return dnsLimitError(limit)
@@ -272,6 +276,9 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 			p, err := parser.ParseSubscriptionContext(gctx, []byte(src), ir.SourceMeta{SourceCount: 1})
 			if ctxErr := gctx.Err(); ctxErr != nil {
 				return ctxErr
+			}
+			if errors.Is(err, yamlcheck.ErrLineBOMStructure) {
+				return Error{http.StatusUnprocessableEntity, "config_invalid", "YAML configuration exceeds structure limit"}
 			}
 			var limit ir.DNSLimitError
 			if errors.As(err, &limit) {

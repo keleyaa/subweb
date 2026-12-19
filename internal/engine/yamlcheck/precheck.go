@@ -13,6 +13,10 @@ type PrecheckLimits struct {
 
 var errYAMLStructure = errors.New("YAML structure too complex")
 
+// ErrLineBOMStructure identifies structural rejection after an interior
+// line-leading BOM. Its message and underlying structure error are preserved.
+var ErrLineBOMStructure = errors.Join(errYAMLStructure)
+
 // yaml.v3 also treats NEL, LS and PS as line breaks.
 func yamlLineBreak(r rune) bool {
 	return r == '\n' || r == '\r' || r == '\u0085' || r == '\u2028' || r == '\u2029'
@@ -21,12 +25,19 @@ func yamlLineBreak(r rune) bool {
 // Count dense forms before yaml.v3 allocates nodes. This is not a syntax
 // validator. The AST still determines exact node, depth and alias counts.
 func Precheck(ctx context.Context, data []byte, limits PrecheckLimits) error {
+	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
 	b := yamlBudget{limits: limits}
+	lineBOM := false
 	checkLine := func(line []byte) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return b.line(ctx, bytes.TrimPrefix(line, []byte("\uFEFF")))
+		lineBOM = lineBOM || bytes.HasPrefix(line, []byte("\uFEFF"))
+		err := b.line(ctx, line)
+		if err == errYAMLStructure && lineBOM {
+			return ErrLineBOMStructure
+		}
+		return err
 	}
 	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
 		if len(line) == 0 {
