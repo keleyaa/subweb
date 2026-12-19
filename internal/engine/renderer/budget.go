@@ -183,3 +183,29 @@ func (w *renderWriter) result() ([]byte, error) {
 	}
 	return w.data, nil
 }
+
+// renderMeasurement counts emitted bytes and observes the same cancellation
+// and size limits as the output buffer. It retains no response data.
+type renderMeasurement struct {
+	ctx         context.Context
+	size, limit int
+	err         error
+}
+
+func (m *renderMeasurement) Write(p []byte) (int, error) {
+	if m.err == nil {
+		m.err = m.ctx.Err()
+	}
+	limit := m.limit
+	if limit <= 0 {
+		limit = maxRenderBytes
+	}
+	if m.err == nil && len(p) > limit-m.size {
+		m.err = ErrRenderLimit
+	}
+	if m.err != nil {
+		return 0, m.err
+	}
+	m.size += len(p)
+	return len(p), nil
+}

@@ -22,11 +22,27 @@ func yamlLineBreak(r rune) bool {
 // validator. The AST still determines exact node, depth and alias counts.
 func Precheck(ctx context.Context, data []byte, limits PrecheckLimits) error {
 	b := yamlBudget{limits: limits}
-	for line := range bytes.FieldsFuncSeq(data, yamlLineBreak) {
+	checkLine := func(line []byte) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := b.line(ctx, bytes.TrimPrefix(line, []byte("\uFEFF"))); err != nil {
+		return b.line(ctx, bytes.TrimPrefix(line, []byte("\uFEFF")))
+	}
+	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
+		if len(line) == 0 {
+			continue
+		}
+		// Most YAML lines contain only LF separators. Avoid decoding every
+		// ASCII rune before the structural scan can reject a dense line.
+		if bytes.IndexByte(line, '\r') >= 0 || bytes.IndexByte(line, 0xc2) >= 0 || bytes.IndexByte(line, 0xe2) >= 0 {
+			for part := range bytes.FieldsFuncSeq(line, yamlLineBreak) {
+				if err := checkLine(part); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if err := checkLine(line); err != nil {
 			return err
 		}
 	}

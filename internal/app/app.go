@@ -455,10 +455,18 @@ func installDBContext(ctx context.Context, dbPath string, r io.Reader, syncDir f
 		return err
 	}
 	defer pathLock.Close()
-	if stat, ok := ownerInfo.Sys().(*syscall.Stat_t); ok {
-		if err := preserveOwnership(int(stat.Uid), int(stat.Gid), pathLock.Chown); err != nil {
-			return err
+	dbInfo, err := os.Lstat(dbPath)
+	switch {
+	case err == nil:
+		if !dbInfo.Mode().IsRegular() {
+			return errors.New("database destination must be a regular non-symlink file")
 		}
+		ownerInfo = dbInfo
+	case !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	if err := preserveFileOwnership(pathLock, ownerInfo); err != nil {
+		return err
 	}
 	tmp, err := os.CreateTemp(dataDir, ".restore-subweb-*")
 	if err != nil {
@@ -466,29 +474,21 @@ func installDBContext(ctx context.Context, dbPath string, r io.Reader, syncDir f
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
+	defer tmp.Close()
 	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
 		return err
 	}
 	if _, err := io.Copy(tmp, r); err != nil {
-		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
 		return err
 	}
 	if err := store.VerifySnapshotStructure(tmpName); err != nil {
 		return err
 	}
-	if info, err := os.Lstat(dbPath); err == nil {
-		if !info.Mode().IsRegular() {
-			return errors.New("database destination must be a regular non-symlink file")
-		}
-		f, err := openRestoreDestination(dbPath, info)
+	if dbInfo != nil {
+		f, err := openRestoreDestination(dbPath, dbInfo)
 		if err != nil {
 			return err
 		}
@@ -497,17 +497,16 @@ func installDBContext(ctx context.Context, dbPath string, r io.Reader, syncDir f
 			return fmt.Errorf("database is in use, stop all database writers before restoring: %w", err)
 		}
 		defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		ownerInfo = info
+	} else if _, err := os.Lstat(dbPath); err == nil {
+		return errors.New("database destination appeared during restore")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if stat, ok := ownerInfo.Sys().(*syscall.Stat_t); ok {
-		if err := preserveOwnership(int(stat.Uid), int(stat.Gid), func(uid, gid int) error { return os.Chown(tmpName, uid, gid) }); err != nil {
-			return err
-		}
-		if err := preserveOwnership(int(stat.Uid), int(stat.Gid), pathLock.Chown); err != nil {
-			return err
-		}
+	if err := preserveFileOwnership(tmp, ownerInfo); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -593,8 +592,24 @@ func Healthcheck() error {
 	return nil
 }
 
-func preserveOwnership(uid, gid int, chown func(int, int) error) error {
-	if uid == os.Geteuid() && gid == os.Getegid() {
+func preserveFileOwnership(file *os.File, owner os.FileInfo) error {
+	want, ok := owner.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	current, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return errors.New("cannot determine current file ownership")
+	}
+	return preserveOwnership(int(current.Uid), int(current.Gid), int(want.Uid), int(want.Gid), file.Chown)
+}
+
+func preserveOwnership(currentUID, currentGID, uid, gid int, chown func(int, int) error) error {
+	if currentUID == uid && currentGID == gid {
 		return nil
 	}
 	err := chown(uid, gid)

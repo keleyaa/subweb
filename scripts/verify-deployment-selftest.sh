@@ -79,6 +79,11 @@ cp "$base/deploy/nginx/subweb.conf" "$base/nginx.good"
 # Native Linux ownership must remain visible to a container without DAC
 # override. macOS shared-file UID translation cannot prove this property.
 if [[ $(uname -s) == Linux && $(id -u) != 0 ]]; then
+  probe_user=0:0
+  security_options=$(docker info --format '{{json .SecurityOptions}}')
+  case "$security_options" in
+    *rootless*|*userns*) probe_user=65532:65532 ;;
+  esac
   mkdir "$base/permissions"
   cat > "$base/permissions/nginx.conf" <<CONF
 user root;
@@ -89,7 +94,7 @@ http { client_body_temp_path /tmp/body; proxy_temp_path /tmp/proxy; }
 CONF
   chmod 644 "$base/permissions/nginx.conf"
   chmod 700 "$base/permissions"
-  permission_probe=(docker run --rm --pull never --network none --read-only --user 0:0
+  permission_probe=(docker run --rm --pull never --network none --read-only --user "$probe_user"
     --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges
     --tmpfs /tmp:mode=1777 -v "$base/permissions:/check:ro" --entrypoint nginx
     nginx@sha256:4870c12cd2ca986de501a804b4f506ad3875a0b1874940ba0a2c7f763f1855b2

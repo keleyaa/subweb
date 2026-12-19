@@ -16,8 +16,9 @@ cleanup(){ if [[ -n $id ]]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi;
 trap cleanup EXIT
 bash scripts/verify-deployment.sh --nginx-directives < deploy/nginx/subweb.conf > "$work/directives.conf"
 if ! $runtime_only; then
+ awk '{$1=$1;print}' "$work/directives.conf" > "$work/normalized.conf"
  for directive in 'keepalive_timeout 50s;' 'client_body_buffer_size 128k;' 'proxy_buffer_size 24k;' 'proxy_buffering on;' 'proxy_max_temp_file_size 0;' 'proxy_buffers 64 128k;' 'proxy_busy_buffers_size 256k;'; do
-  awk '{$1=$1;print}' "$work/directives.conf" | grep -Fxq "$directive" || { echo "missing $directive" >&2; exit 1; }
+  grep -Fxq "$directive" "$work/normalized.conf" || { echo "missing $directive" >&2; exit 1; }
  done
 fi
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=subweb-validation.invalid' -keyout "$work/key.pem" -out "$work/cert.pem" >/dev/null 2>&1

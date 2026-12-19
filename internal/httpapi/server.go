@@ -483,7 +483,6 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
 		w.Header().Set("Access-Control-Max-Age", "600")
 		w.Header().Set("Cache-Control", "no-store")
-		s.managedDeleteReadGate.RecordSuccess(s.clientKey(r))
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

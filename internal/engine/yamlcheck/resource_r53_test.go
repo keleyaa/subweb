@@ -3,6 +3,7 @@ package yamlcheck
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,38 @@ func TestR53BlockScalarPrecheck(t *testing.T) {
 		if err := Precheck(t.Context(), []byte(raw), limits); !errors.Is(err, errYAMLStructure) {
 			t.Errorf("unclosed or unbounded multiline quote: %v", err)
 		}
+	}
+	for _, separator := range []string{"\r", "\u0085", "\u2028", "\u2029", "\r\n"} {
+		valid := strings.ReplaceAll("a: |\n  ©€\nb: []\n", "\n", separator)
+		if err := Precheck(t.Context(), []byte(valid), limits); err != nil {
+			t.Errorf("YAML line separator %q: %v", separator, err)
+		}
+		invalid := strings.ReplaceAll("a: |\n  value\nb: {a,b,c,d,e,f}\n", "\n", separator)
+		if err := Precheck(t.Context(), []byte(invalid), limits); !errors.Is(err, errYAMLStructure) {
+			t.Errorf("YAML line separator %q escaped the flow budget: %v", separator, err)
+		}
+	}
+}
+
+func TestR53LargeBlockScalarPrecheck(t *testing.T) {
+	flow := "proxies: {" + strings.Repeat("a,", 1900000) + "a}\n"
+	limits := PrecheckLimits{Collections: 75000, Commas: 150000, Entries: 50000, Mappings: 75000, Lines: 150000, Depth: 64}
+	for _, prefix := range []string{
+		"a:\n  |\n \"\n", "a:\n  |\n '\n", "a:\n  >\n \"\n",
+		"a:\n  &label |\n \"\n", "? a\n:\n  |\n \"\n", "---\na:\n  |1\n \"\n",
+	} {
+		body := []byte(prefix + flow + "\"\n")
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		start := time.Now()
+		err := Precheck(t.Context(), body, limits)
+		elapsed := time.Since(start)
+		runtime.ReadMemStats(&after)
+		if !errors.Is(err, errYAMLStructure) || after.TotalAlloc-before.TotalAlloc >= 8<<20 {
+			t.Fatalf("precheck err=%v allocated=%d", err, after.TotalAlloc-before.TotalAlloc)
+		}
+		t.Logf("input=%d allocated=%d r53_timing_ns=%d limit_ns=20000000", len(body), after.TotalAlloc-before.TotalAlloc, elapsed.Nanoseconds())
 	}
 }
 

@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 image='nginx@sha256:4870c12cd2ca986de501a804b4f506ad3875a0b1874940ba0a2c7f763f1855b2'
 work=$(mktemp -d "${TMPDIR:-/tmp}/subweb-resource-r52.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
+chmod 755 "$work"
 : > "$work/covered.tsv"
 arch=$(docker info --format '{{.Architecture}}')
 case "$arch" in aarch64|arm64) arch=arm64;; x86_64|amd64) arch=amd64;; *) echo "unsupported Docker architecture $arch" >&2; exit 1;; esac
@@ -14,6 +15,7 @@ for pkg in engine engine/ir engine/parser engine/ruleset engine/yamlcheck engine
  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c "./internal/$pkg" -o "$work/$name.test"
 done
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c ./cmd/subweb -o "$work/command.test"
+chmod 755 "$work"/*.test
 run_check() {
  local stage=$1 pkg=$2 pattern=$3 ceiling=$4
  local name=${pkg//\//-}

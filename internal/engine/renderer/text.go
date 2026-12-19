@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
+	"io"
 	"iter"
 	"math"
 	"net/url"
@@ -1459,34 +1462,71 @@ func renderURIListContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Con
 		return nil, err
 	}
 	encoded := renderWriter{ctx: ctx}
+	// Large VMess lists may approach the maximum response size after two
+	// encoding layers. Measure them before allocating the output once.
+	scalarBytes := 0
+	for i := range plan.Nodes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if n := &plan.Nodes[i]; n.Protocol == ir.ProtoVMess {
+			scalarBytes += len(n.Name) + len(n.Transport.Path) + len(n.Transport.Host) + len(n.Transport.ServiceName) + len(n.TLS.SNI)
+		}
+	}
+	if scalarBytes >= 2<<20 {
+		m := renderMeasurement{ctx: ctx, limit: (maxRenderBytes / 4) * 3}
+		if err := writeShareLines(ctx, plan, &m); err != nil {
+			return nil, err
+		}
+		encoded.data = make([]byte, 0, base64.StdEncoding.EncodedLen(m.size))
+	}
 	base64Writer := base64.NewEncoder(base64.StdEncoding, &encoded)
+	if err := writeShareLines(ctx, plan, base64Writer); err != nil {
+		return nil, err
+	}
+	if err := base64Writer.Close(); err != nil {
+		return nil, err
+	}
+	return encoded.result()
+}
+
+func writeShareLines(ctx context.Context, plan ir.CompiledPlan, dst io.Writer) error {
+	var vmessJSON jsontext.Encoder
 	var chunk [16 << 10]byte
-	var length int
-	add := func(s string) error {
-		// Copy in fixed-size chunks so converting the string to bytes does
-		// not retain another complete proxy line.
+	var wroteLine bool
+	writeString := func(s string) error {
+		// Copy fixed-size chunks without allocating a second copy of the line.
 		for len(s) > 0 {
 			n := copy(chunk[:], s)
-			if _, err := base64Writer.Write(chunk[:n]); err != nil {
+			if _, err := dst.Write(chunk[:n]); err != nil {
 				return err
 			}
 			s = s[n:]
 		}
+		return nil
+	}
+	newline := func() error {
+		wroteLine = true
 		chunk[0] = '\n'
-		_, err := base64Writer.Write(chunk[:1])
-		length++
+		_, err := dst.Write(chunk[:1])
 		return err
+	}
+	add := func(s string) error {
+		if err := writeString(s); err != nil {
+			return err
+		}
+		return newline()
 	}
 	if plan.Target == ir.TargetShadowrocket && plan.Meta.HasTrafficInfo {
 		status := fmt.Sprintf("STATUS=🚀↑:0GB,↓:%.2fGB,TOT:%.2fGB", float64(plan.Meta.UsedBytes)/1e9, float64(plan.Meta.TotalBytes)/1e9)
 		if plan.Meta.ExpireUnix > 0 {
 			if expiryLocationErr != nil {
-				return nil, fmt.Errorf("load subscription expiry time zone: %w", expiryLocationErr)
+				return fmt.Errorf("load subscription expiry time zone: %w", expiryLocationErr)
 			}
 			status += "💡Expires:" + time.Unix(plan.Meta.ExpireUnix, 0).In(expiryLocation).Format(time.DateOnly)
 		}
 		if err := add(status); err != nil {
-			return nil, err
+			return err
 		}
 		title := strings.TrimSpace(strings.Map(func(r rune) rune {
 			if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
@@ -1496,66 +1536,148 @@ func renderURIListContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Con
 		}, plan.Meta.ProfileTitle))
 		if title != "" {
 			if err := add("REMARKS=" + title); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
 	for _, n := range plan.Nodes {
-		if err := encoded.check(0); err != nil {
-			return nil, err
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if !ir.ValidShareServer(n.Server) {
-			return nil, fmt.Errorf("%w: invalid share server", ErrNodeIncompatible)
+			return fmt.Errorf("%w: invalid share server", ErrNodeIncompatible)
 		}
 		if reason := ir.ShareTLSIncompatibility(n); reason != "" {
-			return nil, fmt.Errorf("%w: %s", ErrNodeIncompatible, reason)
+			return fmt.Errorf("%w: %s", ErrNodeIncompatible, reason)
 		}
 		if reason := ir.WireGuardShareIncompatibility(n); reason != "" {
-			return nil, fmt.Errorf("%w: %s", ErrNodeIncompatible, reason)
+			return fmt.Errorf("%w: %s", ErrNodeIncompatible, reason)
 		}
 		if n.TLS.Camouflage.Kind != "" {
-			return nil, fmt.Errorf("%w: share links cannot preserve %s transport", ErrNodeIncompatible, n.TLS.Camouflage.Kind)
+			return fmt.Errorf("%w: share links cannot preserve %s transport", ErrNodeIncompatible, n.TLS.Camouflage.Kind)
 		}
-		if u, ok := EncodeShareURI(n); ok {
+		if n.Protocol == ir.ProtoVMess {
+			if !shareURIEncodable(n) {
+				continue
+			}
+			if err := writeString("vmess://"); err != nil {
+				return err
+			}
+			inner := base64.NewEncoder(base64.StdEncoding, dst)
+			vmessJSON.Reset(compactJSONWriter{inner}, json.DefaultOptionsV1())
+			if err := jsonv2.MarshalEncode(&vmessJSON, vmessShareFields(n, shareTransportPath(n))); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return err
+			}
+			if err := inner.Close(); err != nil {
+				return err
+			}
+			if err := newline(); err != nil {
+				return err
+			}
+		} else if u, ok := EncodeShareURI(n); ok {
 			if err := add(u); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	if length == 0 {
-		if err := add(""); err != nil {
-			return nil, err
+	if !wroteLine {
+		return newline()
+	}
+	return ctx.Err()
+}
+
+// A streaming jsontext encoder terminates its top-level value with LF.
+// A VMess share URI encodes the compact JSON value without that delimiter.
+type compactJSONWriter struct{ io.Writer }
+
+func (w compactJSONWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 && p[len(p)-1] == '\n' {
+		n, err := w.Writer.Write(p[:len(p)-1])
+		if err == nil {
+			n++
+		}
+		return n, err
+	}
+	return w.Writer.Write(p)
+}
+
+func shareURIEncodable(n ir.ProxyNode) bool {
+	if n.CheckFieldLimits() != nil || ir.NodeCollectionItems(n) > ir.MaxConversionNodeItems {
+		return false
+	}
+	// Bound all scalar material before per-node JSON and URL escaping.
+	if scalarNodeBytes(n) > 1<<20 {
+		return false
+	}
+	if !ir.ValidShareServer(n.Server) || ir.TransportIncompatibility(ir.TargetMixed, n) != "" || ir.PreservationIncompatibility(ir.TargetMixed, n) != "" {
+		return false
+	}
+	if n.Protocol == ir.ProtoTUIC && n.Token != "" {
+		return false
+	}
+	if ir.ShareTLSIncompatibility(n) != "" || ir.RealityIncompatibility(ir.TargetMixed, n) != "" {
+		return false
+	}
+	if ir.WireGuardShareIncompatibility(n) != "" || n.TLS.Camouflage.Kind != "" {
+		return false
+	}
+	if n.TLS.Enabled && (len(n.TLS.CertPublicKeySHA256) > 0 ||
+		(n.TLS.CertFingerprintSHA256 != "" && n.Protocol != ir.ProtoHysteria2)) {
+		return false
+	}
+	return true
+}
+
+func shareTransportPath(n ir.ProxyNode) string {
+	transportPath := n.Transport.URLPath()
+	if n.Transport.Network == "ws" && n.Transport.MaxEarlyData > 0 {
+		path, fragment, hasFragment := strings.Cut(transportPath, "#")
+		// Only the first question mark separates the path. Any later one
+		// is data. A trailing ampersand denotes an empty parameter.
+		base, query, _ := strings.Cut(path, "?")
+		if query != "" {
+			query += "&"
+		}
+		transportPath = base + "?" + query + "ed=" + strconv.FormatUint(uint64(n.Transport.MaxEarlyData), 10)
+		if hasFragment {
+			transportPath += "#" + fragment
 		}
 	}
-	if err := base64Writer.Close(); err != nil {
-		return nil, err
+	return transportPath
+}
+
+func vmessShareFields(n ir.ProxyNode, transportPath string) map[string]any {
+	network := firstStr(n.Transport.Network, "tcp")
+	header := firstStr(n.Transport.VMessHeaderType, "none")
+	if network == "http" {
+		network, header = "tcp", "http"
 	}
-	return encoded.result()
+	m := map[string]any{"v": "2", "ps": n.Name, "add": stripIPv6Brackets(n.Server), "port": strconv.Itoa(n.Port), "id": n.UUID,
+		"aid": strconv.Itoa(n.AlterID), "scy": n.VMessSecurity(), "net": network,
+		"type": header, "host": n.Transport.Host, "path": firstStr(transportPath, n.Transport.ServiceName),
+		"tls": map[bool]string{true: "tls", false: ""}[n.TLS.Enabled], "sni": n.TLS.SNI, "fp": n.TLS.ClientFingerprint}
+	if encoding := n.CanonicalPacketEncoding(); encoding != "" {
+		m["packetEncoding"] = encoding
+	}
+	if len(n.TLS.ALPN) > 0 {
+		m["alpn"] = strings.Join(n.TLS.ALPN, ",")
+	}
+	if n.TLS.Enabled && (n.TLS.SkipCertVerifySet || n.TLS.SkipCertVerify) {
+		if n.TLS.SkipCertVerify {
+			m["insecure"] = "1"
+		} else {
+			m["insecure"] = "0"
+		}
+	}
+	return m
 }
 
 // EncodeShareURI renders a node as a portable share link.
 func EncodeShareURI(n ir.ProxyNode) (string, bool) {
-	if n.CheckFieldLimits() != nil || ir.NodeCollectionItems(n) > ir.MaxConversionNodeItems {
-		return "", false
-	}
-	// Bound all scalar material before per-node JSON and URL escaping.
-	if scalarNodeBytes(n) > 1<<20 {
-		return "", false
-	}
-	if !ir.ValidShareServer(n.Server) || ir.TransportIncompatibility(ir.TargetMixed, n) != "" || ir.PreservationIncompatibility(ir.TargetMixed, n) != "" {
-		return "", false
-	}
-	if n.Protocol == ir.ProtoTUIC && n.Token != "" {
-		return "", false
-	}
-	if ir.ShareTLSIncompatibility(n) != "" || ir.RealityIncompatibility(ir.TargetMixed, n) != "" {
-		return "", false
-	}
-	if ir.WireGuardShareIncompatibility(n) != "" || n.TLS.Camouflage.Kind != "" {
-		return "", false
-	}
-	if n.TLS.Enabled && (len(n.TLS.CertPublicKeySHA256) > 0 ||
-		(n.TLS.CertFingerprintSHA256 != "" && n.Protocol != ir.ProtoHysteria2)) {
+	if !shareURIEncodable(n) {
 		return "", false
 	}
 	frag := "#" + url.PathEscape(n.Name)
@@ -1606,20 +1728,7 @@ func EncodeShareURI(n ir.ProxyNode) (string, bool) {
 			}
 		}
 	}
-	transportPath := n.Transport.URLPath()
-	if n.Transport.Network == "ws" && n.Transport.MaxEarlyData > 0 {
-		path, fragment, hasFragment := strings.Cut(transportPath, "#")
-		// Only the first question mark separates the path. Any later one
-		// is data. A trailing ampersand denotes an empty parameter.
-		base, query, _ := strings.Cut(path, "?")
-		if query != "" {
-			query += "&"
-		}
-		transportPath = base + "?" + query + "ed=" + strconv.FormatUint(uint64(n.Transport.MaxEarlyData), 10)
-		if hasFragment {
-			transportPath += "#" + fragment
-		}
-	}
+	transportPath := shareTransportPath(n)
 	setTransport := func() {
 		t := firstStr(n.Transport.Network, "tcp")
 		q.Set("type", t)
@@ -1666,29 +1775,7 @@ func EncodeShareURI(n ir.ProxyNode) (string, bool) {
 		main += "/?obfsparam=" + enc(n.SSRObfsParam) + "&protoparam=" + enc(n.SSRProtocolParam) + "&remarks=" + enc(n.Name)
 		return "ssr://" + enc(main), true
 	case ir.ProtoVMess:
-		network := firstStr(n.Transport.Network, "tcp")
-		header := firstStr(n.Transport.VMessHeaderType, "none")
-		if network == "http" {
-			network, header = "tcp", "http"
-		}
-		m := map[string]any{"v": "2", "ps": n.Name, "add": stripIPv6Brackets(n.Server), "port": strconv.Itoa(n.Port), "id": n.UUID,
-			"aid": strconv.Itoa(n.AlterID), "scy": n.VMessSecurity(), "net": network,
-			"type": header, "host": n.Transport.Host, "path": firstStr(transportPath, n.Transport.ServiceName),
-			"tls": map[bool]string{true: "tls", false: ""}[n.TLS.Enabled], "sni": n.TLS.SNI, "fp": n.TLS.ClientFingerprint}
-		if encoding := n.CanonicalPacketEncoding(); encoding != "" {
-			m["packetEncoding"] = encoding
-		}
-		if len(n.TLS.ALPN) > 0 {
-			m["alpn"] = strings.Join(n.TLS.ALPN, ",")
-		}
-		if n.TLS.Enabled && (n.TLS.SkipCertVerifySet || n.TLS.SkipCertVerify) {
-			if n.TLS.SkipCertVerify {
-				m["insecure"] = "1"
-			} else {
-				m["insecure"] = "0"
-			}
-		}
-		b, _ := json.Marshal(m)
+		b, _ := json.Marshal(vmessShareFields(n, transportPath))
 		return "vmess://" + base64.StdEncoding.EncodeToString(b), true
 	case ir.ProtoVLESS:
 		q.Set("encryption", "none")

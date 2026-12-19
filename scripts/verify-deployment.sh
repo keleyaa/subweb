@@ -157,6 +157,7 @@ worker_processes 1;
 events { worker_connections 32; }
 http { include /etc/nginx/conf.d/subweb.conf; }
 NGINX
+chmod 644 "$check_dir/subweb.conf" "$check_dir/nginx.conf"
 nginx_mounts=(-v "$check_dir/subweb.conf:/etc/nginx/conf.d/subweb.conf:ro" -v "$check_dir/nginx.conf:/etc/nginx/nginx.conf:ro" -v "$check_dir/cert.pem:/etc/subweb-check/cert.pem:ro" -v "$check_dir/key.pem:/etc/subweb-check/key.pem:ro")
 docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges \
   --tmpfs /var/cache/nginx --tmpfs /var/run --tmpfs /var/log/nginx "${nginx_mounts[@]}" \
@@ -168,6 +169,7 @@ if [[ $family == ipv6 ]]; then
     s/[[:space:]]+ipv6only=(on|off)//g
     s/;/ ipv6only=off;/
   }' "$check_dir/subweb.conf" > "$check_dir/probe.conf"
+  chmod 644 "$check_dir/probe.conf"
   nginx_mounts[1]="$check_dir/probe.conf:/etc/nginx/conf.d/subweb.conf:ro"
 fi
 container_id=$(docker run -d --rm --read-only --cap-drop ALL --cap-add CHOWN --cap-add NET_BIND_SERVICE --cap-add SETUID --cap-add SETGID \

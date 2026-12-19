@@ -22,6 +22,17 @@ func TestR53ScalarCollections(t *testing.T) {
 	}
 }
 
+func TestR53MieruOptions(t *testing.T) {
+	for _, n := range []ProxyNode{
+		{MieruHandshakeMode: "HANDSHAKE_STANDARD\ninjected"},
+		{MieruTrafficPattern: strings.Repeat("A", 4097)},
+	} {
+		if n.MieruOptionsError() == "" {
+			t.Fatal("accepted invalid Mieru options")
+		}
+	}
+}
+
 func TestR53CanonicalECH(t *testing.T) {
 	const prefix = "-----BEGIN ECH CONFIGS-----"
 	const suffix = "-----END ECH CONFIGS-----"

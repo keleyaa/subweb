@@ -17,15 +17,15 @@ import (
 
 func TestR51PreserveOwnership(t *testing.T) {
 	called := false
-	if err := preserveOwnership(os.Geteuid(), os.Getegid(), func(int, int) error { called = true; return errors.New("unexpected") }); err != nil || called {
+	if err := preserveOwnership(os.Geteuid(), os.Getegid(), os.Geteuid(), os.Getegid(), func(int, int) error { called = true; return errors.New("unexpected") }); err != nil || called {
 		t.Fatal("same owner was changed")
 	}
 	for _, e := range []error{syscall.EPERM, syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.ENOSYS, syscall.EINVAL} {
-		if err := preserveOwnership(os.Geteuid()+1, os.Getegid()+1, func(int, int) error { return e }); err != nil {
+		if err := preserveOwnership(os.Geteuid(), os.Getegid(), os.Geteuid()+1, os.Getegid()+1, func(int, int) error { return e }); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := preserveOwnership(os.Geteuid()+1, os.Getegid()+1, func(int, int) error { return syscall.EIO }); !errors.Is(err, syscall.EIO) {
+	if err := preserveOwnership(os.Geteuid(), os.Getegid(), os.Geteuid()+1, os.Getegid()+1, func(int, int) error { return syscall.EIO }); !errors.Is(err, syscall.EIO) {
 		t.Fatal(err)
 	}
 }

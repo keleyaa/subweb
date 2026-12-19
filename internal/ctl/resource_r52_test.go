@@ -59,7 +59,10 @@ func TestR52ProcessHelper(t *testing.T) {
 		case <-wait:
 			os.Exit(0)
 		case <-signals:
-			if mode == "pipe" {
+			if mode == "pipe-delayed" {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if mode == "pipe" || mode == "pipe-delayed" {
 				child.Process.Signal(os.Interrupt)
 			}
 		}

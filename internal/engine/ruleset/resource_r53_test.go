@@ -11,15 +11,36 @@ import (
 )
 
 func TestR53RuleScans(t *testing.T) {
-	for _, line := range []string{"; comment\n", "# comment\n", "// comment\n"} {
+	for _, line := range []string{"; comment\n", "# comment\n", "// comment\n", "URL-REGEX,https://example.invalid/" + strings.Repeat("x", 64) + "\n"} {
+		rules := make([]iniRuleset, 1024)
+		for i := range rules {
+			rules[i] = iniRuleset{kind: "list", src: "fixture"}
+		}
 		body := []byte(strings.Repeat(line, (3<<20)/len(line)))
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		p := newRulePayloads([]iniRuleset{{kind: "list", src: "fixture"}})
-		err := p.apply(ctx, 0, iniRuleset{kind: "list", src: "fixture"}, body, false, func(ir.Rule) error { return nil })
-		cancel()
-		if err == nil || errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("comment list missed the scan budget: %v", err)
+		start := time.Now()
+		p := newRulePayloads(rules)
+		var err error
+		for i, rule := range rules {
+			err = p.apply(ctx, i, rule, body, false, func(ir.Rule) error { return nil })
+			if err != nil {
+				break
+			}
 		}
+		elapsed := time.Since(start)
+		cancel()
+		t.Logf("r53_timing_ns=%d limit_ns=50000000", elapsed.Nanoseconds())
+		if err == nil || errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("1024-entry scan missed the budget: err=%v elapsed=%s", err, elapsed)
+		}
+	}
+}
+
+func TestR53BinaryCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := parseClashPayloadItems(ctx, []byte("payload: [!!binary YQ==]")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("binary payload cancellation: %v", err)
 	}
 }
 
@@ -36,4 +57,31 @@ func TestR53CachedRuleReplay(t *testing.T) {
 	if p.items != 2 {
 		t.Errorf("one cached entry used twice charged %d items", p.items)
 	}
+	if p.scanLines != 2 || p.scanBytes != 2*len(body) || p.uniqueItems != 1 {
+		t.Errorf("cached scan costs: lines=%d bytes=%d unique=%d", p.scanLines, p.scanBytes, p.uniqueItems)
+	}
+}
+
+func TestR53CachedCommentScanBudget(t *testing.T) {
+	rules := make([]iniRuleset, 1024)
+	for i := range rules {
+		rules[i] = iniRuleset{kind: "list", src: "fixture"}
+	}
+	p := newRulePayloads(rules)
+	body := []byte("#" + strings.Repeat("x", 3<<20))
+	start := time.Now()
+	for i, rule := range rules {
+		err := p.apply(t.Context(), i, rule, body, false, func(ir.Rule) error {
+			t.Fatal("comment produced a rule")
+			return nil
+		})
+		if err != nil {
+			if p.scanBytes <= 2*maxRuleBodyBytes {
+				t.Fatalf("replay failed before scan byte limit: %v", err)
+			}
+			t.Logf("r53_timing_ns=%d limit_ns=50000000", time.Since(start).Nanoseconds())
+			return
+		}
+	}
+	t.Fatal("cached comments bypassed the aggregate scan budget")
 }

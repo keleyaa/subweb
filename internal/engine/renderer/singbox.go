@@ -5,8 +5,10 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"fmt"
+	"io"
 	"maps"
 	"net/netip"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -1759,9 +1761,28 @@ func proxyPolicySupported(p ir.DNSPolicyRule) bool {
 	return len(p.Servers) > 0 && p.Pattern != "" && (p.MatchType == "domain" || p.MatchType == "domain_suffix" || p.MatchType == "domain_keyword")
 }
 
+// A large scalar-heavy config is measured before retaining any encoded bytes.
+// Oversized results fail without filling a 64 MiB buffer in every conversion.
 func marshalIndentContext(ctx context.Context, v any) ([]byte, error) {
 	w := renderWriter{ctx: ctx}
-	err := jsonv2.MarshalWrite(&w, v, jsonv2.Deterministic(true), jsontext.WithIndent("  "), jsontext.EscapeForHTML(false), jsontext.AllowInvalidUTF8(true))
+	large, err := hasLargeJSONStrings(ctx, reflect.ValueOf(v))
+	if err != nil {
+		return nil, err
+	}
+	if large {
+		m := renderMeasurement{ctx: ctx}
+		if err := writeIndentedJSON(&m, v); err != nil {
+			if m.err != nil {
+				return nil, m.err
+			}
+			return nil, err
+		}
+		if m.size >= maxRenderBytes {
+			return nil, ErrRenderLimit
+		}
+		w.data = make([]byte, 0, m.size+1)
+	}
+	err = writeIndentedJSON(&w, v)
 	if w.err != nil {
 		return nil, w.err
 	}
@@ -1770,4 +1791,47 @@ func marshalIndentContext(ctx context.Context, v any) ([]byte, error) {
 	}
 	w.WriteByte('\n')
 	return w.result()
+}
+
+func writeIndentedJSON(dst io.Writer, v any) error {
+	return jsonv2.MarshalWrite(dst, v, jsonv2.Deterministic(true), jsontext.WithIndent("  "), jsontext.EscapeForHTML(false), jsontext.AllowInvalidUTF8(true))
+}
+
+// Inspect only long strings. Ordinary profile structure already has a
+// separate budget and can use a single encoding pass.
+func hasLargeJSONStrings(ctx context.Context, v reflect.Value) (bool, error) {
+	longBytes, steps := 0, 0
+	var walk func(reflect.Value, int) bool
+	walk = func(v reflect.Value, depth int) bool {
+		steps++
+		if steps%256 == 1 && ctx.Err() != nil || depth > 64 || !v.IsValid() {
+			return false
+		}
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if !v.IsNil() {
+				return walk(v.Elem(), depth+1)
+			}
+		case reflect.String:
+			if v.Len() >= 4096 {
+				longBytes += v.Len()
+			}
+			return longBytes >= 8<<20
+		case reflect.Slice, reflect.Array:
+			for i := 0; i < v.Len(); i++ {
+				if walk(v.Index(i), depth+1) || ctx.Err() != nil {
+					return longBytes >= 8<<20
+				}
+			}
+		case reflect.Map:
+			it := v.MapRange()
+			for it.Next() {
+				if walk(it.Key(), depth+1) || walk(it.Value(), depth+1) || ctx.Err() != nil {
+					return longBytes >= 8<<20
+				}
+			}
+		}
+		return false
+	}
+	return walk(v, 0), ctx.Err()
 }

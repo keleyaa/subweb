@@ -69,6 +69,61 @@ func parseCommand(args []string) (string, []string) {
 	return cmd, args[1:]
 }
 
+const maintenanceSignalGrace = 500 * time.Millisecond
+
+// Maintenance commands have time to begin cleanup after the first signal.
+// A later interrupt can still terminate the CLI if cleanup becomes stuck.
+func maintenanceSignals(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	signals := make(chan os.Signal, 2)
+	done := make(chan struct{})
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		select {
+		case <-done:
+			return
+		case <-signals:
+		}
+		first := time.Now()
+		cancel()
+		go fmt.Fprintln(os.Stderr, "操作已中断，正在清理或回滚。再次按 Ctrl+C 可强制退出。")
+		for {
+			select {
+			case <-done:
+				return
+			case sig := <-signals:
+				if time.Since(first) >= maintenanceSignalGrace {
+					os.Exit(128 + int(sig.(syscall.Signal)))
+				}
+			}
+		}
+	}()
+	return ctx, sync.OnceFunc(func() {
+		signal.Stop(signals)
+		close(done)
+		cancel()
+	})
+}
+
+func commandContext(cmd string) (context.Context, context.CancelFunc) {
+	ctx := context.Background()
+	switch cmd {
+	case "upgrade", "backup", "restore", "migrate-redis":
+		return maintenanceSignals(ctx)
+	case "serve", "up", "down", "status", "logs", "verify", "doctor", "verify-backup", "__dump-db", "__write-db", "__import-legacy-links":
+		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		// After the first cancellation, subsequent signals use the system
+		// disposition so a stalled command can be interrupted.
+		unregister := context.AfterFunc(ctx, stop)
+		return ctx, func() {
+			unregister()
+			stop()
+		}
+	default:
+		return ctx, func() {}
+	}
+}
+
 func run(cmd string, args []string) error {
 	switch cmd {
 	case "serve", "healthcheck", "version", "down", "status", "verify", "doctor":
@@ -85,20 +140,8 @@ func run(cmd string, args []string) error {
 			return fmt.Errorf("%s does not accept arguments", cmd)
 		}
 	}
-	ctx := context.Background()
-	// Commands blocked in prompts or file locks do not consume a context.
-	// Leave them the default signal disposition. For a graceful shutdown,
-	// unregister on first cancellation so a second signal can force exit.
-	switch cmd {
-	case "serve", "up", "down", "status", "logs", "verify", "doctor", "upgrade", "backup", "verify-backup", "restore", "migrate-redis", "__dump-db", "__write-db", "__import-legacy-links":
-		var stop context.CancelFunc
-		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		if cmd == "serve" {
-			unregister := context.AfterFunc(ctx, stop)
-			defer unregister()
-		}
-	}
+	ctx, stop := commandContext(cmd)
+	defer stop()
 	wd, _ := os.Getwd()
 	rt := &ctl.Runtime{WorkDir: wd}
 	switch cmd {

@@ -2,10 +2,15 @@ package renderer
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/keleyaa/subweb/internal/engine/ir"
 )
@@ -19,6 +24,27 @@ func TestR53SingBoxInvalidUTF8(t *testing.T) {
 	var got map[string]string
 	if err := json.Unmarshal(body, &got); err != nil || got["password"] != "\uFFFD\uFFFD" {
 		t.Fatalf("decoded=%q err=%v", got["password"], err)
+	}
+}
+
+func TestR53MieruRenderValidation(t *testing.T) {
+	plan := ir.CompiledPlan{Target: ir.TargetLoon, Nodes: []ir.ProxyNode{{
+		Name: "n", Protocol: ir.ProtoMieru, Server: "p.example", Port: 443, Password: "p",
+		MieruHandshakeMode: "HANDSHAKE_STANDARD\ninjected",
+	}}}
+	if _, _, err := RenderContext(t.Context(), &plan, ir.ConversionOptions{}); err == nil || !strings.Contains(err.Error(), "握手模式") {
+		t.Fatalf("invalid Mieru handshake reached rendering: %v", err)
+	}
+}
+
+func TestR53FakeIPLiteralMode(t *testing.T) {
+	dns := ir.SemanticDNS{EnhancedMode: "fake-ip", FakeIPFilterMode: "blacklist", FakeIPFilter: make([]string, 3000)}
+	for i := range dns.FakeIPFilter {
+		dns.FakeIPFilter[i] = "DOMAIN-REGEX,^example[.]com$,fake-ip"
+	}
+	var meta ir.SourceMeta
+	if err := filterDNSRuleSets(&dns, nil, true, &meta); err != nil || len(dns.FakeIPFilter) != 3000 || meta.DNSRuleSetDropped {
+		t.Fatalf("literal-mode entries were treated as regex rules: %v", err)
 	}
 }
 
@@ -83,5 +109,73 @@ func TestR53ProxyPolicyOrder(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("%q matches %q, want %q, err=%v", host, got, want, err)
 		}
+	}
+}
+
+func TestR53ProxyPolicyResources(t *testing.T) {
+	const key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	plan := ir.CompiledPlan{Target: ir.TargetSingBox, DNSPreserved: true, DNS: ir.SemanticDNS{HasSourceDNS: true}}
+	for i := range 4000 {
+		plan.DNS.ProxyPolicies = append(plan.DNS.ProxyPolicies, ir.DNSPolicyRule{
+			MatchType: "domain_suffix", Pattern: fmt.Sprintf("RULE%d.EXAMPLE.", i),
+			Servers: []ir.DNSServer{{Type: "udp", Host: "192.0.2.1"}},
+		})
+	}
+	for i := range 30 {
+		n := ir.ProxyNode{Name: fmt.Sprintf("wg%d", i), Protocol: ir.ProtoWireGuard, PrivateKey: key, LocalAddresses: []string{"192.0.2.2/32"}}
+		for j := range 200 {
+			n.Peers = append(n.Peers, ir.WireGuardPeer{Server: fmt.Sprintf("P%d.RULE%d.EXAMPLE.", j, i), Port: 443, PublicKey: key})
+		}
+		plan.Nodes = append(plan.Nodes, n)
+	}
+	opts := ir.ConversionOptions{Preserve: true}
+	runtime.GC()
+	var a, b runtime.MemStats
+	runtime.ReadMemStats(&a)
+	start := time.Now()
+	config, err := buildSingBoxConfigContext(t.Context(), plan, opts)
+	elapsed := time.Since(start)
+	runtime.ReadMemStats(&b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, endpoint := range config["endpoints"].([]jm) {
+		if endpoint["domain_resolver"] != fmt.Sprintf("dns-proxy-policy-%d", i) {
+			t.Fatalf("endpoint %d lost its original policy priority", i)
+		}
+	}
+	t.Logf("hosts=6000 policies=4000 elapsed=%s allocated=%d", elapsed, b.TotalAlloc-a.TotalAlloc)
+	t.Logf("r53_timing_ns=%d limit_ns=100000000", elapsed.Nanoseconds())
+	if b.TotalAlloc-a.TotalAlloc > 64<<20 {
+		t.Fatal("policy matching exceeded allocation budget")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := singboxDNSContext(ctx, plan, opts, "direct", nil, nil, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestR53VMessStreamCompatibility(t *testing.T) {
+	base := ir.ProxyNode{
+		Name: "one<&>\u2028", Protocol: ir.ProtoVMess, Server: "p.example", Port: 443,
+		UUID:      "00000000-0000-4000-8000-000000000001",
+		Transport: ir.TransportConfig{Network: "ws", Path: "/ws?q=1", MaxEarlyData: 42},
+	}
+	nodes := []ir.ProxyNode{base, base}
+	nodes[1].Name = "two☃"
+	nodes[1].TLS = ir.TLSConfig{Enabled: true, ALPN: []string{"h2", "http/1.1"}, SkipCertVerifySet: true}
+	var expected strings.Builder
+	for _, node := range nodes {
+		line, ok := EncodeShareURI(node)
+		if !ok {
+			t.Fatalf("fixture could not encode %q", node.Name)
+		}
+		expected.WriteString(line)
+		expected.WriteByte('\n')
+	}
+	body, err := renderURIListContext(t.Context(), ir.CompiledPlan{Nodes: nodes, Target: ir.TargetV2RayN}, ir.ConversionOptions{})
+	if err != nil || string(body) != base64.StdEncoding.EncodeToString([]byte(expected.String())) {
+		t.Fatalf("streamed VMess list differs from individual URI encoding: %v", err)
 	}
 }

@@ -22,15 +22,25 @@ var clashPayloadKey = regexp.MustCompile(`(?m)^\s*\{?\s*["']?payload["']?\s*:`)
 // final reference, but never refund their work from the compile budget.
 type payloadKey struct{ kind, src string }
 
+type ruleScanCost struct {
+	lines, bytes int
+}
+
+type decodedRulePayload struct {
+	rules        []ir.Rule
+	items, bytes int
+	scan         ruleScanCost
+}
+
 type rulePayloads struct {
 	lastUse                                            map[payloadKey]int
-	decoded                                            map[payloadKey][]string
+	decoded                                            map[payloadKey]decodedRulePayload
 	items, bytes                                       int
 	scanLines, scanBytes, evaluationBytes, uniqueItems int
 }
 
 func newRulePayloads(rulesets []iniRuleset) *rulePayloads {
-	p := &rulePayloads{lastUse: make(map[payloadKey]int), decoded: make(map[payloadKey][]string)}
+	p := &rulePayloads{lastUse: make(map[payloadKey]int), decoded: make(map[payloadKey]decodedRulePayload)}
 	for i, rs := range rulesets {
 		if rs.kind != "literal" {
 			p.lastUse[payloadKey{rs.kind, rs.src}] = i
@@ -41,7 +51,7 @@ func newRulePayloads(rulesets []iniRuleset) *rulePayloads {
 
 func (p *rulePayloads) apply(ctx context.Context, i int, rs iniRuleset, body []byte, skip bool, addRule func(ir.Rule) error) error {
 	key := payloadKey{rs.kind, rs.src}
-	decoded, cached := p.decoded[key]
+	payload, cached := p.decoded[key]
 	last := p.lastUse[key] == i
 	if last {
 		delete(p.decoded, key)
@@ -49,11 +59,13 @@ func (p *rulePayloads) apply(ctx context.Context, i int, rs iniRuleset, body []b
 	if skip {
 		return nil
 	}
-
 	if !cached {
+		beforeLines := p.scanLines
 		if err := checkRuleScan(ctx, body, p); err != nil {
 			return err
 		}
+		payload.scan = ruleScanCost{lines: p.scanLines - beforeLines, bytes: len(body)}
+		var decoded []string
 		var err error
 		if rs.kind == "list" {
 			err = ruleLines(ctx, body, true, func(line string) error {
@@ -69,45 +81,58 @@ func (p *rulePayloads) apply(ctx context.Context, i int, rs iniRuleset, body []b
 		if err != nil {
 			return err
 		}
-		if !last {
-			// The map entry also represents a validated empty list.
-			p.decoded[key] = decoded
-		}
-	}
-	if !cached {
-		p.uniqueItems += len(decoded)
+		payload.items = len(decoded)
+		p.uniqueItems += payload.items
 		if p.uniqueItems > maxTotalRuleItems {
 			return ruleItemLimit(maxTotalRuleItems)
 		}
-	}
-	// Budget replays separately from the existing unique decode allowance.
-	p.items += len(decoded)
-	if p.items > 2*maxTotalRuleItems {
-		return Error{http.StatusBadRequest, "config_invalid", "远程规则集评估条目超过上限"}
-	}
-	for _, item := range decoded {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		// The retained decode budget tracks unique expanded bytes. Replays
-		// separately pay for every evaluated entry and its effective text.
-		if !cached {
+		payload.rules = make([]ir.Rule, 0, len(decoded))
+		for _, item := range decoded {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			payload.bytes += len(item)
 			p.bytes += len(item)
 			if p.bytes > maxRuleBodyBytes {
 				return Error{http.StatusBadRequest, "config_invalid", "远程规则集展开内容合计超过 32 MiB 上限"}
 			}
-		}
-		p.evaluationBytes += len(item)
-		if p.evaluationBytes > 2*maxRuleBodyBytes {
-			return Error{http.StatusBadRequest, "config_invalid", "远程规则集评估内容合计超过 64 MiB 上限"}
-		}
-		if rs.kind != "list" {
-			item = strings.Trim(strings.TrimSpace(item), `"'`)
-		}
-		if item != "" {
-			if err := addRemoteRule(item, rs, addRule); err != nil {
-				return err
+			if rs.kind != "list" {
+				item = strings.Trim(strings.TrimSpace(item), `"'`)
 			}
+			if item != "" {
+				// Normalize a shared payload once. Each replay still pays its
+				// complete scan, item and byte costs and runs ordering checks.
+				err := addRemoteRule(item, rs, func(r ir.Rule) error {
+					r.Target = ""
+					payload.rules = append(payload.rules, r)
+					return nil
+				})
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if !last {
+			p.decoded[key] = payload
+		}
+	} else if err := chargeRuleScan(ctx, p, payload.scan); err != nil {
+		return err
+	}
+	p.items += payload.items
+	if p.items > 2*maxTotalRuleItems {
+		return Error{http.StatusBadRequest, "config_invalid", "远程规则集评估条目超过上限"}
+	}
+	p.evaluationBytes += payload.bytes
+	if p.evaluationBytes > 2*maxRuleBodyBytes {
+		return Error{http.StatusBadRequest, "config_invalid", "远程规则集评估内容合计超过 64 MiB 上限"}
+	}
+	for _, rule := range payload.rules {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rule.Target = rs.group
+		if err := addRule(rule); err != nil {
+			return err
 		}
 	}
 	return ctx.Err()
@@ -148,11 +173,19 @@ func checkRuleScan(ctx context.Context, body []byte, budget *rulePayloads) error
 		return ruleItemLimit(maxRuleListItems)
 	}
 	if budget != nil {
-		budget.scanLines += lines
-		budget.scanBytes += len(body)
-		if budget.scanLines > 4*maxTotalRuleItems || budget.scanBytes > 2*maxRuleBodyBytes {
-			return ruleItemLimit(maxTotalRuleItems)
-		}
+		return chargeRuleScan(ctx, budget, ruleScanCost{lines: lines, bytes: len(body)})
+	}
+	return ctx.Err()
+}
+
+func chargeRuleScan(ctx context.Context, budget *rulePayloads, cost ruleScanCost) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	budget.scanLines += cost.lines
+	budget.scanBytes += cost.bytes
+	if budget.scanLines > 4*maxTotalRuleItems || budget.scanBytes > 2*maxRuleBodyBytes {
+		return ruleItemLimit(maxTotalRuleItems)
 	}
 	return ctx.Err()
 }

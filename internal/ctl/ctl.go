@@ -23,9 +23,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
 
@@ -74,28 +74,25 @@ type Runner interface {
 
 type ExecRunner struct{}
 
-func terminalOutput(w io.Writer) bool {
-	f, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-	var group int32
-	_, _, err := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&group)))
-	return err == 0
-}
-
 func (ExecRunner) Run(ctx context.Context, spec CommandSpec) error {
 	cmd := exec.CommandContext(ctx, spec.Name, spec.Args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	interactive := terminalOutput(spec.Stdout)
+	var canceled atomic.Bool
 	cmd.Cancel = func() error {
-		if terminalOutput(spec.Stdout) || terminalOutput(spec.Stderr) {
-			err := syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)
+		var err error
+		if interactive {
+			err = syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)
 			if errors.Is(err, syscall.ESRCH) {
 				return os.ErrProcessDone
 			}
-			return err
+		} else {
+			err = cmd.Process.Signal(os.Interrupt)
 		}
-		return cmd.Process.Signal(os.Interrupt)
+		if !errors.Is(err, os.ErrProcessDone) {
+			canceled.Store(true)
+		}
+		return err
 	}
 	cmd.WaitDelay = 10 * time.Second
 	cmd.Dir = spec.Dir
@@ -106,7 +103,7 @@ func (ExecRunner) Run(ctx context.Context, spec CommandSpec) error {
 	cmd.Stdout = spec.Stdout
 	cmd.Stderr = spec.Stderr
 	err := cmd.Run()
-	if ctx.Err() != nil && cmd.Process != nil {
+	if canceled.Load() && cmd.Process != nil {
 		// The child group was created by this runner. Kill remaining plugins after
 		// WaitDelay or graceful exit, including children holding inherited pipes.
 		if cleanup := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); cleanup != nil && !errors.Is(cleanup, syscall.ESRCH) {
