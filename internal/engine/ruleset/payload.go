@@ -18,14 +18,7 @@ import (
 	"github.com/keleyaa/subweb/internal/engine/yamlcheck"
 )
 
-var (
-	clashPayloadKey = regexp.MustCompile(`(?m)^\s*\{?\s*["']?payload["']?\s*:`)
-	// Shared across compilers. Only the YAML tree build and extraction need
-	// serialization; downloads and subsequent rule compilation stay parallel.
-	largeClashDecodes = make(chan struct{}, 1)
-)
-
-const largeClashPayload = 128 << 10
+var clashPayloadKey = regexp.MustCompile(`(?m)^\s*\{?\s*["']?payload["']?\s*:`)
 
 // One URL can feed several groups. Keep decoded values only until their
 // final reference, but never refund their work from the compile budget.
@@ -171,18 +164,15 @@ func parseClashPayloadItems(ctx context.Context, body []byte) ([]string, error) 
 	if err := precheckClashPayload(ctx, body); err != nil {
 		return nil, err
 	}
-	if len(body) >= largeClashPayload {
-		select {
-		case largeClashDecodes <- struct{}{}:
-			defer func() { <-largeClashDecodes }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+	release, err := yamlcheck.AcquireLargeParse(ctx, len(body))
+	if err != nil {
+		return nil, err
 	}
+	defer release()
 	invalid := Error{http.StatusBadRequest, "config_invalid", "invalid Clash ruleset payload"}
 	var root yaml.Node
 	decoder := yaml.NewDecoder(rulesetReader{ctx, bytes.NewReader(body)})
-	err := decoder.Decode(&root)
+	err = decoder.Decode(&root)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

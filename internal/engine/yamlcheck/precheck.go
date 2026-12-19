@@ -30,6 +30,9 @@ func Precheck(ctx context.Context, data []byte, limits PrecheckLimits) error {
 			return err
 		}
 	}
+	if b.quote != 0 {
+		return errYAMLStructure
+	}
 	return ctx.Err()
 }
 
@@ -38,6 +41,9 @@ type yamlBudget struct {
 	limits                                        PrecheckLimits
 	flow, literalIndent, plainIndent              int
 	quote                                         byte
+	literalAuto                                   bool
+	quotedCommas, quotedCollections, quoteIndent  int
+	blockColumns                                  []int
 	plain                                         bool
 	field                                         string
 	fieldValue                                    bool
@@ -65,15 +71,33 @@ func (b *yamlBudget) fieldName(raw []byte) string {
 	return ""
 }
 
+// Block indicators register the column of their owning sequence item or
+// mapping key. A value on a later line can be indented differently.
+func (b *yamlBudget) block(column int) {
+	if len(b.blockColumns) == 0 || column > b.blockColumns[len(b.blockColumns)-1] {
+		b.blockColumns = append(b.blockColumns, column)
+	}
+}
+
 func (b *yamlBudget) line(ctx context.Context, line []byte) error {
 	indent := len(line) - len(bytes.TrimLeft(line, " \t"))
 	if indent == len(line) {
+		if b.literalAuto {
+			b.literalIndent = max(b.literalIndent, len(bytes.TrimRight(line, "\t")))
+		}
 		return nil
 	}
-	if b.literalIndent > 0 && indent >= b.literalIndent {
-		return nil
+	if b.literalIndent > 0 {
+		contentIndent := len(line) - len(bytes.TrimLeft(line, " "))
+		if b.literalAuto {
+			b.literalAuto = false
+			b.literalIndent = max(b.literalIndent, contentIndent)
+		}
+		if contentIndent >= b.literalIndent {
+			return nil
+		}
+		b.literalIndent = 0
 	}
-	b.literalIndent = 0
 	if b.quote == 0 && line[indent] == '#' {
 		return nil
 	}
@@ -89,13 +113,30 @@ func (b *yamlBudget) line(ctx context.Context, line []byte) error {
 	}
 	// A document marker is not a plain scalar. In particular, an
 	// indented flow root on the next line starts a new value.
-	if b.quote == 0 && indent == 0 && bytes.HasPrefix(line, []byte("---")) &&
-		(len(line) == 3 || line[3] == ' ' || line[3] == '\t') {
+	documentMarker := indent == 0 && len(line) >= 3 &&
+		(bytes.HasPrefix(line, []byte("---")) || bytes.HasPrefix(line, []byte("..."))) &&
+		(len(line) == 3 || line[3] == ' ' || line[3] == '\t')
+	if documentMarker {
+		if b.quote != 0 {
+			return errYAMLStructure
+		}
+		b.blockColumns = b.blockColumns[:0]
+		b.plain, b.fieldValue = false, false
+		b.field = ""
 		indent = 3
+	} else if b.flow == 0 && b.quote == 0 {
+		for len(b.blockColumns) > 0 && b.blockColumns[len(b.blockColumns)-1] > indent {
+			b.blockColumns = b.blockColumns[:len(b.blockColumns)-1]
+		}
 	}
 	// After a compact sequence indicator, a mapping's key can start at
 	// a deeper column than the dash (e.g. "- name: value").
 	column := indent
+	// A dedented mapping or sequence-looking line is a potential flow
+	// structure hidden by a scanner desynchronization. Arbitrary punctuation
+	// in indented multiline scalars does not count as structure.
+	suspectQuote := b.quote != 0 && indent <= b.quoteIndent &&
+		bytes.Contains(line[indent:], []byte(":"))
 	keyStart := -1
 	var property byte
 	for i := indent; i < len(line); i++ {
@@ -106,6 +147,19 @@ func (b *yamlBudget) line(ctx context.Context, line []byte) error {
 		}
 		c := line[i]
 		if b.quote != 0 {
+			// A desynchronized quote must not hide a dense flow structure.
+			// Single-line scalars and ordinary multiline text are unaffected.
+			if suspectQuote {
+				switch c {
+				case ',':
+					b.quotedCommas++
+				case '[', '{':
+					b.quotedCollections++
+				}
+				if b.quotedCommas > b.limits.Commas || b.quotedCollections > b.limits.Collections {
+					return errYAMLStructure
+				}
+			}
 			switch {
 			case c == '\\' && b.quote == '"':
 				i++
@@ -113,6 +167,7 @@ func (b *yamlBudget) line(ctx context.Context, line []byte) error {
 				i++
 			case c == b.quote:
 				b.quote = 0
+				suspectQuote = false
 			}
 			continue
 		}
@@ -149,6 +204,7 @@ func (b *yamlBudget) line(ctx context.Context, line []byte) error {
 			}
 			keyStart = -1
 			if b.flow == 0 {
+				b.block(column)
 				if b.field == "proxies" && column == 0 {
 					b.nodeBlock, b.nodeIndent = true, column
 				}
@@ -197,10 +253,12 @@ func (b *yamlBudget) line(ctx context.Context, line []byte) error {
 		case c == '\'' || c == '"':
 			keyStart = i
 			b.quote = c
+			b.quoteIndent = column
 			b.fieldValue = false
 		case c == '&' || c == '!':
 			property = c
 		case c == '-' && blankAfter:
+			b.block(i)
 			b.entries++
 			if b.entries > b.limits.Entries {
 				return errYAMLStructure
@@ -209,6 +267,7 @@ func (b *yamlBudget) line(ctx context.Context, line []byte) error {
 			column = len(line) - len(bytes.TrimLeft(line[i+1:], " \t"))
 		case c == '?' && (blankAfter || b.flow > 0):
 			if b.flow == 0 {
+				b.block(i)
 				b.entries++
 				if b.entries > b.limits.Entries {
 					return errYAMLStructure
@@ -218,10 +277,12 @@ func (b *yamlBudget) line(ctx context.Context, line []byte) error {
 			}
 		case b.flow == 0 && (c == '|' || c == '>'):
 			if digit, ok := blockHeader(line[i+1:]); ok {
-				b.literalIndent = max(b.plainIndent, indent) + 1
-				if digit > 0 {
-					b.literalIndent = max(b.literalIndent, b.plainIndent+digit)
+				parent := 0
+				if len(b.blockColumns) > 0 {
+					parent = b.blockColumns[len(b.blockColumns)-1]
 				}
+				b.literalAuto = digit == 0
+				b.literalIndent = parent + max(1, digit)
 				return nil
 			}
 			b.plain = true

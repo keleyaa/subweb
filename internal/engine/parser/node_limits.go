@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/keleyaa/subweb/internal/engine/ir"
+	"github.com/keleyaa/subweb/internal/engine/yamlcheck"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -41,30 +42,48 @@ func checkNodeScalar(key, value string) error {
 	return nil
 }
 
-func checkYAMLNodeFields(ctx context.Context, root *yaml.Node) error {
-	work := 0
-	charge := func() error {
-		work++
-		if work > maxYAMLNodes {
-			return errNodeFields
-		}
-		return ctx.Err()
+type yamlExtraWork struct{ nodes, bytes, startDepth int }
+
+type yamlFieldWork struct {
+	steps, aliasSteps int
+	stack             map[*yaml.Node]bool
+}
+
+func (w *yamlFieldWork) charge(ctx context.Context, throughAlias bool) error {
+	w.steps++
+	if throughAlias {
+		w.aliasSteps++
 	}
-	var walk func(*yaml.Node, string, int, *int, *int) error
-	walk = func(n *yaml.Node, key string, depth int, nodes, bytes *int) error {
-		if err := charge(); err != nil {
+	if w.steps > maxYAMLNodes || w.aliasSteps > 16000 {
+		return yamlcheck.ErrComplexity
+	}
+	return ctx.Err()
+}
+
+func checkYAMLNodeFields(ctx context.Context, root *yaml.Node) error {
+	return checkYAMLNodeFieldsWithWork(ctx, root, &yamlFieldWork{stack: make(map[*yaml.Node]bool)})
+}
+
+func checkYAMLNodeFieldsWithWork(ctx context.Context, root *yaml.Node, work *yamlFieldWork) error {
+	var walk func(*yaml.Node, string, int, *yamlExtraWork, bool) error
+	walk = func(n *yaml.Node, key string, depth int, extra *yamlExtraWork, throughAlias bool) error {
+		if err := work.charge(ctx, throughAlias); err != nil {
 			return err
 		}
-		if n == nil || depth > 64 {
-			return errNodeFields
+		if n == nil || depth > maxYAMLDepth || work.stack[n] {
+			return yamlcheck.ErrComplexity
+		}
+		if n.Kind != yaml.ScalarNode {
+			work.stack[n] = true
+			defer delete(work.stack, n)
 		}
 		if n.Kind == yaml.AliasNode {
-			return walk(n.Alias, key, depth+1, nodes, bytes)
+			return walk(n.Alias, key, depth+1, extra, true)
 		}
-		if nodes != nil {
-			*nodes++
-			*bytes += len(n.Value)
-			if *nodes > ir.MaxNodeExtraNodes || *bytes > ir.MaxNodeExtraBytes || depth > 16 {
+		if extra != nil {
+			extra.nodes++
+			extra.bytes += len(n.Value)
+			if extra.nodes > ir.MaxNodeExtraNodes || extra.bytes > ir.MaxNodeExtraBytes || depth-extra.startDepth > 16 {
 				return errNodeFields
 			}
 		}
@@ -77,7 +96,7 @@ func checkYAMLNodeFields(ctx context.Context, root *yaml.Node) error {
 				return errNodeFields
 			}
 			for _, c := range n.Content {
-				if err := walk(c, "", depth+1, nodes, bytes); err != nil {
+				if err := walk(c, "", depth+1, extra, throughAlias); err != nil {
 					return err
 				}
 			}
@@ -90,17 +109,17 @@ func checkYAMLNodeFields(ctx context.Context, root *yaml.Node) error {
 				if err != nil {
 					return err
 				}
-				if nodes != nil {
-					*nodes++
-					*bytes += len(k)
-					if *nodes > ir.MaxNodeExtraNodes || *bytes > ir.MaxNodeExtraBytes {
+				if extra != nil {
+					extra.nodes++
+					extra.bytes += len(k)
+					if extra.nodes > ir.MaxNodeExtraNodes || extra.bytes > ir.MaxNodeExtraBytes || depth-extra.startDepth > 16 {
 						return errNodeFields
 					}
 				}
 				child := n.Content[i+1]
-				if nodes == nil && (k == "obfs-opts" || k == "extra" || k == "plugin-opts" || k == "plugin_opts") {
-					count, size := 0, 0
-					if err := walk(child, k, 0, &count, &size); err != nil {
+				if extra == nil && (k == "obfs-opts" || k == "extra" || k == "plugin-opts" || k == "plugin_opts") {
+					limits := &yamlExtraWork{startDepth: depth + 1}
+					if err := walk(child, k, depth+1, limits, throughAlias); err != nil {
 						return err
 					}
 					continue
@@ -109,7 +128,7 @@ func checkYAMLNodeFields(ctx context.Context, root *yaml.Node) error {
 				if key == "headers" || key == "ws-headers" || key == "http_headers" || key == "http-headers" {
 					childKey = "header-values"
 				} // repeated header values share the 32-item limit
-				if err := walk(child, childKey, depth+1, nodes, bytes); err != nil {
+				if err := walk(child, childKey, depth+1, extra, throughAlias); err != nil {
 					return err
 				}
 			}
@@ -117,23 +136,25 @@ func checkYAMLNodeFields(ctx context.Context, root *yaml.Node) error {
 		return nil
 	}
 
-	var scanRoot func(*yaml.Node, int) error
-	scanRoot = func(m *yaml.Node, depth int) error {
-		if depth > 64 {
-			return errNodeFields
+	var scanRoot func(*yaml.Node, int, bool) error
+	scanRoot = func(m *yaml.Node, depth int, throughAlias bool) error {
+		if depth > maxYAMLDepth || work.stack[m] {
+			return yamlcheck.ErrComplexity
 		}
-		if err := charge(); err != nil {
+		if err := work.charge(ctx, throughAlias); err != nil {
 			return err
 		}
 		if m == nil {
 			return nil
 		}
+		work.stack[m] = true
+		defer delete(work.stack, m)
 		if m.Kind == yaml.AliasNode {
-			return scanRoot(m.Alias, depth+1)
+			return scanRoot(m.Alias, depth+1, true)
 		}
 		if m.Kind == yaml.SequenceNode {
 			for _, c := range m.Content {
-				if err := scanRoot(c, depth+1); err != nil {
+				if err := scanRoot(c, depth+1, throughAlias); err != nil {
 					return err
 				}
 			}
@@ -147,19 +168,19 @@ func checkYAMLNodeFields(ctx context.Context, root *yaml.Node) error {
 				return err
 			}
 			if key == "proxies" {
-				if err := walk(m.Content[i+1], "", 0, nil, nil); err != nil {
+				if err := walk(m.Content[i+1], "", depth+1, nil, throughAlias); err != nil {
 					return err
 				}
 			}
 			if key == "<<" {
-				if err := scanRoot(m.Content[i+1], depth+1); err != nil {
+				if err := scanRoot(m.Content[i+1], depth+1, throughAlias); err != nil {
 					return err
 				}
 			}
 		}
 		return nil
 	}
-	return scanRoot(rootMap(root), 0)
+	return scanRoot(rootMap(root), 0, false)
 }
 
 func yamlcheckKey(n *yaml.Node) (string, error) {
@@ -174,24 +195,27 @@ func yamlcheckKey(n *yaml.Node) (string, error) {
 
 func filterYAMLNodeFields(ctx context.Context, root *yaml.Node) ([]string, error) {
 	var rejected []string
-	var walk func(*yaml.Node, int) error
-	walk = func(n *yaml.Node, depth int) error {
-		if err := ctx.Err(); err != nil {
+	work := &yamlFieldWork{stack: make(map[*yaml.Node]bool)}
+	var walk func(*yaml.Node, int, bool) error
+	walk = func(n *yaml.Node, depth int, throughAlias bool) error {
+		if err := work.charge(ctx, throughAlias); err != nil {
 			return err
 		}
-		if n == nil || depth > 64 {
-			return errNodeFields
+		if n == nil || depth > maxYAMLDepth || work.stack[n] {
+			return yamlcheck.ErrComplexity
 		}
+		work.stack[n] = true
+		defer delete(work.stack, n)
 		if n.Kind == yaml.DocumentNode || n.Kind == yaml.SequenceNode {
 			for _, c := range n.Content {
-				if err := walk(c, depth+1); err != nil {
+				if err := walk(c, depth+1, throughAlias); err != nil {
 					return err
 				}
 			}
 			return nil
 		}
 		if n.Kind == yaml.AliasNode {
-			return walk(n.Alias, depth+1)
+			return walk(n.Alias, depth+1, true)
 		}
 		if n.Kind != yaml.MappingNode {
 			return nil
@@ -202,7 +226,7 @@ func filterYAMLNodeFields(ctx context.Context, root *yaml.Node) ([]string, error
 				return err
 			}
 			if key == "<<" {
-				if err := walk(n.Content[i+1], depth+1); err != nil {
+				if err := walk(n.Content[i+1], depth+1, throughAlias); err != nil {
 					return err
 				}
 			}
@@ -221,9 +245,9 @@ func filterYAMLNodeFields(ctx context.Context, root *yaml.Node) ([]string, error
 					{Kind: yaml.ScalarNode, Tag: "!!str", Value: "proxies"},
 					{Kind: yaml.SequenceNode, Content: []*yaml.Node{c}},
 				}}
-				if err := checkYAMLNodeFields(ctx, wrapper); err != nil {
-					if ctx.Err() != nil {
-						return ctx.Err()
+				if err := checkYAMLNodeFieldsWithWork(ctx, wrapper, work); err != nil {
+					if !errors.Is(err, errNodeFields) {
+						return err
 					}
 					rejected = append(rejected, "")
 					seq.Content[j] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}
@@ -232,6 +256,6 @@ func filterYAMLNodeFields(ctx context.Context, root *yaml.Node) ([]string, error
 		}
 		return nil
 	}
-	err := walk(root, 0)
+	err := walk(root, 0, false)
 	return rejected, err
 }

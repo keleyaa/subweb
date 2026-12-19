@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/keleyaa/subweb/internal/engine/yamlcheck"
 	"net/http"
 	"runtime"
 	"strconv"
@@ -141,15 +142,18 @@ func TestR47ClashLargeConcurrent(t *testing.T) {
 }
 
 func TestR47LargeClashDecodeCancellation(t *testing.T) {
-	largeClashDecodes <- struct{}{}
-	defer func() { <-largeClashDecodes }()
+	release, err := yamlcheck.AcquireLargeParse(t.Context(), yamlcheck.LargeDocumentBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
 	// Only large documents must wait for the process-wide decoder.
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancel()
 	if _, err := parseClashPayloadItems(ctx, []byte("payload: [example.com]")); err != nil {
 		t.Fatalf("small document blocked: %v", err)
 	}
-	body := []byte("payload: [example.com]\n#" + strings.Repeat("x", largeClashPayload))
+	body := []byte("payload: [example.com]\n#" + strings.Repeat("x", yamlcheck.LargeDocumentBytes))
 	if _, err := parseClashPayloadItems(ctx, body); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("waiting decoder returned %v", err)
 	}

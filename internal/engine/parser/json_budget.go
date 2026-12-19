@@ -13,8 +13,9 @@ import (
 const (
 	// A route with an array of suffixes takes two containers. Leave room
 	// for 60,000 such routes and 5,000 outbounds with TLS options.
-	maxJSONContainers = 150_000
-	maxJSONTokens     = 1_000_000
+	maxJSONContainers    = 150_000
+	maxJSONTokens        = 1_000_000
+	maxDecodedJSONTokens = 350_000
 )
 
 var (
@@ -27,7 +28,7 @@ var (
 // Never skip a subtree: a single DNS array element can itself be very large.
 func scanJSON(ctx context.Context, r io.Reader, probe *singBoxProbe) error {
 	dec := jsontext.NewDecoder(subscriptionReader{ctx, r}, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
-	containers, decodedContainers := 0, 0
+	containers, decodedContainers, decodedTokens := 0, 0, 0
 	var fields jsonFieldCheck
 	for tokens := 1; ; tokens++ {
 		if tokens%1024 == 1 {
@@ -59,12 +60,18 @@ func scanJSON(ctx context.Context, r io.Reader, probe *singBoxProbe) error {
 			return errJSONStructure
 		}
 		if probe != nil {
+			if probe.inNodes || probe.inDNS {
+				decodedTokens++
+				if decodedTokens > maxDecodedJSONTokens {
+					return errJSONStructure
+				}
+			}
 			probe.observe(dec, tok, parent)
 			if probe.outbounds && probe.dnsExceeded {
 				return ir.ErrTooManyDNSPolicies
 			}
 		}
-		if probe != nil && !probe.inNodes {
+		if probe != nil && (!probe.inNodes || !probe.inNodeArray) {
 			fields = jsonFieldCheck{}
 		} else {
 			if err := fields.token(tok, dec.StackDepth()); err != nil {
@@ -80,6 +87,7 @@ func scanJSON(ctx context.Context, r io.Reader, probe *singBoxProbe) error {
 type singBoxProbe struct {
 	outbounds, mihomo, endpoints, dns  bool
 	inNodes, inDNS, inRules, inDomains bool
+	inDNSObject, inNodeArray           bool
 	dnsExceeded                        bool
 	domains                            int
 }
@@ -101,13 +109,14 @@ func (p *singBoxProbe) observe(dec *jsontext.Decoder, tok jsontext.Token, parent
 	}
 	if depth < 2 {
 		p.inDNS, p.inNodes = false, false
-	} else if depth == 2 && kind == '{' {
-		p.inDNS = dec.StackPointer() == "/dns"
-	} else if depth == 2 && kind == '[' {
+	} else if parent == 1 && depth == 2 {
 		path := dec.StackPointer()
+		p.inDNS = path == "/dns"
 		p.inNodes = path == "/outbounds" || path == "/endpoints"
+		p.inDNSObject = p.inDNS && kind == '{'
+		p.inNodeArray = p.inNodes && kind == '['
 	}
-	if !p.inDNS {
+	if !p.inDNS || !p.inDNSObject {
 		return
 	}
 	if depth == 2 {

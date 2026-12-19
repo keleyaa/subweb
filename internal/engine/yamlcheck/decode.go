@@ -50,7 +50,7 @@ type decoder struct {
 	containers, aliasNodes, aliasContainers, aliasDepth int
 	stack                                               map[*yaml.Node]bool
 	scalars                                             map[*yaml.Node]any
-	mergeCopies                                         int
+	mergeCopies, mergeSteps                             int
 	build                                               bool
 }
 
@@ -64,7 +64,7 @@ func Decode(ctx context.Context, root *yaml.Node, limits Limits) (any, error) {
 	}
 	d.nodes, d.bytes, d.build = 0, 0, true
 	d.containers, d.aliasNodes, d.aliasContainers, d.aliasDepth = 0, 0, 0, 0
-	d.mergeCopies = 0
+	d.mergeCopies, d.mergeSteps = 0, 0
 	d.scalars = make(map[*yaml.Node]any)
 	return d.value(root, 0)
 }
@@ -193,7 +193,7 @@ func (d *decoder) value(n *yaml.Node, depth int) (any, error) {
 			explicit[k] = struct{}{}
 			if k == "<<" && n.Content[i].ShortTag() == "!!merge" {
 				merge = n.Content[i+1]
-				copies, err := mergeKeyCount(d.ctx, merge, 0, d.limits.MaxMergeCopies-d.mergeCopies)
+				copies, err := d.mergeKeyCount(merge, 0, d.limits.MaxMergeCopies-d.mergeCopies, true)
 				if err != nil {
 					return nil, err
 				}
@@ -310,32 +310,37 @@ func CheckAST(ctx context.Context, root *yaml.Node, maxNodes, maxDepth, maxAlias
 
 // Count merge contributions without constructing maps. Duplicate keys are
 // conservatively charged because considering them is still work.
-func mergeKeyCount(ctx context.Context, n *yaml.Node, depth, remaining int) (int, error) {
-	if err := ctx.Err(); err != nil {
+func (d *decoder) mergeKeyCount(n *yaml.Node, depth, remaining int, allowSequence bool) (int, error) {
+	if err := d.ctx.Err(); err != nil {
 		return 0, err
 	}
-	if n == nil || depth > 64 || remaining < 0 {
+	d.mergeSteps++
+	if n == nil || depth > d.limits.MaxDepth || remaining < 0 ||
+		d.mergeSteps > d.limits.MaxExpandedNodes || d.stack[n] {
 		return 0, ErrComplexity
 	}
+	d.stack[n] = true
+	defer delete(d.stack, n)
 	if n.Kind == yaml.AliasNode {
-		return mergeKeyCount(ctx, n.Alias, depth+1, remaining)
+		return d.mergeKeyCount(n.Alias, depth+1, remaining, allowSequence)
 	}
 	count := 0
 	switch n.Kind {
 	case yaml.MappingNode:
 		count = len(n.Content) / 2
-		if count > remaining {
+		d.mergeSteps += count
+		if count > remaining || d.mergeSteps > d.limits.MaxExpandedNodes {
 			return 0, ErrComplexity
 		}
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			if i%512 == 0 {
-				if err := ctx.Err(); err != nil {
+				if err := d.ctx.Err(); err != nil {
 					return 0, err
 				}
 			}
 			if n.Content[i].Value == "<<" && n.Content[i].ShortTag() == "!!merge" {
 				count--
-				c, err := mergeKeyCount(ctx, n.Content[i+1], depth+1, remaining-count)
+				c, err := d.mergeKeyCount(n.Content[i+1], depth+1, remaining-count, true)
 				if err != nil {
 					return 0, err
 				}
@@ -343,8 +348,11 @@ func mergeKeyCount(ctx context.Context, n *yaml.Node, depth, remaining int) (int
 			}
 		}
 	case yaml.SequenceNode:
+		if !allowSequence {
+			return 0, ErrValue
+		}
 		for _, c := range n.Content {
-			keys, err := mergeKeyCount(ctx, c, depth+1, remaining-count)
+			keys, err := d.mergeKeyCount(c, depth+1, remaining-count, false)
 			if err != nil {
 				return 0, err
 			}

@@ -24,6 +24,52 @@ var singboxProxyTypes = map[string]ir.Protocol{
 
 var largeSubscriptionJSONSlots = make(chan struct{}, 1)
 
+type singBoxOutbounds []any
+
+func (out *singBoxOutbounds) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if dec.PeekKind() != '[' {
+		return dec.SkipValue()
+	}
+	return jsonv2.UnmarshalDecode(dec, (*[]any)(out))
+}
+
+type singBoxDNSFields struct {
+	values     map[string]any
+	hasUnknown bool
+}
+
+func (d *singBoxDNSFields) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if dec.PeekKind() != '{' {
+		return dec.SkipValue()
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	d.values = make(map[string]any, 4)
+	for dec.PeekKind() != '}' {
+		key, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		name := key.String()
+		switch name {
+		case "servers", "rules", "final", "strategy":
+			var value any
+			if err := jsonv2.UnmarshalDecode(dec, &value); err != nil {
+				return err
+			}
+			d.values[name] = value
+		default:
+			d.hasUnknown = true
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := dec.ReadToken()
+	return err
+}
+
 func parseSingBox(ctx context.Context, data []byte, meta ir.SourceMeta) (ir.Profile, error) {
 	if len(data) >= 128<<10 {
 		select {
@@ -45,23 +91,16 @@ func parseSingBox(ctx context.Context, data []byte, meta ir.SourceMeta) (ir.Prof
 	// by isSingBoxJSON. Decode only the sections consumed below so a large
 	// ignored route cannot retain tens of thousands of generic maps.
 	var doc struct {
-		Outbounds any `json:"outbounds"`
-		Endpoints any `json:"endpoints"`
-		DNS       *struct {
-			Servers  any                       `json:"servers"`
-			Rules    any                       `json:"rules"`
-			Final    any                       `json:"final"`
-			Strategy any                       `json:"strategy"`
-			Unknown  map[string]jsontext.Value `json:",embed"`
-		} `json:"dns"`
+		Outbounds singBoxOutbounds `json:"outbounds"`
+		Endpoints singBoxOutbounds `json:"endpoints"`
+		DNS       singBoxDNSFields `json:"dns"`
 	}
 	if err := jsonv2.UnmarshalRead(subscriptionReader{ctx, bytes.NewReader(data)}, &doc); err != nil {
 		return ir.Profile{}, fmt.Errorf("invalid sing-box JSON: %w", err)
 	}
 	meta.Format = "singbox"
 	prof := ir.Profile{Meta: meta}
-	outbounds, _ := doc.Outbounds.([]any)
-	endpoints, _ := doc.Endpoints.([]any)
+	outbounds, endpoints := []any(doc.Outbounds), []any(doc.Endpoints)
 	items := slices.Concat(outbounds, endpoints)
 	// Explicit tags win, even when declared later. Count duplicate explicit
 	// names so an ambiguous detour cannot be resolved by traversal order.
@@ -161,18 +200,7 @@ func parseSingBox(ctx context.Context, data []byte, meta ir.SourceMeta) (ir.Prof
 		}
 		prof.Nodes = append(prof.Nodes, n)
 	}
-	var d map[string]any
-	if doc.DNS != nil {
-		d = map[string]any{}
-		for k, v := range map[string]any{"servers": doc.DNS.Servers, "rules": doc.DNS.Rules, "final": doc.DNS.Final, "strategy": doc.DNS.Strategy} {
-			if v != nil {
-				d[k] = v
-			}
-		}
-		for k := range doc.DNS.Unknown {
-			d[k] = nil
-		}
-	}
+	d := doc.DNS.values
 	nodeChains := slices.ContainsFunc(prof.Nodes, func(n ir.ProxyNode) bool { return n.DialerProxyNode })
 	dnsTags := make(map[string]bool)
 	if servers, ok := d["servers"].([]any); ok {
@@ -228,7 +256,7 @@ func parseSingBox(ctx context.Context, data []byte, meta ir.SourceMeta) (ir.Prof
 		}
 	}
 	if d != nil {
-		dns, err := parseSingBoxDNS(ctx, d, items, &prof.Meta, prof.DialerGroups)
+		dns, err := parseSingBoxDNS(ctx, d, doc.DNS.hasUnknown, items, &prof.Meta, prof.DialerGroups)
 		if err != nil {
 			return ir.Profile{}, err
 		}
@@ -838,7 +866,7 @@ func typedDNSAddress(kind string, m map[string]any) string {
 	return formatTypedDNSRaw(kind, host, port, scalarText(m["path"]))
 }
 
-func parseSingBoxDNS(ctx context.Context, d map[string]any, outbounds []any, meta *ir.SourceMeta, dialers []ir.ProxyGroup) (ir.SemanticDNS, error) {
+func parseSingBoxDNS(ctx context.Context, d map[string]any, hasUnknown bool, outbounds []any, meta *ir.SourceMeta, dialers []ir.ProxyGroup) (ir.SemanticDNS, error) {
 	out := ir.SemanticDNS{}
 	strategy := scalarText(d["strategy"])
 	switch strategy {
@@ -1059,15 +1087,7 @@ func parseSingBoxDNS(ctx context.Context, d map[string]any, outbounds []any, met
 			out.LostFinalResolver = true
 		}
 	}
-	unsupportedOptions := false
-	for key := range d {
-		switch key {
-		case "servers", "rules", "final", "strategy":
-		default:
-			unsupportedOptions = true
-		}
-	}
-	if unsupportedOptions {
+	if hasUnknown {
 		meta.AddWarning("sing-box DNS settings contain options that are not preserved")
 	}
 	if rules, ok := d["rules"].([]any); ok {

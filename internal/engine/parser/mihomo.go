@@ -22,25 +22,16 @@ import (
 )
 
 const (
-	maxYAMLNodes          = 400000
-	maxYAMLDepth          = 64
-	largeSubscriptionYAML = 128 << 10
+	maxYAMLNodes = 400000
+	maxYAMLDepth = 64
 )
 
-// YAML's AST and decoded maps overlap until profile extraction completes.
-// Keep that phase bounded across all conversions, as with large rule payloads.
-// Waiting consumes the caller's existing deadline and remains cancellable.
-var largeSubscriptionYAMLSlots = make(chan struct{}, 1)
-
 func parseMihomoSubscription(ctx context.Context, raw, cleaned []byte, meta ir.SourceMeta) (ir.Profile, error) {
-	if max(len(raw), len(cleaned)) >= largeSubscriptionYAML {
-		select {
-		case largeSubscriptionYAMLSlots <- struct{}{}:
-			defer func() { <-largeSubscriptionYAMLSlots }()
-		case <-ctx.Done():
-			return ir.Profile{}, ctx.Err()
-		}
+	release, err := yamlcheck.AcquireLargeParse(ctx, max(len(raw), len(cleaned)))
+	if err != nil {
+		return ir.Profile{}, err
 	}
+	defer release()
 	root, err := subscriptionYAML(ctx, raw, cleaned)
 	if err != nil {
 		return ir.Profile{}, err

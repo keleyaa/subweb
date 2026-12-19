@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/keleyaa/subweb/internal/engine/yamlcheck"
 	"strings"
 	"testing"
 
@@ -27,11 +28,14 @@ func TestR51SurgeHeaderIsolation(t *testing.T) {
 }
 
 func TestR51LargeYAMLQueueCancellation(t *testing.T) {
-	largeSubscriptionYAMLSlots <- struct{}{}
-	defer func() { <-largeSubscriptionYAMLSlots }()
+	release, err := yamlcheck.AcquireLargeParse(t.Context(), yamlcheck.LargeDocumentBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	input := []byte("proxies: []\n#" + strings.Repeat("x", largeSubscriptionYAML))
+	input := []byte("proxies: []\n#" + strings.Repeat("x", yamlcheck.LargeDocumentBytes))
 	if _, err := parseMihomoSubscription(ctx, input, input, ir.SourceMeta{}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
