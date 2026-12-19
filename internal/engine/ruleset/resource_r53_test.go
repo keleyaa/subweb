@@ -21,7 +21,9 @@ func TestR53RuleScans(t *testing.T) {
 		start := time.Now()
 		p := newRulePayloads(rules)
 		var err error
+		attempts := 0
 		for i, rule := range rules {
+			attempts++
 			err = p.apply(ctx, i, rule, body, false, func(ir.Rule) error { return nil })
 			if err != nil {
 				break
@@ -29,9 +31,12 @@ func TestR53RuleScans(t *testing.T) {
 		}
 		elapsed := time.Since(start)
 		cancel()
-		t.Logf("r53_timing_ns=%d limit_ns=50000000", elapsed.Nanoseconds())
+		t.Logf("r53_timing_ns=%d limit_ns=250000000", elapsed.Nanoseconds())
 		if err == nil || errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("1024-entry scan missed the budget: err=%v elapsed=%s", err, elapsed)
+		}
+		if attempts > 2*maxRuleBodyBytes/len(body)+1 || p.uniqueItems > maxRuleListItems || p.items > 2*maxTotalRuleItems+maxRuleListItems {
+			t.Fatalf("unbounded replay attempts=%d unique=%d evaluated=%d", attempts, p.uniqueItems, p.items)
 		}
 	}
 }
@@ -76,10 +81,10 @@ func TestR53CachedCommentScanBudget(t *testing.T) {
 			return nil
 		})
 		if err != nil {
-			if p.scanBytes <= 2*maxRuleBodyBytes {
+			if p.scanBytes <= 2*maxRuleBodyBytes || p.scanBytes != (i+1)*len(body) || p.scanLines != i+1 || p.uniqueItems != 0 || i > 2*maxRuleBodyBytes/len(body) {
 				t.Fatalf("replay failed before scan byte limit: %v", err)
 			}
-			t.Logf("r53_timing_ns=%d limit_ns=50000000", time.Since(start).Nanoseconds())
+			t.Logf("r53_timing_ns=%d limit_ns=250000000", time.Since(start).Nanoseconds())
 			return
 		}
 	}

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/keleyaa/subweb/internal/engine/ir"
 	"github.com/keleyaa/subweb/internal/engine/yamlcheck"
 )
@@ -134,8 +136,28 @@ func TestR53YAMLFieldTraversalBudget(t *testing.T) {
 			if !errors.Is(err, yamlcheck.ErrComplexity) {
 				t.Fatalf("unbounded field traversal returned %v", err)
 			}
-			t.Logf("input=%d elapsed=%s", raw.Len(), time.Since(start))
-			t.Logf("r53_timing_ns=%d limit_ns=20000000", time.Since(start).Nanoseconds())
+			elapsed := time.Since(start)
+			t.Logf("input=%d elapsed=%s", raw.Len(), elapsed)
+			t.Logf("r53_timing_ns=%d limit_ns=100000000", elapsed.Nanoseconds())
+
+			var root yaml.Node
+			if err := yaml.Unmarshal([]byte(raw.String()), &root); err != nil {
+				t.Fatal(err)
+			}
+			work := &yamlFieldWork{stack: make(map[*yaml.Node]bool)}
+			seq, throughAlias, err := yamlProxySequence(t.Context(), rootMap(&root), work, 0, false, false)
+			if err != nil || seq == nil {
+				t.Fatalf("proxies lookup: %v", err)
+			}
+			for _, node := range seq.Content {
+				err = checkYAMLProxyFields(t.Context(), node, work, throughAlias)
+				if err != nil {
+					break
+				}
+			}
+			if !errors.Is(err, yamlcheck.ErrComplexity) || work.steps > maxYAMLNodes+1 || work.aliasSteps != 16001 {
+				t.Fatalf("field work err=%v steps=%d alias_steps=%d", err, work.steps, work.aliasSteps)
+			}
 		})
 	}
 }

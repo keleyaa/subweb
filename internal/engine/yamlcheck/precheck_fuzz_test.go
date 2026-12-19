@@ -2,6 +2,7 @@ package yamlcheck
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
@@ -35,22 +36,27 @@ func FuzzPrecheckVsYAML(f *testing.F) {
 		if Precheck(t.Context(), []byte(input), limits) != nil {
 			return
 		}
-		var root yaml.Node
-		if err := yaml.NewDecoder(bytes.NewBufferString(input)).Decode(&root); err != nil {
-			return
-		}
 		const nodeAllowance = 16
 		limit := limits.Collections + limits.Commas + limits.Entries + limits.Mappings + nodeAllowance
-		pending := []*yaml.Node{&root}
+		decoder := yaml.NewDecoder(bytes.NewBufferString(input))
 		count := 0
-		for len(pending) > 0 {
-			node := pending[len(pending)-1]
-			pending = pending[:len(pending)-1]
-			count++
-			if count > limit {
-				t.Fatalf("precheck accepted YAML with more than %d AST nodes", limit)
+		for {
+			var root yaml.Node
+			if err := decoder.Decode(&root); err == io.EOF {
+				return
+			} else if err != nil {
+				return
 			}
-			pending = append(pending, node.Content...)
+			pending := []*yaml.Node{&root}
+			for len(pending) > 0 {
+				node := pending[len(pending)-1]
+				pending = pending[:len(pending)-1]
+				count++
+				if count > limit {
+					t.Fatalf("precheck accepted YAML with more than %d AST nodes", limit)
+				}
+				pending = append(pending, node.Content...)
+			}
 		}
 	})
 }

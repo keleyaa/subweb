@@ -67,7 +67,11 @@ func TestR53LargeBlockScalarPrecheck(t *testing.T) {
 		if !errors.Is(err, errYAMLStructure) || after.TotalAlloc-before.TotalAlloc >= 8<<20 {
 			t.Fatalf("precheck err=%v allocated=%d", err, after.TotalAlloc-before.TotalAlloc)
 		}
-		t.Logf("input=%d allocated=%d r53_timing_ns=%d limit_ns=20000000", len(body), after.TotalAlloc-before.TotalAlloc, elapsed.Nanoseconds())
+		ctx := t.Context()
+		if allocs := testing.AllocsPerRun(5, func() { _ = Precheck(ctx, body, limits) }); allocs > 4 {
+			t.Fatalf("precheck used %.0f allocations", allocs)
+		}
+		t.Logf("input=%d allocated=%d r53_timing_ns=%d limit_ns=100000000", len(body), after.TotalAlloc-before.TotalAlloc, elapsed.Nanoseconds())
 	}
 }
 

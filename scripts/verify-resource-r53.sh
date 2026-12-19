@@ -27,6 +27,7 @@ run_check() {
     --user 65532:65532 --no-healthcheck -e GOMAXPROCS=4 \
     --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 \
     --mount "type=bind,src=$work/${pkg//\//-}.test,dst=/check.test,readonly" \
+    --mount "type=bind,src=$PWD/scripts/testdata/resource-timing.awk,dst=/timing.awk,readonly" \
     --entrypoint /bin/sh "$image" -ec '
       cd /sys/fs/cgroup
       test "$(id -u)" = 65532
@@ -37,18 +38,21 @@ run_check() {
       result=0
       /check.test -test.v -test.run "$1" -test.count=1 -test.timeout=180s > /tmp/test.log 2>&1 || result=$?
       cat /tmp/test.log
+      if test "$result" = 0 && grep -q "r53_timing_ns=" /tmp/test.log; then
+        for run in 2 3; do
+          /check.test -test.v -test.run "$1" -test.count=1 -test.timeout=180s > "/tmp/test-$run.log" 2>&1 || result=$?
+          cat "/tmp/test-$run.log"
+          test "$result" = 0 || break
+        done
+        if test "$result" = 0; then
+          awk -f /timing.awk /tmp/test.log /tmp/test-2.log /tmp/test-3.log || result=$?
+        fi
+      fi
       peak=$(cat memory.peak)
       echo "memory.peak=$peak"
       cat memory.events
       test "$result" = 0
       grep -q "^--- PASS:" /tmp/test.log
-      awk '\''/r53_timing_ns=/ {
-        for (i=1; i<=NF; i++) {
-          if ($i ~ /^r53_timing_ns=/) { split($i, a, "="); elapsed=a[2]+0 }
-          if ($i ~ /^limit_ns=/) { split($i, a, "="); limit=a[2]+0 }
-        }
-        if (limit <= 0 || elapsed >= limit) { print "R53 timing limit exceeded"; exit 1 }
-      }'\'' /tmp/test.log
       grep -qx "oom 0" memory.events
       grep -qx "oom_kill 0" memory.events
       test "$peak" -lt "$2"

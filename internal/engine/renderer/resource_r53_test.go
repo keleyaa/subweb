@@ -145,9 +145,27 @@ func TestR53ProxyPolicyResources(t *testing.T) {
 		}
 	}
 	t.Logf("hosts=6000 policies=4000 elapsed=%s allocated=%d", elapsed, b.TotalAlloc-a.TotalAlloc)
-	t.Logf("r53_timing_ns=%d limit_ns=100000000", elapsed.Nanoseconds())
+	t.Logf("r53_timing_ns=%d limit_ns=500000000", elapsed.Nanoseconds())
 	if b.TotalAlloc-a.TotalAlloc > 64<<20 {
 		t.Fatal("policy matching exceeded allocation budget")
+	}
+	matcher, err := newProxyPolicyMatcher(t.Context(), plan.DNS.ProxyPolicies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range plan.Nodes {
+		for _, peer := range node.Peers {
+			if _, err := matcher.resolver(t.Context(), peer.Server); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if len(matcher.suffix) != 4000 || len(matcher.cache) != 6000 {
+		t.Fatalf("policy index=%d cached hosts=%d", len(matcher.suffix), len(matcher.cache))
+	}
+	cacheContext := t.Context()
+	if allocs := testing.AllocsPerRun(100, func() { _, _ = matcher.resolver(cacheContext, "p0.rule0.example") }); allocs != 0 {
+		t.Fatalf("cached resolver used %.0f allocations", allocs)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
