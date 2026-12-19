@@ -1,11 +1,11 @@
 package renderer
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"github.com/keleyaa/subweb/internal/engine/ir"
 	"reflect"
+
+	"github.com/keleyaa/subweb/internal/engine/ir"
 )
 
 const maxRenderBytes = 64 << 20
@@ -16,10 +16,13 @@ var ErrRenderLimit = errors.New("render complexity or output limit exceeded")
 // The count permits the supported 60,000 rules and 500,000 group members.
 func checkRenderBudget(ctx context.Context, value any) error {
 	nodes, size := 0, 0
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var walk func(reflect.Value, int) error
 	walk = func(v reflect.Value, depth int) error {
 		nodes++
-		if nodes%256 == 1 {
+		if depth < 4 || nodes%256 == 1 {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -30,12 +33,24 @@ func checkRenderBudget(ctx context.Context, value any) error {
 		if !v.IsValid() {
 			return nil
 		}
-		if v.IsValid() && v.Type() == reflect.TypeFor[*ir.SingBoxOptions]() && !v.IsNil() {
+		switch v.Type() {
+		case reflect.TypeFor[ir.ProxyNode]():
+			n := v.Interface().(ir.ProxyNode)
+			nodes += ir.NodeCollectionItems(n)
+			size += ir.NodeScalarBytes(n)
+			if nodes > 2_000_000 || size > maxRenderBytes {
+				return ErrRenderLimit
+			}
+			return ctx.Err()
+		case reflect.TypeFor[*ir.SingBoxOptions]():
 			o := v.Interface().(*ir.SingBoxOptions)
 			if err := o.CheckLimits(); err != nil {
 				return ErrRenderLimit
 			}
 			size += o.ScalarBytes()
+			return nil
+		case reflect.TypeFor[*ir.AnyTLSIdleOptions]():
+			size += v.Interface().(*ir.AnyTLSIdleOptions).ScalarBytes()
 			return nil
 		}
 		switch v.Kind() {
@@ -89,7 +104,7 @@ func checkRenderBudget(ctx context.Context, value any) error {
 
 type renderWriter struct {
 	ctx   context.Context
-	buf   bytes.Buffer
+	data  []byte
 	limit int
 	err   error
 }
@@ -102,33 +117,54 @@ func (w *renderWriter) check(size int) error {
 		w.err = err
 		return err
 	}
-	limit := w.limit
-	if limit <= 0 {
-		limit = maxRenderBytes
-	}
-	if size > limit-w.buf.Len() {
+	if size > w.maxBytes()-len(w.data) {
 		w.err = ErrRenderLimit
 		return w.err
 	}
 	return nil
 }
-func (w *renderWriter) Write(p []byte) (int, error) {
-	if err := w.check(len(p)); err != nil {
-		return 0, err
+func (w *renderWriter) maxBytes() int {
+	if w.limit > 0 {
+		return w.limit
 	}
-	return w.buf.Write(p)
+	return maxRenderBytes
 }
-func (w *renderWriter) WriteString(s string) (int, error) {
-	if err := w.check(len(s)); err != nil {
-		return 0, err
-	}
-	return w.buf.WriteString(s)
-}
-func (w *renderWriter) WriteByte(b byte) error {
-	if err := w.check(1); err != nil {
+
+func (w *renderWriter) Len() int { return len(w.data) }
+
+func (w *renderWriter) reserve(size int) error {
+	if err := w.check(size); err != nil {
 		return err
 	}
-	return w.buf.WriteByte(b)
+	if needed := len(w.data) + size; needed > cap(w.data) {
+		next := min(w.maxBytes(), max(512, 2*cap(w.data), needed))
+		data := make([]byte, len(w.data), next)
+		copy(data, w.data)
+		w.data = data
+	}
+	return nil
+}
+
+func (w *renderWriter) Write(p []byte) (int, error) {
+	if err := w.reserve(len(p)); err != nil {
+		return 0, err
+	}
+	w.data = append(w.data, p...)
+	return len(p), nil
+}
+func (w *renderWriter) WriteString(s string) (int, error) {
+	if err := w.reserve(len(s)); err != nil {
+		return 0, err
+	}
+	w.data = append(w.data, s...)
+	return len(s), nil
+}
+func (w *renderWriter) WriteByte(b byte) error {
+	if err := w.reserve(1); err != nil {
+		return err
+	}
+	w.data = append(w.data, b)
+	return nil
 }
 func (w *renderWriter) lines(lines []string, sep string) {
 	for i, s := range lines {
@@ -145,5 +181,5 @@ func (w *renderWriter) result() ([]byte, error) {
 	if err := w.check(0); err != nil {
 		return nil, err
 	}
-	return w.buf.Bytes(), nil
+	return w.data, nil
 }

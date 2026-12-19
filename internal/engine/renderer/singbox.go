@@ -151,6 +151,10 @@ func buildSingBoxConfigContext(ctx context.Context, plan ir.CompiledPlan, opts i
 	if opts.NodeListOnly || !opts.Preserve || !plan.DNSPreserved || MihomoDNSDisabled(plan.DNS) {
 		proxyPolicies = nil
 	}
+	matcher, err := newProxyPolicyMatcher(ctx, proxyPolicies)
+	if err != nil {
+		return nil, err
+	}
 	outbounds := make([]jm, 0, len(plan.Nodes))
 	var endpoints []jm
 	var names []string
@@ -181,7 +185,10 @@ func buildSingBoxConfigContext(ctx context.Context, plan ir.CompiledPlan, opts i
 					if isIPLiteral(host) {
 						continue
 					}
-					tag := proxyPolicyResolver(proxyPolicies, host)
+					tag, err := matcher.resolver(ctx, host)
+					if err != nil {
+						return nil, err
+					}
 					if assigned && tag != resolver {
 						return nil, ErrDNSIncompatible
 					}
@@ -198,12 +205,19 @@ func buildSingBoxConfigContext(ctx context.Context, plan ir.CompiledPlan, opts i
 			names = append(names, n.Name)
 			continue
 		}
-		ob, ok := singboxOutbound(n)
+		ob, ok := singboxOutboundContext(ctx, n)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !ok {
 			continue
 		}
 		if !isIPLiteral(n.Server) {
-			if tag := proxyPolicyResolver(proxyPolicies, n.Server); tag != "" {
+			tag, err := matcher.resolver(ctx, n.Server)
+			if err != nil {
+				return nil, err
+			}
+			if tag != "" {
 				ob["domain_resolver"] = tag
 			} else if proxyResolver != "" {
 				ob["domain_resolver"] = proxyResolver
@@ -335,11 +349,11 @@ func buildSingBoxConfigContext(ctx context.Context, plan ir.CompiledPlan, opts i
 	all = append(all, groups...)
 	all = append(all, outbounds...)
 
-	route, dnsPrimary, err := singboxRoute(plan, primary, valid, pure)
+	route, dnsPrimary, err := singboxRouteContext(ctx, plan, primary, valid, pure)
 	if err != nil {
 		return nil, err
 	}
-	dns, err := singboxDNS(plan, opts, dnsPrimary, valid, route)
+	dns, err := singboxDNSContext(ctx, plan, opts, dnsPrimary, valid, route, matcher)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDNSIncompatible, err)
 	}
@@ -619,6 +633,17 @@ func (e DNSDialerError) Error() string { return "DNS detour 无法保留，" + e
 func (e DNSDialerError) Unwrap() error { return ErrDNSDetour }
 
 func singboxDNS(plan ir.CompiledPlan, opts ir.ConversionOptions, primary string, valid map[string]bool, route jm) (jm, error) {
+	matcher, err := newProxyPolicyMatcher(context.Background(), plan.DNS.ProxyPolicies)
+	if err != nil {
+		return nil, err
+	}
+	return singboxDNSContext(context.Background(), plan, opts, primary, valid, route, matcher)
+}
+
+func singboxDNSContext(ctx context.Context, plan ir.CompiledPlan, opts ir.ConversionOptions, primary string, valid map[string]bool, route jm, matcher *proxyPolicyMatcher) (jm, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	src := plan.DNS
 	if err := src.CheckLimits(); err != nil {
 		return nil, err
@@ -628,6 +653,9 @@ func singboxDNS(plan ir.CompiledPlan, opts ir.ConversionOptions, primary string,
 
 	bootstrap := ir.DNSServer{Type: "udp", Host: defaultBootstrapDNSIPs[0]}
 	for _, b := range src.BootstrapServers {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if n := normalizeDNSServer(b); n.IsIP && preserve {
 			bootstrap = n
 			break
@@ -727,6 +755,9 @@ func singboxDNS(plan ir.CompiledPlan, opts ir.ConversionOptions, primary string,
 		}
 		var tags []string
 		for i, server := range pool {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			detour, err := detourFor(normalizeDNSServer(server), fallback)
 			if err != nil {
 				if explicitFinal {
@@ -782,6 +813,9 @@ func singboxDNS(plan ir.CompiledPlan, opts ir.ConversionOptions, primary string,
 	}
 	if preserve {
 		for i, p := range src.ProxyPolicies {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if !proxyPolicySupported(p) {
 				continue
 			}
@@ -826,6 +860,9 @@ func singboxDNS(plan ir.CompiledPlan, opts ir.ConversionOptions, primary string,
 			rules = append(rules, rule)
 		}
 		for i, p := range src.Policies {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			key, pattern := singBoxPolicyMatch(plan, p)
 			if key == "" {
 				if opts.StrictDNS {
@@ -836,6 +873,9 @@ func singboxDNS(plan ir.CompiledPlan, opts ir.ConversionOptions, primary string,
 			baseTag := fmt.Sprintf("dns-policy-%d", i)
 			tags := make([]string, 0, len(p.Servers))
 			for j, server := range p.Servers {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 				s := normalizeDNSServer(server)
 				fallback := sbDirectTag
 				if s.Detour == "proxy" || (s.Detour == "" && isEncryptedDNSType(s.Type)) {
@@ -861,30 +901,45 @@ func singboxDNS(plan ir.CompiledPlan, opts ir.ConversionOptions, primary string,
 	if !preserve || src.FinalServer == nil {
 		byResolver := make(map[string][]string)
 		seen := map[string]bool{}
-		addHost := func(host string) {
+		addHost := func(host string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if host == "" || isIPLiteral(host) || seen[host] {
-				return
+				return nil
 			}
 			seen[host] = true
 			tag := proxyResolver
 			if preserve {
-				if match := proxyPolicyResolver(src.ProxyPolicies, host); match != "" {
+				match, err := matcher.resolver(ctx, host)
+				if err != nil {
+					return err
+				}
+				if match != "" {
 					tag = match
 				}
 			}
 			byResolver[tag] = append(byResolver[tag], host)
+			return nil
 		}
 		for _, n := range plan.Nodes {
 			if n.Protocol == ir.ProtoWireGuard && len(n.Peers) > 0 {
 				for _, p := range n.Peers {
-					addHost(ir.WireGuardHost(p.Server))
+					if err := addHost(ir.WireGuardHost(p.Server)); err != nil {
+						return nil, err
+					}
 				}
 			} else {
-				addHost(n.Server)
+				if err := addHost(n.Server); err != nil {
+					return nil, err
+				}
 			}
 		}
 		var hostRules []jm
 		for _, tag := range slices.Sorted(maps.Keys(byResolver)) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			hosts := byResolver[tag]
 			sort.Strings(hosts)
 			hostRules = append(hostRules, jm{"domain": hosts, "action": "route", "server": tag})
@@ -1123,6 +1178,13 @@ hostsLoop:
 }
 
 func singboxRoute(plan ir.CompiledPlan, primary string, valid, pure map[string]bool) (jm, string, error) {
+	return singboxRouteContext(context.Background(), plan, primary, valid, pure)
+}
+
+func singboxRouteContext(ctx context.Context, plan ir.CompiledPlan, primary string, valid, pure map[string]bool) (jm, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	rules := []jm{
 		{"action": "sniff"},
 		{"protocol": "dns", "action": "hijack-dns"},
@@ -1154,6 +1216,9 @@ func singboxRoute(plan ir.CompiledPlan, primary string, valid, pure map[string]b
 		return nil, false
 	}
 	for _, rs := range plan.RemoteRuleSets {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
 		if rs.SingBoxURL != "" {
 			if existing := ruleSets[rs.Tag]; existing != nil && existing["url"] != rs.SingBoxURL {
 				return nil, "", fmt.Errorf("%w: conflicting sing-box rule-set declarations for tag %q", ErrRuleIncompatible, rs.Tag)
@@ -1162,6 +1227,9 @@ func singboxRoute(plan ir.CompiledPlan, primary string, valid, pure map[string]b
 		}
 	}
 	for _, r := range plan.Rules {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
 		act, ok := target(r.Target)
 		if !ok {
 			return nil, "", fmt.Errorf("%w: sing-box rule references unavailable outbound %q", ErrRuleIncompatible, r.Target)
@@ -1251,6 +1319,9 @@ rulesComplete:
 		sort.Strings(tags)
 		var list []jm
 		for _, t := range tags {
+			if err := ctx.Err(); err != nil {
+				return nil, "", err
+			}
 			list = append(list, ruleSets[t])
 		}
 		route["rule_set"] = list
@@ -1278,6 +1349,13 @@ func applySingBoxDialer(ob jm, n ir.ProxyNode) {
 }
 
 func singboxOutbound(n ir.ProxyNode) (jm, bool) {
+	return singboxOutboundContext(context.Background(), n)
+}
+
+func singboxOutboundContext(ctx context.Context, n ir.ProxyNode) (jm, bool) {
+	if ctx.Err() != nil || strings.Count(n.Ports, ",") >= ir.MaxNodePortRanges {
+		return nil, false
+	}
 	if ir.SingBoxOutboundIncompatibility(n) != "" {
 		return nil, false
 	}
@@ -1306,7 +1384,9 @@ func singboxOutbound(n ir.ProxyNode) (jm, bool) {
 		ob["type"], ob["password"] = "trojan", n.Password
 	case ir.ProtoHysteria2:
 		ob["type"], ob["password"] = "hysteria2", n.Password
-		applySingBoxHopping(ob, n)
+		if err := applySingBoxHopping(ctx, ob, n); err != nil {
+			return nil, false
+		}
 		if n.HopIntervalMax != "" {
 			ob["hop_interval_max"] = n.HopIntervalMax
 		}
@@ -1328,7 +1408,9 @@ func singboxOutbound(n ir.ProxyNode) (jm, bool) {
 		}
 	case ir.ProtoHysteria:
 		ob["type"] = "hysteria"
-		applySingBoxHopping(ob, n)
+		if err := applySingBoxHopping(ctx, ob, n); err != nil {
+			return nil, false
+		}
 		if n.AuthBase64 != "" {
 			ob["auth"] = n.AuthBase64
 		} else {
@@ -1609,7 +1691,7 @@ func singboxWireGuardEndpoint(n ir.ProxyNode) (jm, bool) {
 	return ep, true
 }
 
-func applySingBoxHopping(ob jm, n ir.ProxyNode) {
+func applySingBoxHopping(ctx context.Context, ob jm, n ir.ProxyNode) error {
 	if n.HopInterval != "" {
 		ob["hop_interval"] = n.HopInterval
 	} else if n.HopIntervalSeconds > 0 {
@@ -1617,7 +1699,10 @@ func applySingBoxHopping(ob jm, n ir.ProxyNode) {
 	}
 	if n.Ports != "" {
 		var ranges []string
-		for _, tok := range strings.Split(n.Ports, ",") {
+		for tok := range strings.SplitSeq(n.Ports, ",") {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			tok = strings.TrimSpace(tok)
 			if tok == "" {
 				continue
@@ -1635,6 +1720,7 @@ func applySingBoxHopping(ob jm, n ir.ProxyNode) {
 			ob["server_ports"] = ranges
 		}
 	}
+	return nil
 }
 
 // A dialer resolver bypasses ordinary DNS routing. Match only actual proxy
@@ -1644,25 +1730,9 @@ func proxyPolicySupported(p ir.DNSPolicyRule) bool {
 	return len(p.Servers) > 0 && p.Pattern != "" && (p.MatchType == "domain" || p.MatchType == "domain_suffix" || p.MatchType == "domain_keyword")
 }
 
-func proxyPolicyResolver(policies []ir.DNSPolicyRule, host string) string {
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	for i, p := range policies {
-		if !proxyPolicySupported(p) {
-			continue
-		}
-		pat := strings.ToLower(strings.TrimSuffix(p.Pattern, "."))
-		if p.MatchType == "domain" && host == pat ||
-			p.MatchType == "domain_suffix" && (host == pat || strings.HasSuffix(host, "."+pat)) ||
-			p.MatchType == "domain_keyword" && strings.Contains(host, pat) {
-			return fmt.Sprintf("dns-proxy-policy-%d", i)
-		}
-	}
-	return ""
-}
-
 func marshalIndentContext(ctx context.Context, v any) ([]byte, error) {
 	w := renderWriter{ctx: ctx}
-	err := jsonv2.MarshalWrite(&w, v, jsonv2.Deterministic(true), jsontext.WithIndent("  "), jsontext.EscapeForHTML(false))
+	err := jsonv2.MarshalWrite(&w, v, jsonv2.Deterministic(true), jsontext.WithIndent("  "), jsontext.EscapeForHTML(false), jsontext.AllowInvalidUTF8(true))
 	if w.err != nil {
 		return nil, w.err
 	}

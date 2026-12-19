@@ -1366,7 +1366,7 @@ func renderQuanXContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conve
 	for pass := 0; pass < 2; pass++ {
 		if pass == 1 {
 			sb.WriteString("\n[filter_local]\n")
-			localStart = sb.buf.Len()
+			localStart = sb.Len()
 		}
 		for _, r := range plan.Rules {
 			if sb.check(0) != nil {
@@ -1422,7 +1422,7 @@ func renderQuanXContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conve
 			}
 		}
 	}
-	if sb.buf.Len() == localStart {
+	if sb.Len() == localStart {
 		sb.WriteByte('\n')
 	}
 	return sb.result()
@@ -1448,8 +1448,25 @@ func renderURIListContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Con
 	if err := validateTextCertificatePins(plan.Nodes, plan.Target); err != nil {
 		return nil, err
 	}
-	raw := renderWriter{ctx: ctx, limit: (maxRenderBytes / 4) * 3}
-	add := func(s string) { raw.WriteString(s); raw.WriteByte('\n') }
+	encoded := renderWriter{ctx: ctx}
+	base64Writer := base64.NewEncoder(base64.StdEncoding, &encoded)
+	var chunk [16 << 10]byte
+	var length int
+	add := func(s string) error {
+		// Copy in fixed-size chunks so converting the string to bytes does
+		// not retain another complete proxy line.
+		for len(s) > 0 {
+			n := copy(chunk[:], s)
+			if _, err := base64Writer.Write(chunk[:n]); err != nil {
+				return err
+			}
+			s = s[n:]
+		}
+		chunk[0] = '\n'
+		_, err := base64Writer.Write(chunk[:1])
+		length++
+		return err
+	}
 	if plan.Target == ir.TargetShadowrocket && plan.Meta.HasTrafficInfo {
 		status := fmt.Sprintf("STATUS=🚀↑:0GB,↓:%.2fGB,TOT:%.2fGB", float64(plan.Meta.UsedBytes)/1e9, float64(plan.Meta.TotalBytes)/1e9)
 		if plan.Meta.ExpireUnix > 0 {
@@ -1458,7 +1475,9 @@ func renderURIListContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Con
 			}
 			status += "💡Expires:" + time.Unix(plan.Meta.ExpireUnix, 0).In(expiryLocation).Format(time.DateOnly)
 		}
-		add(status)
+		if err := add(status); err != nil {
+			return nil, err
+		}
 		title := strings.TrimSpace(strings.Map(func(r rune) rune {
 			if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
 				return ' '
@@ -1466,11 +1485,13 @@ func renderURIListContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Con
 			return r
 		}, plan.Meta.ProfileTitle))
 		if title != "" {
-			add("REMARKS=" + title)
+			if err := add("REMARKS=" + title); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, n := range plan.Nodes {
-		if err := raw.check(0); err != nil {
+		if err := encoded.check(0); err != nil {
 			return nil, err
 		}
 		if !ir.ValidShareServer(n.Server) {
@@ -1486,23 +1507,25 @@ func renderURIListContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Con
 			return nil, fmt.Errorf("%w: share links cannot preserve %s transport", ErrNodeIncompatible, n.TLS.Camouflage.Kind)
 		}
 		if u, ok := EncodeShareURI(n); ok {
-			add(u)
+			if err := add(u); err != nil {
+				return nil, err
+			}
 		}
 	}
-	if raw.buf.Len() == 0 {
-		raw.WriteByte('\n')
+	if length == 0 {
+		if err := add(""); err != nil {
+			return nil, err
+		}
 	}
-	if err := raw.check(0); err != nil {
+	if err := base64Writer.Close(); err != nil {
 		return nil, err
 	}
-	body := make([]byte, base64.StdEncoding.EncodedLen(raw.buf.Len()))
-	base64.StdEncoding.Encode(body, raw.buf.Bytes())
-	return body, nil
+	return encoded.result()
 }
 
 // EncodeShareURI renders a node as a portable share link.
 func EncodeShareURI(n ir.ProxyNode) (string, bool) {
-	if n.CheckFieldLimits() != nil || checkRenderBudget(context.Background(), n) != nil {
+	if n.CheckFieldLimits() != nil || ir.NodeCollectionItems(n) > ir.MaxConversionNodeItems {
 		return "", false
 	}
 	// Bound all scalar material before per-node JSON and URL escaping.

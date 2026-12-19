@@ -129,6 +129,7 @@ func parseSurgeINI(ctx context.Context, text string, meta ir.SourceMeta) (ir.Pro
 				continue
 			}
 			if k == "encrypted-dns-server" || k == "dns-server" || k == "doh-server" || k == "doq-server" || k == "doh3-server" {
+				addresses := 0
 				for raw := range strings.SplitSeq(v, ",") {
 					if err := ctx.Err(); err != nil {
 						return ir.Profile{}, err
@@ -136,6 +137,10 @@ func parseSurgeINI(ctx context.Context, text string, meta ir.SourceMeta) (ir.Pro
 					raw = strings.TrimSpace(raw)
 					if raw == "" {
 						continue
+					}
+					addresses++
+					if addresses > maxDNSServers {
+						return ir.Profile{}, errTooManyDNSServers
 					}
 					prof.DNS.HasSourceDNS = true
 					srv, ok := ParseDNSServerString(raw)

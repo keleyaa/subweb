@@ -141,7 +141,7 @@ func encodeLargeYAML(ctx context.Context, root *yaml.Node) ([]byte, error) {
 	if err := out.Flush(); err != nil {
 		return nil, err
 	}
-	return dst.buf.Bytes(), nil
+	return dst.result()
 }
 
 func largeYAML(root *yaml.Node) bool {

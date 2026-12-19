@@ -14,6 +14,8 @@ var errNodeFields = errors.New("node field collection limit exceeded")
 
 func nodeFieldLimit(key string) int {
 	switch strings.ToLower(key) {
+	case "ports", "mport", "port-range", "server_ports":
+		return ir.MaxNodePortRanges
 	case "certificate_public_key_sha256":
 		return ir.MaxNodeCertPins
 	case "alpn", "header-values":
@@ -32,7 +34,14 @@ func nodeFieldLimit(key string) int {
 
 // Count scalar comma lists before constructing a potentially huge slice.
 func checkNodeScalar(key, value string) error {
+	key = strings.ToLower(key)
 	limit := nodeFieldLimit(key)
+	if key == "ports" || key == "mport" || key == "port-range" || key == "server_ports" {
+		if strings.Count(value, ",") >= limit {
+			return errNodeFields
+		}
+		return nil
+	}
 	if key != "certificate_public_key_sha256" && key != "alpn" && key != "host" && key != "allowed-ips" && key != "allowed_ips" && key != "local-address" && key != "local_address" && key != "address" && key != "ip" {
 		return nil
 	}
@@ -90,6 +99,9 @@ func checkYAMLNodeFieldsWithWork(ctx context.Context, root *yaml.Node, work *yam
 		limit := nodeFieldLimit(key)
 		switch n.Kind {
 		case yaml.ScalarNode:
+			if key == "ech-config" && len(n.Value) > ir.MaxNodeECHConfigBytes {
+				return errNodeFields
+			}
 			return checkNodeScalar(key, n.Value)
 		case yaml.SequenceNode:
 			if limit > 0 && len(n.Content) > limit {

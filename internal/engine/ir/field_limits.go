@@ -7,6 +7,8 @@ import (
 )
 
 const (
+	MaxNodePortRanges       = 64
+	MaxNodeECHConfigBytes   = 16 << 10
 	MaxNodeALPN             = 32
 	MaxNodeHeaders          = 64
 	MaxNodeHTTPPaths        = 64
@@ -89,7 +91,7 @@ func (n ProxyNode) CheckFieldLimits() error {
 	if err := n.SingBox.CheckLimits(); err != nil {
 		return err
 	}
-	if len(n.TLS.CertPublicKeySHA256) > MaxNodeCertPins {
+	if len(n.TLS.CertPublicKeySHA256) > MaxNodeCertPins || len(n.TLS.ECH.Config) > MaxNodeECHConfigBytes || strings.Count(n.Ports, ",") >= MaxNodePortRanges {
 		return ErrNodeFieldLimit
 	}
 	values, ips := 0, 0
@@ -195,6 +197,13 @@ func CheckNodesBudget(nodes []ProxyNode) error {
 // DOM construction, including nested extra data and private source options.
 func NodeCollectionItems(n ProxyNode) int {
 	items := len(n.TLS.ALPN) + len(n.TLS.CertPublicKeySHA256) + len(n.LocalAddresses) + len(n.FlatAllowedIPs) + len(n.Reserved) + len(n.Peers) + len(n.Transport.Headers) + len(n.Transport.HTTPPaths)
+	if n.Ports != "" {
+		items += 1 + strings.Count(n.Ports, ",")
+	}
+	if n.Transport.Host != "" && (n.Transport.Network == "h2" || n.Transport.Network == "http") {
+		items += 1 + strings.Count(n.Transport.Host, ",")
+	}
+	items += n.TLS.ECH.pemLineBudget()
 	for _, v := range n.Transport.HTTPHeaders {
 		items += 1 + len(v)
 	}

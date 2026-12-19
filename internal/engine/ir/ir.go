@@ -4,6 +4,7 @@
 package ir
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
@@ -270,53 +271,79 @@ func (e ECHConfig) validMihomoConfig() bool {
 	return err == nil && len(raw) > 0
 }
 
-// ToBase64 normalizes Config (whether PEM or raw Base64) to single-line Base64 ECHConfigList.
-func (e ECHConfig) ToBase64() string {
-	raw := strings.TrimSpace(e.Config)
-	if raw == "" {
-		return ""
-	}
-	if strings.Contains(raw, "-----BEGIN") {
-		if block, _ := pem.Decode([]byte(raw)); block != nil && len(block.Bytes) > 0 {
-			return base64.StdEncoding.EncodeToString(block.Bytes)
-		}
-	}
-	cleaned := strings.Join(strings.Fields(raw), "")
-	return cleaned
-}
+const echPEMType = "ECH CONFIGS"
 
-// ToPEMLines normalizes Config into sing-box's required PEM line slice (`-----BEGIN ECH CONFIGS-----` ...).
-// Returns nil when Config is empty (allowing sing-box to auto-discover via DNS HTTPS records).
-func (e ECHConfig) ToPEMLines() []string {
-	raw := strings.TrimSpace(e.Config)
-	if raw == "" {
+func decodeECHPEM(raw string) []byte {
+	const begin = "-----BEGIN " + echPEMType + "-----"
+	if !strings.HasPrefix(raw, begin) || strings.Contains(raw[len(begin):], "-----BEGIN") {
 		return nil
 	}
+	block, rest := pem.Decode([]byte(raw))
+	if block == nil || block.Type != echPEMType || len(bytes.TrimSpace(rest)) != 0 {
+		return nil
+	}
+	return block.Bytes
+}
+
+// ToBase64 normalizes a PEM block or raw Base64 ECHConfigList.
+func (e ECHConfig) ToBase64() string {
+	if len(e.Config) > MaxNodeECHConfigBytes {
+		return ""
+	}
+	raw := strings.TrimSpace(e.Config)
 	if strings.Contains(raw, "-----BEGIN") {
-		lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
-		out := make([]string, 0, len(lines))
-		for _, l := range lines {
-			if trimmed := strings.TrimSpace(l); trimmed != "" {
-				out = append(out, trimmed)
-			}
+		return base64.StdEncoding.EncodeToString(decodeECHPEM(raw))
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
 		}
-		return out
+		return r
+	}, raw)
+}
+
+func (e ECHConfig) configBytes() []byte {
+	if len(e.Config) > MaxNodeECHConfigBytes {
+		return nil
+	}
+	if raw := strings.TrimSpace(e.Config); strings.Contains(raw, "-----BEGIN") {
+		return decodeECHPEM(raw)
 	}
 	b64 := e.ToBase64()
-	decoded, err := base64.StdEncoding.DecodeString(b64)
+	raw, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
-		decoded, err = base64.RawStdEncoding.DecodeString(b64)
+		raw, err = base64.RawStdEncoding.DecodeString(b64)
 	}
-	if err != nil || len(decoded) == 0 {
-		return []string{
-			"-----BEGIN ECH CONFIGS-----",
-			b64,
-			"-----END ECH CONFIGS-----",
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+// ToPEMLines emits a canonical PEM block with 64 Base64 characters per line.
+// Empty configuration enables discovery via DNS, so it has no lines.
+func (e ECHConfig) ToPEMLines() []string {
+	raw := e.configBytes()
+	if len(raw) == 0 {
+		return nil
+	}
+	encoded := pem.EncodeToMemory(&pem.Block{Type: echPEMType, Bytes: raw})
+	return strings.Split(strings.TrimSpace(string(encoded)), "\n")
+}
+
+// Charge an upper bound on canonical PEM lines without decoding or
+// allocating. PEM delimiters and padding can only overestimate the cost.
+func (e ECHConfig) pemLineBudget() int {
+	if e.Config == "" {
+		return 0
+	}
+	size := 0
+	for _, r := range e.Config {
+		if !unicode.IsSpace(r) {
+			size++
 		}
 	}
-	encoded := pem.EncodeToMemory(&pem.Block{Type: "ECH CONFIGS", Bytes: decoded})
-	lines := strings.Split(strings.TrimSpace(string(encoded)), "\n")
-	return lines
+	return (size+3+63)/64 + 2
 }
 
 type RealityConfig struct {
@@ -673,9 +700,18 @@ func (dns *SemanticDNS) IsMihomoLiteralDetour(fragment string) bool {
 		!mihomoBuiltinDNSOption(fragment)
 }
 
+const MaxDNSServerBytes = 4096
+
+func ValidMihomoDNSFragment(decoded string) bool {
+	return len(decoded) <= MaxDNSServerBytes && strings.Count(decoded, "&") <= 64
+}
+
 // SplitMihomoDNSFragment separates a literal source name from the remaining
 // options. Both semantic parsing and native rewriting use the same boundaries.
 func (dns *SemanticDNS) SplitMihomoDNSFragment(decoded string) (string, []string) {
+	if !ValidMihomoDNSFragment(decoded) {
+		return "", nil
+	}
 	decoded = strings.TrimSpace(decoded)
 	if dns != nil && dns.IsMihomoLiteralDetour(decoded) {
 		return decoded, nil

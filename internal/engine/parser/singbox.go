@@ -537,6 +537,10 @@ func singboxOutboundToNode(m map[string]any) (ir.ProxyNode, bool) {
 				n.InvalidField = "server_ports"
 				return n, false
 			}
+			if len(items) > ir.MaxNodePortRanges {
+				n.InvalidField = "server_ports"
+				return n, false
+			}
 			parts := make([]string, 0, len(items))
 			for _, item := range items {
 				port, first, valid := singboxPortRange(item)
@@ -628,7 +632,7 @@ func singboxOutboundToNode(m map[string]any) (ir.ProxyNode, bool) {
 		}
 		if e := asMap(t["ech"]); e != nil {
 			if v, _ := flexibleBool(e["enabled"]); v {
-				configs, ok := asStrListLimit(e["config"], 64)
+				configs, ok := asStrListLimit(e["config"], (ir.MaxNodeECHConfigBytes+63)/64+2)
 				if !ok {
 					return n, false
 				}

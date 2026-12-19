@@ -107,7 +107,7 @@ func TestR51WriterLimit(t *testing.T) {
 	if _, err := w.WriteString("5"); err != ErrRenderLimit {
 		t.Fatal(err)
 	}
-	if w.buf.Len() != 4 {
+	if w.Len() != 4 {
 		t.Fatal("budget overflow")
 	}
 	if body, err := w.result(); body != nil || err != ErrRenderLimit {

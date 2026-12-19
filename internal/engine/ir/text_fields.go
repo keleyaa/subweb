@@ -206,7 +206,7 @@ const surgeECHReason = "Surge 6 仅支持可输出 TLS 参数的协议和有效�
 // ValidPortList accepts the comma-separated ports and inclusive ranges used by
 // Hysteria and Mieru. Validate every endpoint before emitting client configs.
 func ValidPortList(value string) bool {
-	if strings.ContainsFunc(value, func(r rune) bool {
+	if strings.Count(value, ",") >= MaxNodePortRanges || strings.ContainsFunc(value, func(r rune) bool {
 		return (r < '0' || r > '9') && r != ',' && r != '-' && r != ' '
 	}) {
 		return false

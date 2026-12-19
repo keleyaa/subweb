@@ -42,13 +42,16 @@ func ParseDNSServerString(raw string) (ir.DNSServer, bool) {
 }
 
 func parseDNSServerString(raw string, source *ir.SemanticDNS, directTags map[string]bool) (ir.DNSServer, bool) {
+	if len(raw) > ir.MaxDNSServerBytes {
+		return ir.DNSServer{}, false
+	}
 	trimmed := strings.TrimSpace(raw)
 	base, encoded, _ := strings.Cut(trimmed, "#")
 	if base == "" || strings.IndexFunc(base, unicode.IsSpace) >= 0 || strings.IndexFunc(base, unicode.IsControl) >= 0 {
 		return ir.DNSServer{}, false
 	}
 	frag, err := url.PathUnescape(encoded)
-	if err != nil || strings.IndexFunc(frag, unicode.IsControl) >= 0 {
+	if err != nil || !ir.ValidMihomoDNSFragment(frag) || strings.IndexFunc(frag, unicode.IsControl) >= 0 {
 		return ir.DNSServer{}, false
 	}
 	// A comma is data in a DoH path/query or a literal proxy name, never

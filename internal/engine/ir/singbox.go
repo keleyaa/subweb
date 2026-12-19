@@ -2,7 +2,6 @@ package ir
 
 import (
 	"encoding/base64"
-	"encoding/pem"
 	"regexp"
 	"strings"
 )
@@ -94,11 +93,13 @@ func (n ProxyNode) SingBoxQUIC() bool {
 }
 
 func (e ECHConfig) validSingBoxConfig() bool {
+	if len(e.Config) > MaxNodeECHConfigBytes {
+		return false
+	}
 	if strings.TrimSpace(e.Config) == "" {
 		return true // DNS discovery
 	}
-	block, rest := pem.Decode([]byte(strings.Join(e.ToPEMLines(), "\n")))
-	return block != nil && block.Type == "ECH CONFIGS" && len(block.Bytes) != 0 && len(rest) == 0
+	return len(e.configBytes()) != 0
 }
 
 // SingBoxOutboundIncompatibility checks effective values after option overrides.

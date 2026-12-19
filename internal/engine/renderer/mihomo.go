@@ -1472,7 +1472,7 @@ func encodeYAMLDocumentContext(ctx context.Context, root *yaml.Node) ([]byte, er
 		}
 		return nil, fmt.Errorf("%w: close yaml encoder: %w", ErrTextField, err)
 	}
-	return buf.buf.Bytes(), nil
+	return buf.result()
 }
 
 func appendYAMLNode(mapping *yaml.Node, key string, val *yaml.Node) {

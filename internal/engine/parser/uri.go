@@ -22,12 +22,35 @@ var errShareAddress = errors.New("invalid proxy address or port")
 var errVMessCertificatePolicy = errors.New("VMess share link uses Xray certificate verification (pcs or vcn) that cannot be converted equivalently")
 
 func tryDecodeBase64String(s string) (string, bool) {
-	s = strings.Join(strings.Fields(s), "")
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	// Most inputs need no normalization. Preserve support for mixed
+	// alphabets and Unicode whitespace without allocating a slice of words.
+	if i := strings.IndexFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '-' || r == '_'
+	}); i >= 0 {
+		var compact strings.Builder
+		compact.Grow(len(s))
+		compact.WriteString(s[:i])
+		for _, r := range s[i:] {
+			switch {
+			case unicode.IsSpace(r):
+				continue
+			case r == '-':
+				r = '+'
+			case r == '_':
+				r = '/'
+			}
+			if r != '=' && (r > unicode.MaxASCII || !strings.ContainsRune(alphabet, r)) {
+				return "", false
+			}
+			compact.WriteByte(byte(r))
+		}
+		s = compact.String()
+	}
+	s = strings.TrimRight(s, "=")
 	if s == "" {
 		return "", false
 	}
-	s = strings.NewReplacer("-", "+", "_", "/").Replace(s)
-	s = strings.TrimRight(s, "=")
 	b, err := base64.RawStdEncoding.DecodeString(s)
 	if err != nil {
 		return "", false
@@ -283,7 +306,12 @@ func parseURIQueryContext(ctx context.Context, raw string, allowSemicolon bool) 
 	return q, nil
 }
 
+const maxEncodedShareURI = 128 << 10
+
 func parseSS(raw string) (ir.ProxyNode, error) {
+	if len(raw) > maxEncodedShareURI {
+		return ir.ProxyNode{}, errNodeFields
+	}
 	rest := raw[len("ss://"):]
 	name := ""
 	if i := strings.Index(rest, "#"); i >= 0 {
@@ -394,6 +422,9 @@ func parseSS(raw string) (ir.ProxyNode, error) {
 }
 
 func parseSSR(raw string) (ir.ProxyNode, error) {
+	if len(raw) > maxEncodedShareURI {
+		return ir.ProxyNode{}, errNodeFields
+	}
 	d, ok := tryDecodeBase64String(raw[len("ssr://"):])
 	if !ok {
 		return ir.ProxyNode{}, fmt.Errorf("invalid ssr link")
