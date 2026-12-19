@@ -224,7 +224,8 @@ func parseClashPayloadItems(ctx context.Context, body []byte) ([]string, error) 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	body = bytes.TrimPrefix(body, []byte("\uFEFF"))
+	// Use the same input for the precheck, YAML decoder and text fallback.
+	body = yamlcheck.TrimStreamBOMs(body)
 	if err := precheckClashPayload(ctx, body); err != nil {
 		return nil, err
 	}

@@ -17,6 +17,16 @@ var errYAMLStructure = errors.New("YAML structure too complex")
 // line-leading BOM. Its message and underlying structure error are preserved.
 var ErrLineBOMStructure = errors.Join(errYAMLStructure)
 
+const utf8BOM = "\uFEFF"
+
+// TrimStreamBOMs removes consecutive UTF-8 BOMs at the start of a stream.
+func TrimStreamBOMs(data []byte) []byte {
+	for bytes.HasPrefix(data, []byte(utf8BOM)) {
+		data = data[len(utf8BOM):]
+	}
+	return data
+}
+
 // yaml.v3 also treats NEL, LS and PS as line breaks.
 func yamlLineBreak(r rune) bool {
 	return r == '\n' || r == '\r' || r == '\u0085' || r == '\u2028' || r == '\u2029'
@@ -25,14 +35,16 @@ func yamlLineBreak(r rune) bool {
 // Count dense forms before yaml.v3 allocates nodes. This is not a syntax
 // validator. The AST still determines exact node, depth and alias counts.
 func Precheck(ctx context.Context, data []byte, limits PrecheckLimits) error {
-	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
+	// Count structure after stream-leading BOMs. Interior lines still reach
+	// the scanner unchanged so their indentation and comments stay aligned.
+	data = TrimStreamBOMs(data)
 	b := yamlBudget{limits: limits}
 	lineBOM := false
 	checkLine := func(line []byte) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		lineBOM = lineBOM || bytes.HasPrefix(line, []byte("\uFEFF"))
+		lineBOM = lineBOM || bytes.HasPrefix(line, []byte(utf8BOM))
 		err := b.line(ctx, line)
 		if err == errYAMLStructure && lineBOM {
 			return ErrLineBOMStructure
