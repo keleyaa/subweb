@@ -81,15 +81,3 @@ func (b *Budget) Compile(ctx context.Context, pattern string) (*regexp2.Regexp, 
 	}
 	return re, err
 }
-
-// ChargeCompile reserves a compilation in callers with dialect-specific handling.
-func (b *Budget) ChargeCompile(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if b.compilations >= 2048 || b.used >= total {
-		return ErrLimit
-	}
-	b.compilations++
-	return nil
-}

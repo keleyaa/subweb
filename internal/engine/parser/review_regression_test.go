@@ -54,7 +54,7 @@ func TestNativeDirectDNSUsesMainPoolIdentity(t *testing.T) {
 		pool[2].Type != "tcp" || pool[3].ClientSubnet == pool[4].ClientSubnet {
 		t.Errorf("unexpected unique direct pool: %+v", pool)
 	}
-	if raw := asStrList(profile.DNS.RawMihomoDNS["direct-nameserver"]); len(raw) != 7 {
+	if raw, ok := asStrListLimit(profile.DNS.RawMihomoDNS["direct-nameserver"], maxDNSServers); !ok || len(raw) != 7 {
 		t.Errorf("native pool changed: %v", raw)
 	}
 	oversize := "dns:\n  direct-nameserver: [" + strings.Repeat("192.0.2.60, ", maxDNSServers) + "192.0.2.60]\n"

@@ -387,6 +387,7 @@ func TextNodeFieldIncompatibility(target Target, n ProxyNode) string {
 		case ProtoMieru:
 			quoted("用户名", n.Username)
 			quoted("密码", n.Password)
+			raw("Mieru 握手模式", n.MieruHandshakeMode)
 			raw("Mieru 流量模式", n.MieruTrafficPattern)
 		}
 		switch n.Protocol {

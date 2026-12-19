@@ -33,19 +33,17 @@ func nodeFieldLimit(key string) int {
 }
 
 // Count scalar comma lists before constructing a potentially huge slice.
+func commaListNodeField(key string) bool {
+	switch strings.ToLower(key) {
+	case "ports", "mport", "port-range", "server_ports", "certificate_public_key_sha256", "alpn",
+		"host", "allowed-ips", "allowed_ips", "local-address", "local_address", "address", "ip":
+		return true
+	}
+	return false
+}
+
 func checkNodeScalar(key, value string) error {
-	key = strings.ToLower(key)
-	limit := nodeFieldLimit(key)
-	if key == "ports" || key == "mport" || key == "port-range" || key == "server_ports" {
-		if strings.Count(value, ",") >= limit {
-			return errNodeFields
-		}
-		return nil
-	}
-	if key != "certificate_public_key_sha256" && key != "alpn" && key != "host" && key != "allowed-ips" && key != "allowed_ips" && key != "local-address" && key != "local_address" && key != "address" && key != "ip" {
-		return nil
-	}
-	if limit > 0 && strings.Count(value, ",") >= limit {
+	if limit := nodeFieldLimit(key); limit > 0 && commaListNodeField(key) && strings.Count(value, ",") >= limit {
 		return errNodeFields
 	}
 	return nil
@@ -69,11 +67,7 @@ func (w *yamlFieldWork) charge(ctx context.Context, throughAlias bool) error {
 	return ctx.Err()
 }
 
-func checkYAMLNodeFields(ctx context.Context, root *yaml.Node) error {
-	return checkYAMLNodeFieldsWithWork(ctx, root, &yamlFieldWork{stack: make(map[*yaml.Node]bool)})
-}
-
-func checkYAMLNodeFieldsWithWork(ctx context.Context, root *yaml.Node, work *yamlFieldWork) error {
+func checkYAMLProxyFields(ctx context.Context, node *yaml.Node, work *yamlFieldWork, throughAlias bool) error {
 	var walk func(*yaml.Node, string, int, *yamlExtraWork, bool) error
 	walk = func(n *yaml.Node, key string, depth int, extra *yamlExtraWork, throughAlias bool) error {
 		if err := work.charge(ctx, throughAlias); err != nil {
@@ -117,7 +111,7 @@ func checkYAMLNodeFieldsWithWork(ctx context.Context, root *yaml.Node, work *yam
 				return errNodeFields
 			}
 			for i := 0; i+1 < len(n.Content); i += 2 {
-				k, err := yamlcheckKey(n.Content[i])
+				k, err := yamlcheck.ScalarKey(n.Content[i])
 				if err != nil {
 					return err
 				}
@@ -148,126 +142,80 @@ func checkYAMLNodeFieldsWithWork(ctx context.Context, root *yaml.Node, work *yam
 		return nil
 	}
 
-	var scanRoot func(*yaml.Node, int, bool) error
-	scanRoot = func(m *yaml.Node, depth int, throughAlias bool) error {
-		if depth > maxYAMLDepth || work.stack[m] {
-			return yamlcheck.ErrComplexity
-		}
-		if err := work.charge(ctx, throughAlias); err != nil {
-			return err
-		}
-		if m == nil {
-			return nil
-		}
-		work.stack[m] = true
-		defer delete(work.stack, m)
-		if m.Kind == yaml.AliasNode {
-			return scanRoot(m.Alias, depth+1, true)
-		}
-		if m.Kind == yaml.SequenceNode {
-			for _, c := range m.Content {
-				if err := scanRoot(c, depth+1, throughAlias); err != nil {
-					return err
-				}
-			}
-		}
-		if m.Kind != yaml.MappingNode {
-			return nil
-		}
-		for i := 0; i+1 < len(m.Content); i += 2 {
-			key, err := yamlcheckKey(m.Content[i])
-			if err != nil {
-				return err
-			}
-			if key == "proxies" {
-				if err := walk(m.Content[i+1], "", depth+1, nil, throughAlias); err != nil {
-					return err
-				}
-			}
-			if key == "<<" {
-				if err := scanRoot(m.Content[i+1], depth+1, throughAlias); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	return scanRoot(rootMap(root), 0, false)
+	return walk(node, "", 0, nil, throughAlias)
 }
 
-func yamlcheckKey(n *yaml.Node) (string, error) {
-	if n.Kind == yaml.AliasNode {
-		n = n.Alias
+// Follow YAML merge precedence to find the effective proxies sequence.
+// Explicit keys win. In a merge sequence the first map providing the key wins.
+func yamlProxySequence(ctx context.Context, n *yaml.Node, work *yamlFieldWork, depth int, throughAlias, allowSequence bool) (*yaml.Node, bool, error) {
+	if err := work.charge(ctx, throughAlias); err != nil {
+		return nil, false, err
 	}
-	if n == nil || n.Kind != yaml.ScalarNode {
-		return "", errNodeFields
+	if n == nil || depth > maxYAMLDepth || work.stack[n] {
+		return nil, false, yamlcheck.ErrComplexity
 	}
-	return n.Value, nil
-}
-
-func filterYAMLNodeFields(ctx context.Context, root *yaml.Node) ([]string, error) {
-	var rejected []string
-	work := &yamlFieldWork{stack: make(map[*yaml.Node]bool)}
-	var walk func(*yaml.Node, int, bool) error
-	walk = func(n *yaml.Node, depth int, throughAlias bool) error {
-		if err := work.charge(ctx, throughAlias); err != nil {
-			return err
+	work.stack[n] = true
+	defer delete(work.stack, n)
+	switch n.Kind {
+	case yaml.AliasNode:
+		return yamlProxySequence(ctx, n.Alias, work, depth+1, true, allowSequence)
+	case yaml.SequenceNode:
+		if !allowSequence {
+			return nil, false, yamlcheck.ErrValue
 		}
-		if n == nil || depth > maxYAMLDepth || work.stack[n] {
-			return yamlcheck.ErrComplexity
-		}
-		work.stack[n] = true
-		defer delete(work.stack, n)
-		if n.Kind == yaml.DocumentNode || n.Kind == yaml.SequenceNode {
-			for _, c := range n.Content {
-				if err := walk(c, depth+1, throughAlias); err != nil {
-					return err
-				}
+		for _, child := range n.Content {
+			seq, aliased, err := yamlProxySequence(ctx, child, work, depth+1, throughAlias, false)
+			if err != nil || seq != nil {
+				return seq, aliased, err
 			}
-			return nil
 		}
-		if n.Kind == yaml.AliasNode {
-			return walk(n.Alias, depth+1, true)
-		}
-		if n.Kind != yaml.MappingNode {
-			return nil
-		}
+	case yaml.MappingNode:
+		var merge *yaml.Node
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			key, err := yamlcheckKey(n.Content[i])
+			if err := work.charge(ctx, throughAlias); err != nil {
+				return nil, false, err
+			}
+			key, err := yamlcheck.ScalarKey(n.Content[i])
 			if err != nil {
-				return err
+				return nil, false, err
 			}
-			if key == "<<" {
-				if err := walk(n.Content[i+1], depth+1, throughAlias); err != nil {
-					return err
+			value := n.Content[i+1]
+			switch {
+			case key == "proxies":
+				if value.Kind == yaml.AliasNode {
+					return value.Alias, true, nil
 				}
-			}
-			if key != "proxies" {
-				continue
-			}
-			seq := n.Content[i+1]
-			if seq.Kind == yaml.AliasNode {
-				seq = seq.Alias
-			}
-			if seq == nil || seq.Kind != yaml.SequenceNode {
-				continue
-			}
-			for j, c := range seq.Content {
-				wrapper := &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
-					{Kind: yaml.ScalarNode, Tag: "!!str", Value: "proxies"},
-					{Kind: yaml.SequenceNode, Content: []*yaml.Node{c}},
-				}}
-				if err := checkYAMLNodeFieldsWithWork(ctx, wrapper, work); err != nil {
-					if !errors.Is(err, errNodeFields) {
-						return err
-					}
-					rejected = append(rejected, "")
-					seq.Content[j] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}
-				}
+				return value, throughAlias, nil
+			case key == "<<" && n.Content[i].ShortTag() == "!!merge":
+				merge = value
 			}
 		}
-		return nil
+		if merge != nil {
+			return yamlProxySequence(ctx, merge, work, depth+1, throughAlias, true)
+		}
 	}
-	err := walk(root, 0, false)
-	return rejected, err
+	return nil, false, nil
+}
+
+// Record positions without modifying the AST, which can also be reached
+// through other keys. The decoded map supplies names with merges resolved.
+func filterYAMLNodeFields(ctx context.Context, root *yaml.Node) (map[int]bool, error) {
+	var rejected map[int]bool
+	work := &yamlFieldWork{stack: make(map[*yaml.Node]bool)}
+	seq, throughAlias, err := yamlProxySequence(ctx, rootMap(root), work, 0, false, false)
+	if err != nil || seq == nil || seq.Kind != yaml.SequenceNode {
+		return nil, err
+	}
+	for i, node := range seq.Content {
+		if err := checkYAMLProxyFields(ctx, node, work, throughAlias); err != nil {
+			if !errors.Is(err, errNodeFields) {
+				return nil, err
+			}
+			if rejected == nil {
+				rejected = make(map[int]bool)
+			}
+			rejected[i] = true
+		}
+	}
+	return rejected, nil
 }

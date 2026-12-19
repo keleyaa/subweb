@@ -809,7 +809,16 @@ func validNames(plan ir.CompiledPlan, okFn func(ir.ProxyNode) bool) map[string]b
 var privateLANIPv6CIDRs = []string{"fc00::/7", "fe80::/10", "::1/128"}
 var privateLANIPv4CIDRs = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "100.64.0.0/10"}
 
+func remoteSetsByTag(sets []ir.RemoteRuleSet) map[string][]ir.RemoteRuleSet {
+	index := make(map[string][]ir.RemoteRuleSet, len(sets))
+	for _, set := range sets {
+		index[set.Tag] = append(index[set.Tag], set)
+	}
+	return index
+}
+
 func surgeRules(plan ir.CompiledPlan, ruleSetURL func(ir.RemoteRuleSet) string) iter.Seq[string] {
+	sets := remoteSetsByTag(plan.RemoteRuleSets)
 	return func(yield func(string) bool) {
 		for _, r := range plan.Rules {
 			tgt := policyTarget(r.Target, plan.Target)
@@ -820,13 +829,9 @@ func surgeRules(plan ir.CompiledPlan, ruleSetURL func(ir.RemoteRuleSet) string) 
 					return
 				}
 			case "RULE-SET":
-				for _, rs := range plan.RemoteRuleSets {
-					if rs.Tag == r.Payload {
-						if u := ruleSetURL(rs); u != "" {
-							if !yield("RULE-SET," + u + "," + tgt) {
-								return
-							}
-						}
+				for _, rs := range sets[r.Payload] {
+					if u := ruleSetURL(rs); u != "" && !yield("RULE-SET,"+u+","+tgt) {
+						return
 					}
 				}
 			case "GEOIP":
@@ -1175,16 +1180,20 @@ func renderLoonContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conver
 		return nil
 	})
 	sb.WriteString("\n\n[Remote Rule]\n")
+	sets := remoteSetsByTag(plan.RemoteRuleSets)
 	for _, r := range plan.Rules {
+		if sb.err != nil {
+			return nil, sb.err
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if strings.EqualFold(r.Type, "RULE-SET") {
-			for _, rs := range plan.RemoteRuleSets {
+			for _, rs := range sets[r.Payload] {
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
-				if rs.Tag == r.Payload && rs.SurgeURL != "" {
+				if rs.SurgeURL != "" {
 					sb.WriteString(rs.SurgeURL + ", policy=" + policyTarget(r.Target, plan.Target) + ", tag=" + cleanName(rs.Tag) + ", enabled=true\n")
 				}
 			}
@@ -1368,6 +1377,7 @@ func renderQuanXContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conve
 			sb.WriteString("\n[filter_local]\n")
 			localStart = sb.Len()
 		}
+		sets := remoteSetsByTag(plan.RemoteRuleSets)
 		for _, r := range plan.Rules {
 			if sb.check(0) != nil {
 				return sb.result()
@@ -1387,11 +1397,11 @@ func renderQuanXContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conve
 			t := strings.ToUpper(r.Type)
 			switch t {
 			case "RULE-SET":
-				for _, rs := range plan.RemoteRuleSets {
+				for _, rs := range sets[r.Payload] {
 					if err := ctx.Err(); err != nil {
 						return nil, err
 					}
-					if rs.Tag == r.Payload && rs.SurgeURL != "" {
+					if rs.SurgeURL != "" {
 						sb.WriteString(rs.SurgeURL + ", tag=" + cleanName(rs.Tag) + ", force-policy=" + tgt + ", enabled=true\n")
 					}
 				}

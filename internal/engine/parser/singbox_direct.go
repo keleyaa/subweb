@@ -131,7 +131,7 @@ func parseDirectOptions(sb *ir.SingBoxDialerOptions, m map[string]any) {
 	// Mirrors the incompatible binding combinations in dialer.NewDefault.
 	if sb.Options["bind_interface"] != nil || sb.Options["inet4_bind_address"] != nil || sb.Options["inet6_bind_address"] != nil || sb.Options["tcp_fast_open"] == true {
 		delay, _ := ir.ParseSingBoxDuration(scalarText(sb.Options["fallback_delay"]))
-		if sb.Options["network_strategy"] != nil || len(asStrList(sb.Options["network_type"])) > 0 && len(asStrList(sb.Options["fallback_network_type"])) == 0 && delay == 0 {
+		if sb.Options["network_strategy"] != nil || hasStrList(sb.Options["network_type"]) && !hasStrList(sb.Options["fallback_network_type"]) && delay == 0 {
 			sb.Invalid = "sing-box 直连出站的网络选择与绑定或 TCP Fast Open 冲突"
 		}
 	}
@@ -156,6 +156,9 @@ func validInterfaceTypes(v any) bool {
 	values, ok := v.([]any)
 	if !ok {
 		values = []any{v}
+	}
+	if len(values) > 16 {
+		return false
 	}
 	for _, item := range values {
 		switch item {

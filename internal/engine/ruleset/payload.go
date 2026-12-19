@@ -6,10 +6,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"iter"
 	"net/http"
 	"regexp"
-	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -25,9 +23,10 @@ var clashPayloadKey = regexp.MustCompile(`(?m)^\s*\{?\s*["']?payload["']?\s*:`)
 type payloadKey struct{ kind, src string }
 
 type rulePayloads struct {
-	lastUse      map[payloadKey]int
-	decoded      map[payloadKey][]string
-	items, bytes int
+	lastUse                                            map[payloadKey]int
+	decoded                                            map[payloadKey][]string
+	items, bytes                                       int
+	scanLines, scanBytes, evaluationBytes, uniqueItems int
 }
 
 func newRulePayloads(rulesets []iniRuleset) *rulePayloads {
@@ -51,46 +50,57 @@ func (p *rulePayloads) apply(ctx context.Context, i int, rs iniRuleset, body []b
 		return nil
 	}
 
-	var items iter.Seq[string]
-	if rs.kind == "list" {
-		items = ruleLines(body)
-	} else {
-		if !cached {
-			var err error
-			decoded, err = parseClashPayloadItems(ctx, body)
-			if err != nil {
-				return err
-			}
-			if len(decoded) > maxTotalRuleItems-p.items {
-				return ruleItemLimit(maxTotalRuleItems)
-			}
+	if !cached {
+		if err := checkRuleScan(ctx, body, p); err != nil {
+			return err
 		}
-		items = slices.Values(decoded)
+		var err error
+		if rs.kind == "list" {
+			err = ruleLines(ctx, body, true, func(line string) error {
+				if len(decoded) >= maxRuleListItems {
+					return ruleItemLimit(maxRuleListItems)
+				}
+				decoded = append(decoded, line)
+				return nil
+			})
+		} else {
+			decoded, err = parseClashPayloadItems(ctx, body)
+		}
+		if err != nil {
+			return err
+		}
+		if !last {
+			// The map entry also represents a validated empty list.
+			p.decoded[key] = decoded
+		}
 	}
-	count := 0
-	for item := range items {
+	if !cached {
+		p.uniqueItems += len(decoded)
+		if p.uniqueItems > maxTotalRuleItems {
+			return ruleItemLimit(maxTotalRuleItems)
+		}
+	}
+	// Budget replays separately from the existing unique decode allowance.
+	p.items += len(decoded)
+	if p.items > 2*maxTotalRuleItems {
+		return Error{http.StatusBadRequest, "config_invalid", "远程规则集评估条目超过上限"}
+	}
+	for _, item := range decoded {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if rs.kind == "list" && (strings.HasPrefix(item, ";") || strings.HasPrefix(item, "//")) {
-			continue
-		}
+		// The retained decode budget tracks unique expanded bytes. Replays
+		// separately pay for every evaluated entry and its effective text.
 		if !cached {
-			count++
-			p.items++
 			p.bytes += len(item)
-			if count > maxRuleListItems {
-				return ruleItemLimit(maxRuleListItems)
-			}
-			if p.items > maxTotalRuleItems {
-				return ruleItemLimit(maxTotalRuleItems)
-			}
 			if p.bytes > maxRuleBodyBytes {
 				return Error{http.StatusBadRequest, "config_invalid", "远程规则集展开内容合计超过 32 MiB 上限"}
 			}
 		}
-		// Charge the full decoded scalar before trimming. YAML aliases can
-		// repeat padding as well as the effective rule text.
+		p.evaluationBytes += len(item)
+		if p.evaluationBytes > 2*maxRuleBodyBytes {
+			return Error{http.StatusBadRequest, "config_invalid", "远程规则集评估内容合计超过 64 MiB 上限"}
+		}
 		if rs.kind != "list" {
 			item = strings.Trim(strings.TrimSpace(item), `"'`)
 		}
@@ -99,10 +109,6 @@ func (p *rulePayloads) apply(ctx context.Context, i int, rs iniRuleset, body []b
 				return err
 			}
 		}
-	}
-	if !cached && !last {
-		// A nil entry records an already-counted streaming text list.
-		p.decoded[key] = decoded
 	}
 	return ctx.Err()
 }
@@ -129,19 +135,44 @@ func precheckClashPayload(ctx context.Context, body []byte) error {
 	return nil
 }
 
-// Stream plain text without copying an entire body to remove CRs.
-func ruleLines(body []byte) iter.Seq[string] {
-	return func(yield func(string) bool) {
-		for raw := range bytes.SplitSeq(body, []byte{'\n'}) {
-			line := trimRuleLine(strings.ReplaceAll(string(bytes.TrimSuffix(raw, []byte{'\r'})), "\r", ""))
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			if !yield(line) {
-				return
-			}
+// Charge every line, including comments and empty entries, before decoding.
+func checkRuleScan(ctx context.Context, body []byte, budget *rulePayloads) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	lines := bytes.Count(body, []byte{'\n'})
+	if len(body) > 0 && body[len(body)-1] != '\n' {
+		lines++
+	}
+	if lines > 4*maxRuleListItems {
+		return ruleItemLimit(maxRuleListItems)
+	}
+	if budget != nil {
+		budget.scanLines += lines
+		budget.scanBytes += len(body)
+		if budget.scanLines > 4*maxTotalRuleItems || budget.scanBytes > 2*maxRuleBodyBytes {
+			return ruleItemLimit(maxTotalRuleItems)
 		}
 	}
+	return ctx.Err()
+}
+
+func ruleLines(ctx context.Context, body []byte, skipComments bool, add func(string) error) error {
+	for raw := range bytes.SplitSeq(body, []byte{'\n'}) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		raw = bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(raw), []byte("\uFEFF")))
+		if len(raw) == 0 || raw[0] == '#' ||
+			skipComments && (raw[0] == ';' || bytes.HasPrefix(raw, []byte("//"))) {
+			continue
+		}
+		line := trimRuleLine(strings.ReplaceAll(string(raw), "\r", ""))
+		if err := add(line); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
 }
 
 type rulesetReader struct {
@@ -241,6 +272,9 @@ func parseClashPayloadItems(ctx context.Context, body []byte) ([]string, error) 
 			case "!!binary":
 				v, err := yamlcheck.Decode(ctx, item, yamlcheck.Limits{MaxExpandedBytes: max(size, 1)})
 				if err != nil {
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
 					return nil, invalid
 				}
 				text = v.(string)
@@ -252,21 +286,24 @@ func parseClashPayloadItems(ctx context.Context, body []byte) ([]string, error) 
 	if clashPayloadKey.Match(body) || bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
 		return nil, invalid
 	}
+	if err := checkRuleScan(ctx, body, nil); err != nil {
+		return nil, err
+	}
 	var out []string
-	for line := range ruleLines(body) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	err = ruleLines(ctx, body, false, func(line string) error {
 		if strings.HasPrefix(line, "payload:") {
-			continue
+			return nil
 		}
-		line = strings.TrimPrefix(line, "-")
-		if line != "" {
+		if line = strings.TrimPrefix(line, "-"); line != "" {
 			if len(out) >= maxRuleListItems {
-				return nil, ruleItemLimit(maxRuleListItems)
+				return ruleItemLimit(maxRuleListItems)
 			}
 			out = append(out, line)
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

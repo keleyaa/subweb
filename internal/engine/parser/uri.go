@@ -613,7 +613,11 @@ func parseVMess(ctx context.Context, raw string) (ir.ProxyNode, error) {
 				return ir.ProxyNode{}, fmt.Errorf("invalid vmess insecure option")
 			}
 		}
-		n.TLS.ALPN = asStrList(m["alpn"])
+		alpn, ok := asStrListLimit(m["alpn"], ir.MaxNodeALPN)
+		if !ok {
+			return n, errNodeFields
+		}
+		n.TLS.ALPN = alpn
 		if n.TLS.SNI == "" {
 			firstHost, _, _ := strings.Cut(n.Transport.Host, ",")
 			n.TLS.SNI = strings.TrimSpace(firstHost)
@@ -622,7 +626,7 @@ func parseVMess(ctx context.Context, raw string) (ir.ProxyNode, error) {
 	return n, nil
 }
 
-func applyTLSQuery(n *ir.ProxyNode, q url.Values) {
+func applyTLSQuery(n *ir.ProxyNode, q url.Values) error {
 	sec := strings.ToLower(q.Get("security"))
 	if n.Protocol.RequiresTLS() || sec == "tls" || q.Get("tls") == "1" {
 		n.TLS.Enabled = true
@@ -630,7 +634,11 @@ func applyTLSQuery(n *ir.ProxyNode, q url.Values) {
 	n.TLS.SNI = firstNonEmpty(q.Get("sni"), q.Get("peer"), q.Get("serverName"))
 	n.TLS.ClientFingerprint = q.Get("fp")
 	if a := q.Get("alpn"); a != "" {
-		n.TLS.ALPN = asStrList(a)
+		alpn, ok := asStrListLimit(a, ir.MaxNodeALPN)
+		if !ok {
+			return errNodeFields
+		}
+		n.TLS.ALPN = alpn
 	}
 	if v := firstNonEmpty(q.Get("allowInsecure"), q.Get("allow_insecure"), q.Get("insecure"), q.Get("skip-cert-verify")); v != "" {
 		n.TLS.SkipCertVerify = v == "1" || strings.EqualFold(v, "true")
@@ -656,6 +664,7 @@ func applyTLSQuery(n *ir.ProxyNode, q url.Values) {
 		n.TLS.ECH.Enabled = true
 		n.TLS.ECH.QueryServerName = e
 	}
+	return nil
 }
 
 func firstNonEmpty(vs ...string) string {
@@ -747,14 +756,18 @@ func parseGenericURIContext(ctx context.Context, scheme, raw string) (ir.ProxyNo
 		if err := applyTransportQuery(ctx, &n, q); err != nil {
 			return n, err
 		}
-		applyTLSQuery(&n, q)
+		if err := applyTLSQuery(&n, q); err != nil {
+			return n, err
+		}
 	case "vmess":
 		n.Protocol, n.UUID, n.Cipher = ir.ProtoVMess, user, firstNonEmpty(q.Get("encryption"), "auto")
 		n.PacketEncoding = q.Get("packetEncoding")
 		if err := applyTransportQuery(ctx, &n, q); err != nil {
 			return n, err
 		}
-		applyTLSQuery(&n, q)
+		if err := applyTLSQuery(&n, q); err != nil {
+			return n, err
+		}
 	case "trojan":
 		n.Protocol = ir.ProtoTrojan
 		n.Password = user
@@ -764,14 +777,18 @@ func parseGenericURIContext(ctx context.Context, scheme, raw string) (ir.ProxyNo
 		if err := applyTransportQuery(ctx, &n, q); err != nil {
 			return n, err
 		}
-		applyTLSQuery(&n, q)
+		if err := applyTLSQuery(&n, q); err != nil {
+			return n, err
+		}
 	case "anytls":
 		n.Protocol = ir.ProtoAnyTLS
 		n.Password = user
 		if hasPass {
 			n.Password = user + ":" + pass
 		}
-		applyTLSQuery(&n, q)
+		if err := applyTLSQuery(&n, q); err != nil {
+			return n, err
+		}
 	case "hysteria2", "hy2":
 		n.Protocol = ir.ProtoHysteria2
 		n.Password = user
@@ -786,7 +803,9 @@ func parseGenericURIContext(ctx context.Context, scheme, raw string) (ir.ProxyNo
 		}
 		n.Obfs = q.Get("obfs")
 		n.ObfsPassword = q.Get("obfs-password")
-		applyTLSQuery(&n, q)
+		if err := applyTLSQuery(&n, q); err != nil {
+			return n, err
+		}
 	case "hysteria", "hy":
 		n.Protocol = ir.ProtoHysteria
 		n.Transport.Network = strings.ToLower(strings.TrimSpace(q.Get("protocol")))
@@ -800,13 +819,17 @@ func parseGenericURIContext(ctx context.Context, scheme, raw string) (ir.ProxyNo
 			return ir.ProxyNode{}, fmt.Errorf("invalid Hysteria %s bandwidth", err)
 		}
 		n.Ports = q.Get("mport")
-		applyTLSQuery(&n, q)
+		if err := applyTLSQuery(&n, q); err != nil {
+			return n, err
+		}
 	case "tuic":
 		n.Protocol, n.UUID, n.Password = ir.ProtoTUIC, user, pass
 		n.Token = q.Get("token")
 		n.CongestionControl = q.Get("congestion_control")
 		n.UDPRelayMode = q.Get("udp_relay_mode")
-		applyTLSQuery(&n, q)
+		if err := applyTLSQuery(&n, q); err != nil {
+			return n, err
+		}
 	case "socks", "socks5":
 		n.Protocol, n.Username, n.Password = ir.ProtoSOCKS5, user, pass
 		if !hasPass && user != "" {
@@ -822,7 +845,9 @@ func parseGenericURIContext(ctx context.Context, scheme, raw string) (ir.ProxyNo
 			if strings.EqualFold(q.Get("security"), "reality") {
 				return ir.ProxyNode{}, fmt.Errorf("HTTPS proxy links do not support Reality")
 			}
-			applyTLSQuery(&n, q)
+			if err := applyTLSQuery(&n, q); err != nil {
+				return n, err
+			}
 			n.TLS.Enabled = true
 		}
 	}

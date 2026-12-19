@@ -11,6 +11,40 @@ import (
 	"github.com/keleyaa/subweb/internal/engine/ir"
 )
 
+type dnsSourceOutbound struct {
+	name                         string
+	ambiguous, missingSourceName bool
+}
+
+// Index source identity before resolving individual DNS detours. The
+// missing-name flag is retained for Mihomo's conservative ambiguity check.
+func indexDNSOutbounds(ctx context.Context, plan ir.CompiledPlan, valid map[string]bool) (map[string]dnsSourceOutbound, error) {
+	out := make(map[string]dnsSourceOutbound, len(plan.Nodes))
+	for i := range plan.Nodes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		n := &plan.Nodes[i]
+		if (plan.DNS.SourceIndex != 0 && n.SourceIndex != plan.DNS.SourceIndex) ||
+			(valid != nil && !valid[n.Name]) {
+			continue
+		}
+		source := n.SourceName
+		if source == "" {
+			source = n.Name
+		}
+		entry := out[source]
+		if n.SourceName == "" && plan.DNS.SourceIndex != 0 {
+			entry.missingSourceName = true
+		} else {
+			entry.ambiguous = entry.ambiguous || entry.name != ""
+			entry.name = n.Name
+		}
+		out[source] = entry
+	}
+	return out, nil
+}
+
 // Mihomo decodes a fragment before splitting its options on & and =.
 func mihomoDetourEncodable(tag string) bool {
 	return !strings.ContainsAny(tag, "&=")
@@ -19,6 +53,14 @@ func mihomoDetourEncodable(tag string) bool {
 // mihomoDNSOutbound resolves an original source node after filtering and renaming.
 // Unknown raw Mihomo names may be interface names, which Mihomo also accepts.
 func mihomoDNSOutbound(plan ir.CompiledPlan, name string, nodeRequired bool) (string, error) {
+	index, err := indexDNSOutbounds(context.Background(), plan, nil)
+	if err != nil {
+		return "", err
+	}
+	return resolveMihomoDNSOutbound(plan, index, name, nodeRequired)
+}
+
+func resolveMihomoDNSOutbound(plan ir.CompiledPlan, index map[string]dnsSourceOutbound, name string, nodeRequired bool) (string, error) {
 	if control, ok := plan.DNS.DNSDialers[name]; ok {
 		if control.Name == "" {
 			return "", ErrDNSDetour
@@ -35,27 +77,12 @@ func mihomoDNSOutbound(plan ir.CompiledPlan, name string, nodeRequired bool) (st
 	if initialCount > 1 || plan.DNS.SourceGroupNames[name] {
 		return "", ErrDNSDetour
 	}
-	var resolved string
-	for _, n := range plan.Nodes {
-		if plan.DNS.SourceIndex != 0 && n.SourceIndex != plan.DNS.SourceIndex {
-			continue
-		}
-		sourceName := n.SourceName
-		if plan.DNS.SourceIndex == 0 && sourceName == "" {
-			sourceName = n.Name
-		}
-		if sourceName == name {
-			if resolved != "" {
-				return "", fmt.Errorf("DNS outbound %q is ambiguous in its source", name)
-			}
-			resolved = n.Name
-		}
-		if plan.DNS.SourceIndex != 0 && n.SourceName == "" && n.Name == name {
-			return "", fmt.Errorf("DNS outbound %q is ambiguous in its source", name)
-		}
+	entry := index[name]
+	if entry.ambiguous || entry.missingSourceName {
+		return "", fmt.Errorf("DNS outbound %q is ambiguous in its source", name)
 	}
-	if resolved != "" {
-		return resolved, nil
+	if entry.name != "" {
+		return entry.name, nil
 	}
 	if nodeRequired || initialCount == 1 {
 		return "", ErrDNSDetour
@@ -66,8 +93,19 @@ func mihomoDNSOutbound(plan ir.CompiledPlan, name string, nodeRequired bool) (st
 // rewriteMihomoDNSReferences preserves native DNS options while updating
 // proxy references in DNS server values. Non-reference options stay untouched.
 func rewriteMihomoDNSReferences(plan ir.CompiledPlan, dns map[string]any) error {
+	index, err := indexDNSOutbounds(context.Background(), plan, nil)
+	if err != nil {
+		return err
+	}
+	return rewriteMihomoDNSReferencesContext(context.Background(), plan, dns, index)
+}
+
+func rewriteMihomoDNSReferencesContext(ctx context.Context, plan ir.CompiledPlan, dns map[string]any, index map[string]dnsSourceOutbound) error {
 	var rewrite func(any) (any, error)
 	rewrite = func(value any) (any, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		switch v := value.(type) {
 		case string:
 			base, fragment, ok := strings.Cut(v, "#")
@@ -82,9 +120,12 @@ func rewriteMihomoDNSReferences(plan ir.CompiledPlan, dns map[string]any) error 
 			if !ok {
 				return v, nil
 			}
+			if len(v) > ir.MaxDNSServerBytes {
+				return nil, ErrDNSIncompatible
+			}
 			decoded, err := url.PathUnescape(fragment)
-			if err != nil {
-				return nil, fmt.Errorf("invalid DNS server fragment: %w", err)
+			if err != nil || !ir.ValidMihomoDNSFragment(decoded) {
+				return nil, fmt.Errorf("%w: invalid DNS server fragment", ErrDNSIncompatible)
 			}
 			// A literal detour with option separators cannot be represented
 			// by Mihomo. Preserve its sibling options in their original order.
@@ -102,7 +143,7 @@ func rewriteMihomoDNSReferences(plan ir.CompiledPlan, dns map[string]any) error 
 					parts[i] = "DIRECT"
 					break
 				}
-				name, err := mihomoDNSOutbound(plan, part, false)
+				name, err := resolveMihomoDNSOutbound(plan, index, part, false)
 				if err != nil {
 					return nil, err
 				}
@@ -180,9 +221,20 @@ func refuseSystemDetour(d ir.SemanticDNS, s ir.DNSServer) bool {
 }
 
 func collectMihomoDNSListWithDetours(plan ir.CompiledPlan, target ir.Target, servers []ir.DNSServer) ([]string, error) {
+	index, err := indexDNSOutbounds(context.Background(), plan, nil)
+	if err != nil {
+		return nil, err
+	}
+	return collectMihomoDNSListWithIndex(context.Background(), plan, target, servers, index)
+}
+
+func collectMihomoDNSListWithIndex(ctx context.Context, plan ir.CompiledPlan, target ir.Target, servers []ir.DNSServer, index map[string]dnsSourceOutbound) ([]string, error) {
 	var out []string
 	seen := make(map[string]bool)
 	for _, server := range servers {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		u, params := mihomoDNSAddress(server, target)
 		switch {
 		case target == ir.TargetClashR:
@@ -208,7 +260,7 @@ func collectMihomoDNSListWithDetours(plan ir.CompiledPlan, target ir.Target, ser
 			if !server.DetourNode && plan.DNS.SourceIndex != 0 {
 				return nil, fmt.Errorf("DNS outbound %q has no source node identity", server.DetourTag)
 			}
-			name, err := mihomoDNSOutbound(plan, server.DetourTag, true)
+			name, err := resolveMihomoDNSOutbound(plan, index, server.DetourTag, true)
 			if err != nil {
 				return nil, err
 			}
@@ -376,15 +428,15 @@ func filterDNSRuleSetsContext(ctx context.Context, d *ir.SemanticDNS, domains ma
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			kind, _, _ := strings.Cut(entry, ",")
-			if strings.EqualFold(strings.TrimSpace(kind), "DOMAIN-REGEX") {
-				regexes++
-				if regexes > 2048 {
-					drop(DNSRuleSetError{field: field, reason: "正则表达式数量超过上限"})
-					continue
-				}
-			}
 			if strings.EqualFold(d.FakeIPFilterMode, "rule") {
+				kind, _, _ := strings.Cut(entry, ",")
+				if strings.EqualFold(strings.Trim(kind, " "), "DOMAIN-REGEX") {
+					regexes++
+					if regexes > 2048 {
+						drop(DNSRuleSetError{field: field, reason: "正则表达式数量超过上限"})
+						continue
+					}
+				}
 				name, issue := fakeIPRule(entry)
 				if issue != "" {
 					drop(DNSRuleSetError{field: field, reason: issue})
@@ -410,6 +462,9 @@ func filterDNSRuleSetsContext(ctx context.Context, d *ir.SemanticDNS, domains ma
 		}
 		kept := maps.Clone(policies)
 		for _, pattern := range slices.Sorted(maps.Keys(policies)) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			clean := filterPolicy(key, pattern)
 			if len(clean) == 1 && clean[0] == pattern && pattern != "" {
 				continue

@@ -511,6 +511,9 @@ func parseSurgeProxyLine(line string) (ir.ProxyNode, bool, error) {
 	}
 	// Loon gives the public key pin precedence over the certificate pin.
 	if pin := firstNonEmpty(kv["tls-pubkey-sha256"], kv["tls-cert-sha256"], kv["server-cert-fingerprint-sha256"]); pin != "" {
+		if len(pin) != 2*sha256.Size {
+			return n, false, fmt.Errorf("INI 节点的 TLS 指纹无效")
+		}
 		digest, err := hex.DecodeString(pin)
 		if err != nil || len(digest) != sha256.Size || !n.TLS.Enabled {
 			return n, false, fmt.Errorf("INI 节点的 TLS 指纹无效")

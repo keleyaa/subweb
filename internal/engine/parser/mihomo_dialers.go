@@ -27,7 +27,9 @@ func mihomoReference(v any) string {
 func mihomoMembers(v any) []string {
 	items, ok := v.([]any)
 	if !ok {
-		return asStrList(v)
+		// checkMihomoGroups has already admitted the group against its
+		// aggregate member budget. Reuse the same streaming tokenization.
+		return slices.Collect(strList(v))
 	}
 	var out []string
 	for _, item := range items {

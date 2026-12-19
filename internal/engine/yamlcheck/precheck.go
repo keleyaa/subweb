@@ -241,7 +241,9 @@ func (b *yamlBudget) line(ctx context.Context, line []byte) error {
 			nodes := b.nodeBlock || proxies || b.flow > 1 && b.frames[b.flow-1].nodes
 			limit := 0
 			if nodes {
-				limit = b.limits.NodeFieldLimits[b.field]
+				if limit = b.limits.NodeFieldLimits[b.field]; limit > 0 {
+					limit = max(limit, 1024)
+				}
 			}
 			b.frames[b.flow] = flowBudget{nodes: nodes, next: true, root: root, limit: limit}
 			b.field, keyStart = "", -1

@@ -259,7 +259,6 @@ func asMap(v any) map[string]any {
 	return nil
 }
 
-func asStrList(v any) []string { result, _ := asStrListLimit(v, 50000); return result }
 func asStrListLimit(v any, maxItems int) ([]string, bool) {
 	if s, ok := v.(string); ok && strings.Count(s, ",") >= maxItems {
 		return nil, false
@@ -286,21 +285,17 @@ func checkMihomoGroups(raw []any) error {
 	if len(raw) > 1024 {
 		return errNodeFields
 	}
-	count, size := 0, 0
+	memberCount := 0
 	for _, item := range raw {
 		m := asMap(item)
-		members, ok := asStrListLimit(m["proxies"], 50000-count)
+		members, ok := asStrListLimit(m["proxies"], 50000-memberCount)
 		if !ok {
 			return errNodeFields
 		}
-		count += len(members)
-		size += len(scalarText(m["name"]))
-		for _, v := range members {
-			size += len(v)
-		}
-		if size > 4<<20 {
-			return errNodeFields
-		}
+		memberCount += len(members)
+	}
+	if err := ir.CheckSourceGroupOptions(raw); err != nil {
+		return errNodeFields
 	}
 	return nil
 }
@@ -328,14 +323,15 @@ func strList(v any) iter.Seq[string] {
 
 // A missing list permits the client's default. An explicitly empty list must
 // remain non-nil so a malformed restriction cannot turn into a default route.
-func peerAllowedIPs(peer map[string]any, key string) []string {
-	if v, ok := peer[key]; ok {
-		if values := asStrList(v); len(values) > 0 {
-			return values
+func peerAllowedIPs(peer map[string]any, key string) ([]string, bool) {
+	if v, present := peer[key]; present {
+		values, ok := asStrListLimit(v, ir.MaxNodePeers)
+		if ok && values == nil {
+			values = []string{}
 		}
-		return []string{}
+		return values, ok
 	}
-	return nil
+	return nil, true
 }
 
 func validWireGuardPrefixes(values []string, meta *ir.SourceMeta, emptyWarning string) []string {
@@ -403,9 +399,6 @@ func parseMihomoYAML(ctx context.Context, root *yaml.Node, meta ir.SourceMeta) (
 	}
 	meta.Format = "mihomo"
 	prof := ir.Profile{Meta: meta}
-	for _, name := range rejected {
-		prof.RejectNode(name, "", errNodeFields.Error())
-	}
 	for _, key := range []string{"tun", "sniffer", "listeners", "experimental", "sub-rules", "profile"} {
 		if _, present := doc[key]; present {
 			prof.Meta.AddWarning("已省略完整配置中的客户端段落 " + key)
@@ -431,7 +424,7 @@ func parseMihomoYAML(ctx context.Context, root *yaml.Node, meta ir.SourceMeta) (
 	var directs []map[string]any
 	list, hasList := doc["proxies"].([]any)
 	if hasList {
-		for _, item := range list {
+		for i, item := range list {
 			if err := ctx.Err(); err != nil {
 				return ir.Profile{}, err
 			}
@@ -439,6 +432,10 @@ func parseMihomoYAML(ctx context.Context, root *yaml.Node, meta ir.SourceMeta) (
 				continue // Null padding is not a node.
 			}
 			m := asMap(item)
+			if rejected[i] {
+				prof.RejectNode(mihomoReference(m["name"]), diagnosticProtocol(strings.ToLower(scalarText(m["type"]))), errNodeFields.Error())
+				continue
+			}
 			if m == nil {
 				prof.RejectNode("", "", invalidMihomoField("proxies[]").Error())
 				continue
@@ -484,7 +481,7 @@ func parseMihomoYAML(ctx context.Context, root *yaml.Node, meta ir.SourceMeta) (
 		}
 	}
 	retainMihomoDirects(&prof, directs)
-	if err := addMihomoHosts(&prof.DNS, asMap(doc["hosts"])); err != nil {
+	if err := addMihomoHosts(ctx, &prof.DNS, asMap(doc["hosts"])); err != nil {
 		return ir.Profile{}, err
 	}
 	if len(prof.DNS.Hosts) > 0 {
@@ -630,8 +627,12 @@ func mihomoProxyToNode(m map[string]any) (ir.ProxyNode, error) {
 					Port:         asInt(pm["port"]),
 					PublicKey:    scalarText(pm["public-key"]),
 					PreSharedKey: scalarText(pm["pre-shared-key"]),
-					AllowedIPs:   peerAllowedIPs(pm, "allowed-ips"),
 				}
+				allowed, ok := peerAllowedIPs(pm, "allowed-ips")
+				if !ok {
+					return n, invalidMihomoField("peers.allowed-ips")
+				}
+				peer.AllowedIPs = allowed
 				if value := pm["port"]; value != nil {
 					port, ok := parsePort(value)
 					if !ok {
@@ -661,7 +662,11 @@ func mihomoProxyToNode(m map[string]any) (ir.ProxyNode, error) {
 			}
 		}
 		if len(n.Peers) == 0 {
-			n.FlatAllowedIPs = peerAllowedIPs(m, "allowed-ips")
+			allowed, ok := peerAllowedIPs(m, "allowed-ips")
+			if !ok {
+				return n, invalidMihomoField("allowed-ips")
+			}
+			n.FlatAllowedIPs = allowed
 		}
 	case "socks5":
 		n.Protocol = ir.ProtoSOCKS5
@@ -721,7 +726,11 @@ func mihomoProxyToNode(m map[string]any) (ir.ProxyNode, error) {
 	}
 	n.TLS.SNI = firstNonEmpty(scalarText(m["sni"]), scalarText(m["servername"]), scalarText(m["peer"]))
 	n.TLS.ClientFingerprint = scalarText(m["client-fingerprint"])
-	n.TLS.ALPN = asStrList(m["alpn"])
+	alpn, ok := asStrListLimit(m["alpn"], ir.MaxNodeALPN)
+	if !ok {
+		return n, invalidMihomoField("alpn")
+	}
+	n.TLS.ALPN = alpn
 	n.TLS.CertFingerprintSHA256 = ir.CanonicalCertificatePin(firstNonEmpty(scalarText(m["fingerprint"]), scalarText(m["server-cert-fingerprint"])))
 	if v, ok := mihomoBool(m["skip-cert-verify"]); ok {
 		n.TLS.SkipCertVerify, n.TLS.SkipCertVerifySet = v, true
@@ -778,7 +787,10 @@ func mihomoProxyToNode(m map[string]any) (ir.ProxyNode, error) {
 		if !parseRequestHeaders(&n.Transport, o["headers"]) {
 			return n, invalidMihomoField("h2-opts.headers")
 		}
-		hosts := asStrList(o["host"])
+		hosts, ok := asStrListLimit(o["host"], ir.MaxNodeHTTPPaths)
+		if !ok {
+			return n, invalidMihomoField("h2-opts.host")
+		}
 		if len(hosts) == 0 {
 			hosts = n.Transport.HTTPHeaders["Host"]
 		}
@@ -788,7 +800,11 @@ func mihomoProxyToNode(m map[string]any) (ir.ProxyNode, error) {
 	}
 	if o := asMap(m["http-opts"]); n.Transport.Network == "http" && o != nil {
 		n.Transport.HTTPMethod = scalarText(o["method"])
-		n.Transport.HTTPPaths = asStrList(o["path"])
+		paths, ok := asStrListLimit(o["path"], ir.MaxNodeHTTPPaths)
+		if !ok {
+			return n, invalidMihomoField("http-opts.path")
+		}
+		n.Transport.HTTPPaths = paths
 		if len(n.Transport.HTTPPaths) > 0 {
 			n.Transport.Path = n.Transport.HTTPPaths[0]
 		}
@@ -892,7 +908,7 @@ func mihomoResolverEntries(value any) []string {
 
 // Both DNS-local and top-level hosts may supply several answers per name.
 // The top-level value takes precedence, including at the budget boundary.
-func addMihomoHosts(dns *ir.SemanticDNS, hosts map[string]any) error {
+func addMihomoHosts(ctx context.Context, dns *ir.SemanticDNS, hosts map[string]any) error {
 	if len(hosts) == 0 {
 		return nil
 	}
@@ -902,18 +918,32 @@ func addMihomoHosts(dns *ir.SemanticDNS, hosts map[string]any) error {
 	if dns.Hosts == nil {
 		dns.Hosts = make(map[string]string, len(hosts))
 	}
-	remaining := ir.MaxDNSHostEntries
+	entries, size := ir.DNSHostCost(dns.Hosts)
 	for name, v := range hosts {
-		var items []string
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var values []string
+		nextEntries, nextSize := entries, size
+		if old, present := dns.Hosts[name]; present {
+			nextEntries -= 1 + strings.Count(old, ",")
+			nextSize -= len(name) + len(old)
+		}
+		nextSize += len(name)
 		for item := range strList(v) {
-			remaining -= 1 + strings.Count(item, ",")
-			if remaining < 0 {
+			nextEntries += 1 + strings.Count(item, ",")
+			nextSize += len(item)
+			if len(values) > 0 {
+				nextSize++
+			}
+			if nextEntries > ir.MaxDNSHostEntries || nextSize > ir.MaxDNSHostBytes {
 				return ir.ErrTooManyDNSHosts
 			}
-			items = append(items, item)
+			values = append(values, item)
 		}
-		if len(items) > 0 {
-			dns.Hosts[name] = strings.Join(items, ",")
+		if len(values) > 0 {
+			dns.Hosts[name] = strings.Join(values, ",")
+			entries, size = nextEntries, nextSize
 		}
 	}
 	return nil
@@ -956,7 +986,7 @@ func parseMihomoDNS(ctx context.Context, d map[string]any, nodes []ir.ProxyNode,
 	rawHosts := d["hosts"]
 	if rawHosts != nil {
 		if h, ok := rawHosts.(map[string]any); ok {
-			if err := addMihomoHosts(&out, h); err != nil {
+			if err := addMihomoHosts(ctx, &out, h); err != nil {
 				return ir.SemanticDNS{}, err
 			}
 		} else {
@@ -1168,7 +1198,7 @@ func parseMihomoDNS(ctx context.Context, d map[string]any, nodes []ir.ProxyNode,
 		}
 	}
 	if h := asMap(d["hosts"]); h != nil {
-		if err := addMihomoHosts(&out, h); err != nil {
+		if err := addMihomoHosts(ctx, &out, h); err != nil {
 			return ir.SemanticDNS{}, err
 		}
 		// The renderer writes the merged mappings at the top level.

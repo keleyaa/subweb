@@ -171,6 +171,7 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 	opts.NodeListOnly = opts.NodeListOnly || ir.IsURIListTarget(opts.Target)
 	profiles := make([]ir.Profile, len(opts.SourceURLs))
 	var combinedNodes, combinedPolicies, combinedDialerMembers, combinedDialerBytes, combinedNodeBytes, combinedNodeItems atomic.Int64
+	var combinedHostBytes, combinedHostEntries atomic.Int64
 	accept := func(i int, p ir.Profile) error {
 		sizeNodes, nodeItems := 0, 0
 		for _, n := range p.Nodes {
@@ -188,11 +189,9 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 		}
 		members, size := 0, 0
 		for _, g := range p.DialerGroups {
-			members += len(g.Proxies)
-			size += len(g.Name)
-			for _, m := range g.Proxies {
-				size += len(m)
-			}
+			groupItems, groupBytes := ir.DialerGroupCost(g)
+			members += groupItems
+			size += groupBytes
 		}
 		if combinedDialerMembers.Add(int64(members)) > 50000 || combinedDialerBytes.Add(int64(size)) > 4<<20 {
 			return Error{422, "config_invalid", "dialer groups exceed size or complexity limit"}
@@ -204,6 +203,10 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 		// sources first, including policies that selection will omit.
 		if combinedPolicies.Add(int64(len(p.DNS.Policies)+len(p.DNS.ProxyPolicies))) > ir.MaxDNSPolicies {
 			return dnsLimitError(ir.ErrTooManyDNSPolicies)
+		}
+		hosts, hostBytes := ir.DNSHostCost(p.DNS.Hosts)
+		if combinedHostEntries.Add(int64(hosts)) > ir.MaxDNSHostEntries || combinedHostBytes.Add(int64(hostBytes)) > ir.MaxDNSHostBytes {
+			return dnsLimitError(ir.ErrTooManyDNSHosts)
 		}
 		if !opts.Preserve || opts.NodeListOnly {
 			p.DNS.RawMihomoDNS = nil
@@ -348,7 +351,17 @@ func (e *Engine) plan(ctx context.Context, opts ir.ConversionOptions) (ir.Compil
 	ctx = regexbudget.WithBudget(ctx)
 	var nodes []ir.ProxyNode
 	var filtered []ir.FilteredNode
-	dialers := pipeline.Dialers{Sources: profiles, DNS: &prof.DNS}
+	sources := make([]pipeline.DialerSource, len(profiles))
+	for i := range profiles {
+		p := &profiles[i]
+		sources[i] = pipeline.DialerSource{
+			Rejected: p.Rejected, RejectedDialerNames: p.RejectedDialerNames,
+			DialerGroups: p.DialerGroups, DialerAdapterTypes: p.DialerAdapterTypes,
+		}
+		*p = ir.Profile{}
+	}
+	profiles = nil
+	dialers := pipeline.Dialers{Sources: sources, DNS: &prof.DNS}
 	var err error
 	if !opts.ProviderMode {
 		nodes, filtered, err = pipeline.ProcessWithDialers(ctx, prof.Nodes, opts, &dialers)

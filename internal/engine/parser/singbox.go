@@ -422,9 +422,18 @@ func singboxOutboundToNode(m map[string]any) (ir.ProxyNode, bool) {
 	}
 	if proto == ir.ProtoWireGuard {
 		n.PrivateKey = scalarText(m["private_key"])
-		n.LocalAddresses = asStrList(m["address"])
+		var addressesOK bool
+		n.LocalAddresses, addressesOK = asStrListLimit(m["address"], ir.MaxNodeAddresses)
+		if !addressesOK {
+			n.InvalidField = "address"
+			return n, false
+		}
 		if len(n.LocalAddresses) == 0 {
-			n.LocalAddresses = asStrList(m["local_address"])
+			n.LocalAddresses, addressesOK = asStrListLimit(m["local_address"], ir.MaxNodeAddresses)
+			if !addressesOK {
+				n.InvalidField = "local_address"
+				return n, false
+			}
 		}
 		n.MTU = asInt(m["mtu"])
 		n.PublicKey = scalarText(m["peer_public_key"])
@@ -436,6 +445,11 @@ func singboxOutboundToNode(m map[string]any) (ir.ProxyNode, bool) {
 		}
 		n.Reserved = reserved
 		if peers, ok := m["peers"].([]any); ok {
+			if len(peers) > ir.MaxNodePeers {
+				n.InvalidField = "peers"
+				return n, false
+			}
+			allowedCount := 0
 			for _, item := range peers {
 				p := asMap(item)
 				if p == nil {
@@ -446,10 +460,16 @@ func singboxOutboundToNode(m map[string]any) (ir.ProxyNode, bool) {
 					n.InvalidField = "peers.reserved"
 					return n, false
 				}
+				allowed, ok := peerAllowedIPs(p, "allowed_ips")
+				allowedCount += len(allowed)
+				if !ok || allowedCount > ir.MaxNodePeerAllowedIPs {
+					n.InvalidField = "peers.allowed_ips"
+					return n, false
+				}
 				peer := ir.WireGuardPeer{
 					Server:    firstNonEmpty(scalarText(p["address"]), scalarText(p["server"])),
 					PublicKey: scalarText(p["public_key"]), PreSharedKey: scalarText(p["pre_shared_key"]),
-					AllowedIPs: peerAllowedIPs(p, "allowed_ips"), Reserved: reserved,
+					AllowedIPs: allowed, Reserved: reserved,
 				}
 				value, field := p["port"], "port"
 				if value == nil {
@@ -610,10 +630,16 @@ func singboxOutboundToNode(m map[string]any) (ir.ProxyNode, bool) {
 	}
 	if t := tlsOptions; n.TLS.Enabled {
 		n.TLS.SNI = scalarText(t["server_name"])
-		n.TLS.ALPN = asStrList(t["alpn"])
+		alpn, ok := asStrListLimit(t["alpn"], ir.MaxNodeALPN)
+		if !ok {
+			n.InvalidField = "tls.alpn"
+			return n, false
+		}
+		n.TLS.ALPN = alpn
 		var pinsOK bool
 		n.TLS.CertPublicKeySHA256, pinsOK = asStrListLimit(t["certificate_public_key_sha256"], ir.MaxNodeCertPins)
 		if !pinsOK {
+			n.InvalidField = "tls.certificate_public_key_sha256"
 			return n, false
 		}
 		if v, ok := flexibleBool(t["insecure"]); ok {
@@ -663,7 +689,12 @@ func singboxOutboundToNode(m map[string]any) (ir.ProxyNode, bool) {
 		if n.Transport.Network == "ws" && !parseEarlyData(&n.Transport, t["max_early_data"], t["early_data_header_name"]) {
 			return n, false
 		}
-		if hosts := asStrList(t["host"]); len(hosts) > 0 {
+		hosts, ok := asStrListLimit(t["host"], ir.MaxNodeHTTPPaths)
+		if !ok {
+			n.InvalidField = "transport.host"
+			return n, false
+		}
+		if len(hosts) > 0 {
 			n.Transport.Host = strings.Join(hosts, ",")
 			if n.Transport.Network == "http" || n.Transport.Network == "h2" || n.Transport.Network == "httpupgrade" {
 				delete(n.Transport.Headers, "Host")

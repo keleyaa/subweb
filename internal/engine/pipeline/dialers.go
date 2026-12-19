@@ -17,10 +17,18 @@ const (
 	removed   = -2
 )
 
+// DialerSource keeps only source-local dependency metadata after merging.
+type DialerSource struct {
+	Rejected            []ir.FilteredNode
+	RejectedDialerNames []string
+	DialerGroups        []ir.ProxyGroup
+	DialerAdapterTypes  map[string]string
+}
+
 // Dialers resolves local names before renamed nodes and compiled policies share
 // a namespace. Only groups reachable from surviving dialers are exported.
 type Dialers struct {
-	Sources    []ir.Profile
+	Sources    []DialerSource
 	DNS        *ir.SemanticDNS
 	refs       map[sourceNodeName]int
 	groups     []ir.ProxyGroup
@@ -33,16 +41,18 @@ type Dialers struct {
 	exclusions map[int][]string
 }
 
-func (d *Dialers) resolve(ctx context.Context, nodes []ir.ProxyNode, processed []processedNode, opts ir.ConversionOptions) ([]processedNode, []ir.FilteredNode) {
+func (d *Dialers) resolve(ctx context.Context, budget *regexbudget.Budget, nodes []ir.ProxyNode, processed []processedNode, opts ir.ConversionOptions) ([]processedNode, []ir.FilteredNode, error) {
 	dnsDialers := (opts.Target == ir.TargetSingBox || opts.Target == ir.TargetClash || opts.Target == ir.TargetStash) &&
 		opts.Preserve && !opts.NodeListOnly &&
 		d.DNS != nil && len(d.DNS.DNSDialers) > 0
 	if d.DNS != nil && opts.Preserve && !opts.NodeListOnly && len(d.DNS.RawMihomoDNS) != 0 &&
 		(opts.Target == ir.TargetClash || opts.Target == ir.TargetStash || opts.Target == ir.TargetSingBox) {
-		d.prepareDNSGroups(ctx)
+		if err := d.prepareDNSGroups(ctx, budget); err != nil {
+			return nil, nil, err
+		}
 	}
 	if !dnsDialers && !slices.ContainsFunc(processed, func(n processedNode) bool { return n.node.DialerProxy != "" }) {
-		return processed, nil
+		return processed, nil, nil
 	}
 	d.count = len(processed)
 	d.refs = make(map[sourceNodeName]int)
@@ -119,7 +129,6 @@ func (d *Dialers) resolve(ctx context.Context, nodes []ir.ProxyNode, processed [
 			link(i, p.node.SourceIndex, p.node.DialerProxy, p.node.DialerProxyNode, "dialer-proxy 引用的节点或组")
 		}
 	}
-	budget := regexbudget.For(ctx)
 	d.exclusions = make(map[int][]string)
 	for i, g := range d.groups {
 		id := d.count + i
@@ -166,6 +175,9 @@ func (d *Dialers) resolve(ctx context.Context, nodes []ir.ProxyNode, processed [
 		}
 		if g.Mihomo.ExcludeFilter != "" || g.Mihomo.ExcludeType != "" {
 			if err := d.excludeMembers(ctx, budget, i); err != nil {
+				if ctx.Err() != nil {
+					return nil, nil, ctx.Err()
+				}
 				blocked[id] = "dialer-proxy 组的 exclude-filter 无效或超出匹配限制"
 				continue
 			}
@@ -248,7 +260,7 @@ func (d *Dialers) resolve(ctx context.Context, nodes []ir.ProxyNode, processed [
 		}
 		filtered = append(filtered, ir.FilteredNode{Name: nonEmptyName(nodes[p.inputIndex].Name), Protocol: p.node.Protocol, Reason: reason, StrictIncompatible: true, DialerLoss: true})
 	}
-	return kept, filtered
+	return kept, filtered, nil
 }
 
 // Mihomo compares exclude-type with AdapterType.String(), not the YAML
@@ -327,10 +339,13 @@ func filterStaticGroup(ctx context.Context, budget *regexbudget.Budget, g *ir.Pr
 
 // Match include/exclude filters before any spelling or identity changes.
 // Like Mihomo, keep explicit entries first and append sorted source names.
-func (d *Dialers) prepareDNSGroups(ctx context.Context) {
+func (d *Dialers) prepareDNSGroups(ctx context.Context, budget *regexbudget.Budget) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	dns := d.DNS
 	if len(dns.SourceDNSGroups) == 0 || dns.SourceIndex <= 0 || dns.SourceIndex > len(d.Sources) {
-		return
+		return nil
 	}
 	src := &d.Sources[dns.SourceIndex-1]
 	adapter := func(name string) string {
@@ -342,11 +357,13 @@ func (d *Dialers) prepareDNSGroups(ctx context.Context) {
 		}
 		return src.DialerAdapterTypes[name]
 	}
-	budget := regexbudget.For(ctx)
 	var all []string
 	// Bound the aggregate expansion, including groups with the same filter.
 	remaining, bytesLeft := 500000, 32<<20
-	prepare := func(g *ir.ProxyGroup) {
+	prepare := func(g *ir.ProxyGroup) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if g.Mihomo.IncludeAllProxies {
 			if all == nil {
 				all = make([]string, 0, len(dns.SourceNodeCounts))
@@ -360,6 +377,9 @@ func (d *Dialers) prepareDNSGroups(ctx context.Context) {
 				var err error
 				matches, err = staticMatches(ctx, budget, "filter", filter, all)
 				if err != nil {
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
 					g.CustomSelection = true
 					// Do not bypass an independent exclusion on explicit members.
 					matches = make([]bool, len(all))
@@ -370,6 +390,9 @@ func (d *Dialers) prepareDNSGroups(ctx context.Context) {
 				seen[name] = true
 			}
 			for j, name := range all {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				if seen[name] || matches != nil && !matches[j] {
 					continue
 				}
@@ -391,6 +414,9 @@ func (d *Dialers) prepareDNSGroups(ctx context.Context) {
 		}
 		if g.Mihomo.ExcludeFilter != "" || g.Mihomo.ExcludeType != "" {
 			if err := filterStaticGroup(ctx, budget, g, adapter, nil); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				g.Mihomo.ExcludeFilter = ""
 				g.CustomSelection = true
 				g.Proxies = nil // Never re-admit a member we could not safely filter.
@@ -399,13 +425,16 @@ func (d *Dialers) prepareDNSGroups(ctx context.Context) {
 		if g.Default != "" && !slices.Contains(g.Proxies, g.Default) {
 			g.Default = ""
 		}
+		return ctx.Err()
 	}
 	// A group may be reached both directly by a resolver and through a
 	// parent. Apply filters and charge expansion budget just once.
 	roots := make(map[string]bool, len(dns.SourceDNSGroups))
 	for i := range dns.SourceDNSGroups {
 		g := &dns.SourceDNSGroups[i]
-		prepare(g)
+		if err := prepare(g); err != nil {
+			return err
+		}
 		roots[g.Name] = true
 		if _, shared := dns.NestedDNSGroups[g.Name]; shared {
 			dns.NestedDNSGroups[g.Name] = *g
@@ -414,7 +443,9 @@ func (d *Dialers) prepareDNSGroups(ctx context.Context) {
 	for _, name := range slices.Sorted(maps.Keys(dns.NestedDNSGroups)) {
 		if !roots[name] {
 			g := dns.NestedDNSGroups[name]
-			prepare(&g)
+			if err := prepare(&g); err != nil {
+				return err
+			}
 			dns.NestedDNSGroups[name] = g
 		}
 	}
@@ -446,6 +477,7 @@ func (d *Dialers) prepareDNSGroups(ctx context.Context) {
 			}
 		}
 	}
+	return ctx.Err()
 }
 
 func staticMatches(ctx context.Context, budget *regexbudget.Budget, field, pattern string, members []string) ([]bool, error) {
@@ -457,10 +489,7 @@ func staticMatches(ctx context.Context, budget *regexbudget.Budget, field, patte
 	}
 	matched := make([]bool, len(members))
 	for part := range strings.SplitSeq(pattern, "`") {
-		if err := budget.ChargeCompile(ctx); err != nil {
-			return nil, err
-		}
-		re, err := compilePCRE(field, part)
+		re, err := compilePCRE(ctx, budget, field, part)
 		if err != nil {
 			return nil, err
 		}

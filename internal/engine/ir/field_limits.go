@@ -260,3 +260,41 @@ func extraCollectionItems(v reflect.Value, depth int) int {
 	}
 	return items
 }
+
+// DialerGroupCost charges the source-local copy of members and validated
+// native options before plans retain them across multiple subscriptions.
+func DialerGroupCost(g ProxyGroup) (items, size int) {
+	items = len(g.Proxies)
+	size = len(g.Name) + len(g.Type) + len(g.URL) + len(g.Strategy) + len(g.Default)
+	for _, member := range g.Proxies {
+		size += len(member)
+	}
+	m := g.Mihomo
+	size += len(m.InvalidField) + len(m.DirectDialer) + len(m.EmptyFallback) + len(m.ExcludeFilter) + len(m.ExcludeType) + len(m.HashKey) + len(m.Filter)
+	for _, s := range []*string{m.ExpectedStatus, m.Icon, m.Interface} {
+		if s != nil {
+			size += len(*s)
+		}
+	}
+	if sb := g.SingBox; sb != nil {
+		size += len(sb.Invalid) + len(sb.MihomoLoss) + len(sb.SingBoxLoss)
+		for _, fields := range []map[string]any{sb.Options, sb.MihomoDirect} {
+			items += extraCollectionItems(reflect.ValueOf(fields), 0)
+			size += extraScalarBytes(fields, 0)
+		}
+		if d := sb.Resolver; d != nil {
+			size += len(d.Raw) + len(d.Type) + len(d.Host) + len(d.Path) + len(d.RawQuery) + len(d.Detour) +
+				len(d.DetourTag) + len(d.UnresolvedTag) + len(d.ClientSubnet)
+		}
+	}
+	return items, size
+}
+
+// CheckSourceGroupOptions charges raw group content and retained native
+// fields before parser expansion. A comma list is charged by the parser.
+func CheckSourceGroupOptions(raw []any) error {
+	if extraCollectionItems(reflect.ValueOf(raw), 0) > 55000 || extraScalarBytes(raw, 0) > 4<<20 {
+		return ErrNodeFieldLimit
+	}
+	return nil
+}

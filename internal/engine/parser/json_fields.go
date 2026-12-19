@@ -17,7 +17,14 @@ type jsonFieldCheck struct {
 	extraDepth, extraTokens int
 }
 
-func (c *jsonFieldCheck) token(tok jsontext.Token, depth int) error {
+func (c *jsonFieldCheck) token(tok jsontext.Token, depth int, hardLimits bool) error {
+	limitFor := func(key string) int {
+		limit := nodeFieldLimit(key)
+		if hardLimits && limit != 0 {
+			return max(limit, 1024)
+		}
+		return limit
+	}
 	kind := byte(tok.Kind())
 	if kind == '}' || kind == ']' {
 		if len(c.frames) > 0 {
@@ -34,7 +41,7 @@ func (c *jsonFieldCheck) token(tok jsontext.Token, depth int) error {
 		if f.kind == '{' && f.count%2 == 0 {
 			f.count++
 			f.last = tok.String()
-			if limit := nodeFieldLimit(f.key); limit > 0 && (f.count+1)/2 > limit {
+			if limit := limitFor(f.key); limit > 0 && (f.count+1)/2 > limit {
 				return errNodeFields
 			}
 			return nil
@@ -44,14 +51,14 @@ func (c *jsonFieldCheck) token(tok jsontext.Token, depth int) error {
 			key = f.last
 		} else {
 			key = f.key
-			if limit := nodeFieldLimit(key); limit > 0 && f.count > limit {
+			if limit := limitFor(key); limit > 0 && f.count > limit {
 				return errNodeFields
 			}
 		}
 		if len(c.frames) > 1 {
 			parent := c.frames[len(c.frames)-2]
 			if parent.key == "headers" || parent.key == "http_headers" || parent.key == "ws-headers" {
-				if f.kind == '[' && f.count > 32 {
+				if f.kind == '[' && f.count > limitFor("header-values") {
 					return errNodeFields
 				}
 			}
@@ -59,7 +66,11 @@ func (c *jsonFieldCheck) token(tok jsontext.Token, depth int) error {
 	}
 	if c.extraDepth > 0 {
 		c.extraTokens++
-		if depth-c.extraDepth > 16 || c.extraTokens > 2048 {
+		maxTokens, maxDepth := 2048, 16
+		if hardLimits {
+			maxTokens, maxDepth = 8192, 32
+		}
+		if depth-c.extraDepth > maxDepth || c.extraTokens > maxTokens {
 			return errNodeFields
 		}
 	}
@@ -72,7 +83,12 @@ func (c *jsonFieldCheck) token(tok jsontext.Token, depth int) error {
 		return nil
 	}
 	if kind == '"' {
-		return checkNodeScalar(key, tok.String())
+		if !hardLimits {
+			return checkNodeScalar(key, tok.String())
+		}
+		if limitFor(key) > 0 && commaListNodeField(key) && strings.Count(tok.String(), ",") >= limitFor(key) {
+			return errNodeFields
+		}
 	}
 	return nil
 }

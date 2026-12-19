@@ -61,16 +61,8 @@ func (d *SemanticDNS) CheckLimits() error {
 			}
 		}
 	}
-	hosts, hostBytes := len(d.Hosts), 0
-	for host, addresses := range d.Hosts {
-		hostBytes += len(host) + len(addresses)
-		if hostBytes > MaxDNSHostBytes {
-			return ErrTooManyDNSHosts
-		}
-		hosts += strings.Count(addresses, ",")
-		if hosts > MaxDNSHostEntries {
-			return ErrTooManyDNSHosts
-		}
+	if hosts, hostBytes := DNSHostCost(d.Hosts); hosts > MaxDNSHostEntries || hostBytes > MaxDNSHostBytes {
+		return ErrTooManyDNSHosts
 	}
 	var targets, size int
 	for _, policies := range [][]DNSPolicyRule{d.Policies, d.ProxyPolicies} {
@@ -88,6 +80,15 @@ func (d *SemanticDNS) CheckLimits() error {
 		}
 	}
 	return nil
+}
+
+// DNSHostCost counts both stored aliases and their comma-separated addresses.
+func DNSHostCost(hosts map[string]string) (entries, size int) {
+	for host, addresses := range hosts {
+		size += len(host) + len(addresses)
+		entries += 1 + strings.Count(addresses, ",")
+	}
+	return entries, size
 }
 
 // CheckRawMihomoDNS bounds retained native DNS before cloning it.

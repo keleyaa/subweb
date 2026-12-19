@@ -74,7 +74,7 @@ func scanJSON(ctx context.Context, r io.Reader, probe *singBoxProbe) error {
 		if probe != nil && (!probe.inNodes || !probe.inNodeArray) {
 			fields = jsonFieldCheck{}
 		} else {
-			if err := fields.token(tok, dec.StackDepth()); err != nil {
+			if err := fields.token(tok, dec.StackDepth(), probe != nil); err != nil {
 				return err
 			}
 		}

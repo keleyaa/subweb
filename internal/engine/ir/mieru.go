@@ -10,6 +10,9 @@ func (n ProxyNode) MieruOptionsError() string {
 	default:
 		return "Mieru handshake-mode 无效"
 	}
+	if len(n.MieruTrafficPattern) > 4096 {
+		return "Mieru traffic-pattern 超出长度限制"
+	}
 	if n.MieruTrafficPattern != "" {
 		pattern, err := trafficpattern.Decode(n.MieruTrafficPattern)
 		if err != nil || trafficpattern.Validate(pattern) != nil {

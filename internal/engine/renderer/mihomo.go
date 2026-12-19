@@ -97,6 +97,9 @@ func renderMihomoFamilyContext(ctx context.Context, plan ir.CompiledPlan, opts i
 	if opts.Preserve && plan.DNS.HasSourceDNS && len(plan.DNS.Hosts) > 0 {
 		hosts := make(map[string]any, len(plan.DNS.Hosts))
 		for name, raw := range plan.DNS.Hosts {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			values := mihomoHostValues(raw)
 			if len(values) == 1 || (target == ir.TargetClashR && len(values) > 0) {
 				hosts[name] = values[0]
@@ -110,7 +113,7 @@ func renderMihomoFamilyContext(ctx context.Context, plan ir.CompiledPlan, opts i
 	}
 
 	// DNS section
-	dnsNode, err := buildMihomoDNSNode(plan, target, opts)
+	dnsNode, err := buildMihomoDNSNodeContext(ctx, plan, target, opts)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDNSIncompatible, err)
 	}
@@ -147,7 +150,10 @@ func renderMihomoFamilyContext(ctx context.Context, plan ir.CompiledPlan, opts i
 	}
 
 	// Proxy-Groups
-	groupsSeq := buildMihomoGroupsNode(plan, target, providerNames)
+	groupsSeq, err := buildMihomoGroupsNode(ctx, plan, target, providerNames)
+	if err != nil {
+		return nil, err
+	}
 	appendYAMLNode(root, "proxy-groups", groupsSeq)
 
 	if providers != nil && len(providers.Content) > 0 {
@@ -155,7 +161,7 @@ func renderMihomoFamilyContext(ctx context.Context, plan ir.CompiledPlan, opts i
 	}
 
 	// Rules
-	rulesSeq, err := buildMihomoRulesNode(plan, target, emitted)
+	rulesSeq, err := buildMihomoRulesNode(ctx, plan, target, emitted)
 	if err != nil {
 		return nil, err
 	}
@@ -247,6 +253,18 @@ func NativeDNSOverrides(plan ir.CompiledPlan, opts ir.ConversionOptions) []strin
 }
 
 func buildMihomoDNSNode(plan ir.CompiledPlan, target ir.Target, opts ir.ConversionOptions) (*yaml.Node, error) {
+	return buildMihomoDNSNodeContext(context.Background(), plan, target, opts)
+}
+
+func buildMihomoDNSNodeContext(ctx context.Context, plan ir.CompiledPlan, target ir.Target, opts ir.ConversionOptions) (*yaml.Node, error) {
+	var index map[string]dnsSourceOutbound
+	if opts.Preserve && plan.DNS.HasSourceDNS {
+		var err error
+		index, err = indexDNSOutbounds(ctx, plan, nil)
+		if err != nil {
+			return nil, err
+		}
+	}
 	ruleKey := "respect-rules"
 	if target == ir.TargetStash {
 		ruleKey = "follow-rule"
@@ -262,7 +280,7 @@ func buildMihomoDNSNode(plan ir.CompiledPlan, target ir.Target, opts ir.Conversi
 				if len(pool.servers) == 0 {
 					continue
 				}
-				entries, err := collectMihomoDNSListWithDetours(plan, target, pool.servers)
+				entries, err := collectMihomoDNSListWithIndex(ctx, plan, target, pool.servers, index)
 				if err != nil {
 					return nil, err
 				}
@@ -275,7 +293,7 @@ func buildMihomoDNSNode(plan ir.CompiledPlan, target ir.Target, opts ir.Conversi
 			cloned = make(map[string]any)
 		}
 		processEmptyMihomoPolicies(cloned, true)
-		if err := rewriteMihomoDNSReferences(plan, cloned); err != nil {
+		if err := rewriteMihomoDNSReferencesContext(ctx, plan, cloned, index); err != nil {
 			return nil, err
 		}
 		cloned["enable"] = true
@@ -320,13 +338,13 @@ func buildMihomoDNSNode(plan ir.CompiledPlan, target ir.Target, opts ir.Conversi
 			bootstrap = append([]string(nil), defaultBootstrapDNSIPs...)
 		}
 
-		directList, err := collectMihomoDNSListWithDetours(plan, target, plan.DNS.DirectServers)
+		directList, err := collectMihomoDNSListWithIndex(ctx, plan, target, plan.DNS.DirectServers, index)
 		if err != nil {
 			return nil, err
 		}
 		var remoteList []string
 		if plan.DNS.FinalServer == nil {
-			remoteList, err = collectMihomoDNSListWithDetours(plan, target, plan.DNS.RemoteServers)
+			remoteList, err = collectMihomoDNSListWithIndex(ctx, plan, target, plan.DNS.RemoteServers, index)
 			if err != nil {
 				return nil, err
 			}
@@ -363,7 +381,7 @@ func buildMihomoDNSNode(plan ir.CompiledPlan, target ir.Target, opts ir.Conversi
 
 		primaryNS := remoteList
 		if plan.DNS.FinalServer != nil {
-			primaryNS, err = collectMihomoDNSListWithDetours(plan, target, []ir.DNSServer{*plan.DNS.FinalServer})
+			primaryNS, err = collectMihomoDNSListWithIndex(ctx, plan, target, []ir.DNSServer{*plan.DNS.FinalServer}, index)
 			if err != nil {
 				return nil, err
 			}
@@ -389,7 +407,7 @@ func buildMihomoDNSNode(plan ir.CompiledPlan, target ir.Target, opts ir.Conversi
 		pairs = append(pairs, kvPair{Key: "nameserver", Val: primaryNS})
 
 		if target != ir.TargetClashR {
-			policyPairs, err := buildMihomoPolicyPairs(plan, target, directList)
+			policyPairs, err := buildMihomoPolicyPairsContext(ctx, plan, target, directList, index)
 			if err != nil {
 				return nil, err
 			}
@@ -428,11 +446,22 @@ func buildMihomoDNSNode(plan ir.CompiledPlan, target ir.Target, opts ir.Conversi
 }
 
 func buildMihomoPolicyPairs(plan ir.CompiledPlan, target ir.Target, directList []string) ([]kvPair, error) {
+	index, err := indexDNSOutbounds(context.Background(), plan, nil)
+	if err != nil {
+		return nil, err
+	}
+	return buildMihomoPolicyPairsContext(context.Background(), plan, target, directList, index)
+}
+
+func buildMihomoPolicyPairsContext(ctx context.Context, plan ir.CompiledPlan, target ir.Target, directList []string, index map[string]dnsSourceOutbound) ([]kvPair, error) {
 	dns := plan.DNS
 	var out []kvPair
 	seen := make(map[string]bool)
 
 	for _, p := range dns.Policies {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if len(p.Servers) == 0 {
 			continue
 		}
@@ -457,7 +486,7 @@ func buildMihomoPolicyPairs(plan ir.CompiledPlan, target ir.Target, directList [
 		if seen[key] {
 			continue
 		}
-		srvs, err := collectMihomoDNSListWithDetours(plan, target, p.Servers)
+		srvs, err := collectMihomoDNSListWithIndex(ctx, plan, target, p.Servers, index)
 		if err != nil {
 			return nil, err
 		}
@@ -1149,7 +1178,7 @@ func appendMihomoTransport(pairs *[]kvPair, added map[string]bool, tr ir.Transpo
 	}
 }
 
-func buildMihomoGroupsNode(plan ir.CompiledPlan, target ir.Target, providerNames []string) *yaml.Node {
+func buildMihomoGroupsNode(ctx context.Context, plan ir.CompiledPlan, target ir.Target, providerNames []string) (*yaml.Node, error) {
 	groups := plan.Groups
 	if len(groups) == 0 {
 		var names []string
@@ -1174,8 +1203,14 @@ func buildMihomoGroupsNode(plan ir.CompiledPlan, target ir.Target, providerNames
 		nodeNames[n.Name] = true
 	}
 
+	// Membership can list the same 10,000 names across hundreds of
+	// groups. A scalar is immutable during encoding, so share known names.
+	memberScalars := make(map[string]*yaml.Node, len(nodeNames)+len(groupNames))
 	seq := &yaml.Node{Kind: yaml.SequenceNode}
 	for _, g := range groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if mihomoDirect(g, target) {
 			continue
 		}
@@ -1188,16 +1223,24 @@ func buildMihomoGroupsNode(plan ir.CompiledPlan, target ir.Target, providerNames
 			{Key: "type", Val: gType},
 		}
 
-		var proxies []string
+		proxies := &yaml.Node{Kind: yaml.SequenceNode, Content: make([]*yaml.Node, 0, len(g.Proxies))}
 		for _, p := range g.Proxies {
-			p = normalizeMihomoPolicy(p, target)
-			if len(providerNames) > 0 && len(plan.Nodes) == 0 {
-				if groupNames[p] || isBuiltinMihomoPolicy(p) || nodeNames[p] {
-					proxies = append(proxies, p)
-				}
-			} else {
-				proxies = append(proxies, p)
+			if err := ctx.Err(); err != nil {
+				return nil, err
 			}
+			p = normalizeMihomoPolicy(p, target)
+			known := groupNames[p] || isBuiltinMihomoPolicy(p) || nodeNames[p]
+			if len(providerNames) > 0 && len(plan.Nodes) == 0 && !known {
+				continue
+			}
+			scalar := memberScalars[p]
+			if scalar == nil {
+				scalar = stringYAMLNode(p)
+				if known {
+					memberScalars[p] = scalar
+				}
+			}
+			proxies.Content = append(proxies.Content, scalar)
 		}
 
 		o := g.Mihomo
@@ -1244,10 +1287,10 @@ func buildMihomoGroupsNode(plan ir.CompiledPlan, target ir.Target, providerNames
 			pairs = append(pairs, kvPair{Key: "icon", Val: *o.Icon})
 		}
 		wireProviders := len(providerNames) > 0 && g.UseProvider
-		if len(proxies) == 0 && !wireProviders {
-			proxies = []string{"REJECT"}
+		if len(proxies.Content) == 0 && !wireProviders {
+			proxies.Content = append(proxies.Content, stringYAMLNode("REJECT"))
 		}
-		if len(proxies) > 0 {
+		if len(proxies.Content) > 0 {
 			pairs = append(pairs, kvPair{Key: "proxies", Val: proxies})
 		}
 		if wireProviders {
@@ -1291,7 +1334,7 @@ func buildMihomoGroupsNode(plan ir.CompiledPlan, target ir.Target, providerNames
 
 		seq.Content = append(seq.Content, buildPairsMappingNode(pairs))
 	}
-	return seq
+	return seq, nil
 }
 
 func normalizeMihomoPolicy(name string, target ir.Target) string {
@@ -1372,7 +1415,7 @@ func buildMihomoRuleProvidersNode(sets []ir.RemoteRuleSet, target ir.Target) (*y
 	return rpMap, emitted, domains
 }
 
-func buildMihomoRulesNode(plan ir.CompiledPlan, target ir.Target, emitted map[string]bool) (*yaml.Node, error) {
+func buildMihomoRulesNode(ctx context.Context, plan ir.CompiledPlan, target ir.Target, emitted map[string]bool) (*yaml.Node, error) {
 	seq := &yaml.Node{Kind: yaml.SequenceNode}
 	primary := normalizeMihomoPolicy(resolvePrimaryGroupTag(plan, "PROXY"), target)
 	validTarget := func(name string) bool {
@@ -1381,6 +1424,9 @@ func buildMihomoRulesNode(plan ir.CompiledPlan, target ir.Target, emitted map[st
 
 	existingRuleSets := make(map[string]bool)
 	for _, r := range plan.Rules {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if strings.EqualFold(strings.TrimSpace(r.Type), "RULE-SET") {
 			existingRuleSets[r.Payload] = true
 		}
@@ -1388,6 +1434,9 @@ func buildMihomoRulesNode(plan ir.CompiledPlan, target ir.Target, emitted map[st
 
 	if target != ir.TargetClashR {
 		for _, rs := range plan.RemoteRuleSets {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if !emitted[rs.Tag] || existingRuleSets[rs.Tag] {
 				continue
 			}
@@ -1402,12 +1451,15 @@ func buildMihomoRulesNode(plan ir.CompiledPlan, target ir.Target, emitted map[st
 			if rs.Behavior == "ipcidr" {
 				line += ",no-resolve"
 			}
-			seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: line})
+			seq.Content = append(seq.Content, stringYAMLNode(line))
 		}
 	}
 
 	hasMatch := false
 	for _, r := range plan.Rules {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		rType := strings.ToUpper(strings.TrimSpace(r.Type))
 		if rType == "" {
 			continue
@@ -1436,14 +1488,14 @@ func buildMihomoRulesNode(plan ir.CompiledPlan, target ir.Target, emitted map[st
 		default:
 			line = fmt.Sprintf("%s,%s,%s", rType, r.Payload, rTarget)
 		}
-		seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: line})
+		seq.Content = append(seq.Content, stringYAMLNode(line))
 	}
 
 	if !hasMatch {
 		if !validTarget(primary) {
 			return nil, fmt.Errorf("%w: Mihomo default rule target contains a field separator", ErrRuleIncompatible)
 		}
-		seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "MATCH," + primary})
+		seq.Content = append(seq.Content, stringYAMLNode("MATCH,"+primary))
 	}
 	return seq, nil
 }

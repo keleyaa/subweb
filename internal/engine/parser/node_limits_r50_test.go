@@ -16,7 +16,7 @@ func TestR50NodeYAMLKeyAndHeaderBudgets(t *testing.T) {
 		if err := yaml.Unmarshal([]byte(body), &root); err != nil {
 			t.Fatal(err)
 		}
-		if err := checkYAMLNodeFields(t.Context(), &root); err == nil {
+		if rejected, err := filterYAMLNodeFields(t.Context(), &root); err != nil || !rejected[0] {
 			t.Fatal("oversized node collection passed")
 		}
 	}
@@ -24,9 +24,9 @@ func TestR50NodeYAMLKeyAndHeaderBudgets(t *testing.T) {
 
 func TestR50NodeYAMLFlowPrecheck(t *testing.T) {
 	for _, body := range []string{
-		"proxies: [{alpn: [" + strings.Repeat("h2,", 33) + "]}]",
-		"{\"proxies\": [{\"extra\": [" + strings.Repeat("1.5,", 513) + "]}]}",
-		"proxies:\n- extra: &values [" + strings.Repeat("1.5,", 513) + "]",
+		"proxies: [{alpn: [" + strings.Repeat("h2,", 1025) + "]}]",
+		"{\"proxies\": [{\"extra\": [" + strings.Repeat("1.5,", 1025) + "]}]}",
+		"proxies:\n- extra: &values [" + strings.Repeat("1.5,", 1025) + "]",
 	} {
 		if err := precheckYAML(t.Context(), []byte(body)); err == nil {
 			t.Fatal("oversized flow field reached the AST decoder")

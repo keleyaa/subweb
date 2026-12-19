@@ -60,13 +60,13 @@ func ProcessWithDialers(ctx context.Context, nodes []ir.ProxyNode, opts ir.Conve
 	var err error
 
 	if opts.Include != "" {
-		includeRe, err = compilePCRE("include", opts.Include)
+		includeRe, err = compilePCRE(ctx, budget, "include", opts.Include)
 		if err != nil {
 			return nil, nil, err
 		}
 	}
 	if opts.Exclude != "" {
-		excludeRe, err = compilePCRE("exclude", opts.Exclude)
+		excludeRe, err = compilePCRE(ctx, budget, "exclude", opts.Exclude)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -184,7 +184,10 @@ func ProcessWithDialers(ctx context.Context, nodes []ir.ProxyNode, opts ir.Conve
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	processed, dependencyFiltered := d.resolve(ctx, nodes, processed, opts)
+	processed, dependencyFiltered, err := d.resolve(ctx, budget, nodes, processed, opts)
+	if err != nil {
+		return nil, nil, err
+	}
 	filtered = append(filtered, dependencyFiltered...)
 	out := make([]ir.ProxyNode, len(processed))
 	for i := range processed {
@@ -211,21 +214,26 @@ func isBuiltinDialer(name string) bool {
 	}
 }
 
-func compilePCRE(field, pattern string) (*regexp2.Regexp, error) {
+func compilePCRE(ctx context.Context, budget *regexbudget.Budget, field, pattern string) (*regexp2.Regexp, error) {
 	if len(pattern) > maxRegexLength {
 		return nil, Error{
 			Code:   "invalid_regex",
 			Detail: fmt.Sprintf("%s regex exceeds %d bytes", field, maxRegexLength),
 		}
 	}
-	re, err := regexp2.Compile(pattern, regexp2.None)
+	re, err := budget.Compile(ctx, pattern)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if errors.Is(err, regexbudget.ErrLimit) {
+		return nil, classifyMatchError(field, err)
+	}
 	if err != nil {
 		return nil, Error{
 			Code:   "invalid_regex",
 			Detail: fmt.Sprintf("invalid %s regex: %v", field, err),
 		}
 	}
-	re.MatchTimeout = RegexMatchTimeout
 	return re, nil
 }
 

@@ -41,7 +41,7 @@ const (
 	// MaxRuleListBytes bounds the download size of one remote ruleset.
 	MaxRuleListBytes = 4 << 20
 	maxRuleBodyBytes = 32 << 20
-	// Count remote items before deduplication, once per decoded list.
+	// Count remote items on each evaluation, before deduplication.
 	maxRuleListItems  = maxRules
 	maxTotalRuleItems = 2 * maxRules
 	healthCheckURL    = "https://www.gstatic.com/generate_204"
@@ -678,18 +678,20 @@ func (c *Compiler) compileINI(ctx context.Context, opts ir.ConversionOptions, na
 			return Result{}, err
 		}
 		if rs.kind == "literal" {
-			parts := strings.Split(rs.literal, ",")
-			t := strings.ToUpper(strings.TrimSpace(parts[0]))
+			kind, rest, hasPayload := strings.Cut(rs.literal, ",")
+			t := strings.ToUpper(strings.TrimSpace(kind))
 			if t == "FINAL" || t == "MATCH" {
 				if err := addRule(ir.Rule{Type: "MATCH", Target: rs.group}); err != nil {
 					return Result{}, err
 				}
-			} else if len(parts) >= 2 {
-				payload := strings.TrimSpace(parts[1])
+			} else if hasPayload {
+				raw, options, _ := strings.Cut(rest, ",")
+				payload := strings.TrimSpace(raw)
 				nr := false
-				for _, opt := range parts[2:] {
+				for opt := range strings.SplitSeq(options, ",") {
 					if strings.EqualFold(strings.TrimSpace(opt), "no-resolve") {
 						nr = true
+						break
 					}
 				}
 				normType, ok := normalizeRuleType(t)
@@ -916,19 +918,28 @@ func parseClassicRuleLine(line, group string, addRule func(ir.Rule) error) error
 }
 
 func parseINIGroup(v string) (iniGroup, bool) {
-	parts := strings.Split(strings.TrimSpace(v), "`")
-	if len(parts) < 3 {
+	name, v, ok := strings.Cut(strings.TrimSpace(v), "`")
+	if !ok {
 		return iniGroup{}, false
 	}
-	g := iniGroup{name: strings.TrimSpace(parts[0]), typ: strings.ToLower(strings.TrimSpace(parts[1]))}
-	rest := parts[2:]
+	kind, rest, ok := strings.Cut(v, "`")
+	if !ok {
+		return iniGroup{}, false
+	}
+	g := iniGroup{name: strings.TrimSpace(name), typ: strings.ToLower(strings.TrimSpace(kind))}
 	switch g.typ {
 	case "url-test", "fallback", "load-balance":
-		if len(rest) < 3 {
+		optStart := strings.LastIndexByte(rest, '`')
+		if optStart < 0 {
 			return iniGroup{}, false
 		}
-		g.url = strings.TrimSpace(rest[len(rest)-2])
-		opt := strings.Split(rest[len(rest)-1], ",")
+		urlStart := strings.LastIndexByte(rest[:optStart], '`')
+		if urlStart < 0 {
+			return iniGroup{}, false
+		}
+		g.url = strings.TrimSpace(rest[urlStart+1 : optStart])
+		opt := strings.SplitN(rest[optStart+1:], ",", 4)
+		rest = rest[:urlStart]
 		if len(opt) > 3 || g.url == "" {
 			return iniGroup{}, false
 		}
@@ -948,13 +959,15 @@ func parseINIGroup(v string) (iniGroup, bool) {
 				return iniGroup{}, false
 			}
 		}
-		rest = rest[:len(rest)-2]
 	case "select":
 	default:
 		return iniGroup{}, false
 	}
-	for _, m := range rest {
+	for m := range strings.SplitSeq(rest, "`") {
 		if m = strings.TrimSpace(m); m != "" {
+			if len(g.members) >= maxGroupMembers {
+				return iniGroup{}, false
+			}
 			g.members = append(g.members, m)
 		}
 	}

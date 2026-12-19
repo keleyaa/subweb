@@ -41,10 +41,20 @@ func renderSingBoxContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Con
 // A reject action has no selectable outbound. Resolve references before
 // filtering the groups, including forward references to reject-only groups.
 func singBoxRejectGroups(plan ir.CompiledPlan) (map[string]bool, bool) {
+	pure, mixed, _ := singBoxRejectGroupsContext(context.Background(), plan)
+	return pure, mixed
+}
+
+func singBoxRejectGroupsContext(ctx context.Context, plan ir.CompiledPlan) (map[string]bool, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	if !slices.ContainsFunc(plan.Groups, func(g ir.ProxyGroup) bool {
-		return slices.ContainsFunc(g.Proxies, isRejectTarget)
+		return slices.ContainsFunc(g.Proxies, func(name string) bool {
+			return ctx.Err() != nil || isRejectTarget(name)
+		})
 	}) {
-		return nil, false
+		return nil, false, ctx.Err()
 	}
 	groups := make(map[string][]string, len(plan.Groups))
 	for _, g := range plan.Groups {
@@ -58,7 +68,7 @@ func singBoxRejectGroups(plan ir.CompiledPlan) (map[string]bool, bool) {
 	mixed := false
 	var rejects func(string) bool
 	rejects = func(tag string) bool {
-		if nodes[tag] {
+		if ctx.Err() != nil || nodes[tag] {
 			return false
 		}
 		members, group := groups[tag]
@@ -72,6 +82,9 @@ func singBoxRejectGroups(plan ir.CompiledPlan) (map[string]bool, bool) {
 		pure[tag] = false
 		hasReject, hasOutbound := false, false
 		for _, member := range members {
+			if ctx.Err() != nil {
+				return false
+			}
 			if rejects(member) {
 				hasReject = true
 			} else if _, ok := groups[member]; ok || nodes[member] || isDirectTarget(member) {
@@ -83,9 +96,12 @@ func singBoxRejectGroups(plan ir.CompiledPlan) (map[string]bool, bool) {
 		return pure[tag]
 	}
 	for name := range groups {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
 		rejects(name)
 	}
-	return pure, mixed
+	return pure, mixed, ctx.Err()
 }
 
 // SingBoxDropsRejectChoice reports whether a selector loses a reject member.
@@ -242,7 +258,10 @@ func buildSingBoxConfigContext(ctx context.Context, plan ir.CompiledPlan, opts i
 		}
 		valid[n] = true
 	}
-	pure, _ := singBoxRejectGroups(plan)
+	pure, _, err := singBoxRejectGroupsContext(ctx, plan)
+	if err != nil {
+		return nil, err
+	}
 	for _, g := range plan.Groups {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -665,6 +684,14 @@ func singboxDNSContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conver
 	if primary == "" && !preserve {
 		return jm{"servers": servers, "rules": singBoxRejectDNSRules(route), "final": sbBootstrapTag}, nil
 	}
+	var nodeIndex map[string]dnsSourceOutbound
+	if preserve && src.SourceIndex != 0 {
+		var err error
+		nodeIndex, err = indexDNSOutbounds(ctx, plan, valid)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var rules []jm
 	detourFor := func(s ir.DNSServer, fallback string) (string, error) {
 		if s.DetourTag == "" {
@@ -710,19 +737,11 @@ func singboxDNSContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conver
 		if !s.DetourNode {
 			return "", ErrDNSDetour
 		}
-		var target string
-		for _, node := range plan.Nodes {
-			if node.SourceIndex == src.SourceIndex && node.SourceName == s.DetourTag && valid[node.Name] {
-				if target != "" {
-					return "", ErrDNSDetour
-				}
-				target = node.Name
-			}
-		}
-		if target == "" {
+		entry := nodeIndex[s.DetourTag]
+		if entry.name == "" || entry.ambiguous {
 			return "", ErrDNSDetour
 		}
-		return target, nil
+		return entry.name, nil
 	}
 
 	directServers := []ir.DNSServer{{Type: "https", Host: "dns.alidns.com", Path: "/dns-query"}}
@@ -947,7 +966,10 @@ func singboxDNSContext(ctx context.Context, plan ir.CompiledPlan, opts ir.Conver
 		rules = append(hostRules, rules...)
 	}
 	if preserveHosts && len(src.Hosts) > 0 {
-		hostRules, _ := singboxStaticHostRules(src.Hosts)
+		hostRules, _, err := singboxStaticHostRulesContext(ctx, src.Hosts)
+		if err != nil {
+			return nil, err
+		}
 		rules = append(hostRules, rules...)
 	}
 	hasGeositeCN := false
@@ -1130,6 +1152,11 @@ func appendSingBoxDNSAction(rules []jm, rule jm, tag string, last bool) []jm {
 var dnsHostLabel = regexp.MustCompile(`^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$`)
 
 func singboxStaticHostRules(hosts map[string]string) (rules []jm, dropped int) {
+	rules, dropped, _ = singboxStaticHostRulesContext(context.Background(), hosts)
+	return rules, dropped
+}
+
+func singboxStaticHostRulesContext(ctx context.Context, hosts map[string]string) (rules []jm, dropped int, err error) {
 	names := make([]string, 0, len(hosts))
 	for name := range hosts {
 		names = append(names, name)
@@ -1141,6 +1168,9 @@ func singboxStaticHostRules(hosts map[string]string) (rules []jm, dropped int) {
 	// wildcard hosts whose answer owner must match the queried domain.
 hostsLoop:
 	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
 		domain := strings.ToLower(strings.TrimSuffix(name, "."))
 		if len(domain) > 253 || seen[domain] {
 			dropped++
@@ -1154,6 +1184,9 @@ hostsLoop:
 		}
 		answers := make(map[string][]string, 2)
 		for raw := range strings.SplitSeq(hosts[name], ",") {
+			if err := ctx.Err(); err != nil {
+				return nil, 0, err
+			}
 			ip, err := netip.ParseAddr(strings.TrimSpace(raw))
 			if err != nil || ip.Zone() != "" {
 				dropped++
@@ -1174,7 +1207,7 @@ hostsLoop:
 			rules = append(rules, rule)
 		}
 	}
-	return rules, dropped
+	return rules, dropped, ctx.Err()
 }
 
 func singboxRoute(plan ir.CompiledPlan, primary string, valid, pure map[string]bool) (jm, string, error) {
@@ -1215,6 +1248,7 @@ func singboxRouteContext(ctx context.Context, plan ir.CompiledPlan, primary stri
 		}
 		return nil, false
 	}
+	namedRuleSets := make(map[string]bool, len(plan.RemoteRuleSets))
 	for _, rs := range plan.RemoteRuleSets {
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
@@ -1224,6 +1258,7 @@ func singboxRouteContext(ctx context.Context, plan ir.CompiledPlan, primary stri
 				return nil, "", fmt.Errorf("%w: conflicting sing-box rule-set declarations for tag %q", ErrRuleIncompatible, rs.Tag)
 			}
 			addSet(rs.Tag, rs.SingBoxURL)
+			namedRuleSets[rs.Tag] = true
 		}
 	}
 	for _, r := range plan.Rules {
@@ -1284,13 +1319,7 @@ func singboxRouteContext(ctx context.Context, plan ir.CompiledPlan, primary stri
 				rule["rule_set"] = []string{tag}
 			}
 		case "RULE-SET":
-			found := false
-			for _, rs := range plan.RemoteRuleSets {
-				if rs.Tag == r.Payload && rs.SingBoxURL != "" {
-					found = true
-				}
-			}
-			if !found {
+			if !namedRuleSets[r.Payload] {
 				continue
 			}
 			rule["rule_set"] = []string{r.Payload}
