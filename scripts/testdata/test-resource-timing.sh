@@ -37,4 +37,26 @@ sample 54 20 100 > "$work/three"
 require_failure 'invalid resource timing sample'
 printf 'PASS\n' > "$work/three"
 require_failure 'resource timing requires three complete matching runs'
+
+for round in 50 51; do
+  script="../verify-resource-r${round}.sh"
+  if ! grep -Fq 'resource-timing.awk,dst=/timing.awk,readonly' "$script" ||
+      ! grep -Fq 'awk -f /timing.awk /tmp/test-1.log /tmp/test-2.log /tmp/test-3.log' "$script"; then
+    printf 'R%s resource script is missing the timing gate\n' "$round" >&2
+    exit 1
+  fi
+  for package in engine/parser engine/ruleset engine store; do
+    case "$package" in
+      engine/parser) selector='^TestR50(YAML|MaximumLegitimateSubscription)' ;;
+      store) selector='^TestOpenLargeDatabaseIsCheap$' ;;
+      *) selector='^TestR50' ;;
+    esac
+    runs=$(awk -v package="$package" -v selector="'$selector'" \
+      '$1 == "run_check" && $3 == package && $4 == selector { print $NF }' "$script")
+    if test "$runs" != 3; then
+      printf 'R%s %s must run three timing processes\n' "$round" "$package" >&2
+      exit 1
+    fi
+  done
+done
 printf 'Resource timing self-test passed\n'

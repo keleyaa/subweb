@@ -53,3 +53,5 @@
 - [R54 修复与验收记录](verification/r54-audit.md)覆盖 YAML 行首 BOM、模糊测试、确定性工作量断言与容器计时中位数。
 
 - [R55 修复与验收记录](verification/r55-audit.md)覆盖连续流首 BOM、规则集预检与解码对齐、R50/R52 测试稳定性和 1 GiB 容器复验。
+
+- [R56 修复与验收记录](verification/r56-audit.md)覆盖订阅 YAML 流首 BOM 规范化、Base64 入口回归、完整 4 MiB 容器验收及 R50/R51 独立计时门禁。
