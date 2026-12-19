@@ -67,6 +67,8 @@ func looksLikeYAMLConfig(ctx context.Context, text string) bool {
 // line BOMs also repairs the document structure. Both trees must pass the
 // same limits. With no stripped BOM, the normal path needs just one decode.
 func subscriptionYAML(ctx context.Context, raw, cleaned []byte) (*yaml.Node, error) {
+	raw = yamlcheck.TrimStreamBOMs(raw)
+	cleaned = yamlcheck.TrimStreamBOMs(cleaned)
 	if len(bytes.Trim(raw, "\r\n")) == len(cleaned) {
 		return validateYAMLAST(ctx, cleaned)
 	}
@@ -115,6 +117,7 @@ func sameYAMLStructure(a, b *yaml.Node) bool {
 
 // validateYAMLAST checks structure, alias limits and mapping keys before Node.Decode.
 func validateYAMLAST(ctx context.Context, data []byte) (*yaml.Node, error) {
+	data = yamlcheck.TrimStreamBOMs(data)
 	if err := precheckYAML(ctx, data); err != nil {
 		return nil, err
 	}
@@ -123,6 +126,7 @@ func validateYAMLAST(ctx context.Context, data []byte) (*yaml.Node, error) {
 
 // Both subscriptionYAML and validateYAMLAST precheck the exact input first.
 func decodeYAMLAST(ctx context.Context, data []byte) (*yaml.Node, error) {
+	data = yamlcheck.TrimStreamBOMs(data)
 	data = validUTF8Bytes(data)
 	var root yaml.Node
 	decoder := yaml.NewDecoder(subscriptionReader{ctx, bytes.NewReader(data)})

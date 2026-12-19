@@ -37,6 +37,11 @@ func FuzzPrecheckVsYAML(f *testing.F) {
 		f.Add("\uFEFF\uFEFF" + flow + separator)
 		f.Add("\uFEFF\uFEFF[red, green," + separator + "blue, yellow]" + separator)
 	}
+	for _, separator := range []string{"\n", "\r", "\u0085", "\u2028", "\u2029", "\r\n"} {
+		for _, prefix := range []string{"a", "0", "#", "|", "-", ";"} {
+			f.Add("\uFEFF\uFEFF" + separator + prefix + flow + "\n")
+		}
+	}
 	f.Fuzz(func(t *testing.T, input string) {
 		if len(input) > 4096 {
 			return
@@ -57,7 +62,7 @@ func FuzzPrecheckVsYAML(f *testing.F) {
 		}
 		const nodeAllowance = 16
 		limit := limits.Collections + limits.Commas + limits.Entries + limits.Mappings + nodeAllowance
-		decoder := yaml.NewDecoder(bytes.NewBufferString(input))
+		decoder := yaml.NewDecoder(bytes.NewReader(TrimStreamBOMs(data)))
 		count := 0
 		for {
 			var root yaml.Node
