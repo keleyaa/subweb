@@ -1,9 +1,9 @@
 # Compare matching timing samples from three fresh test processes.
 FNR == 1 { run++ }
-/r5[3-5]_timing_ns=/ {
+/r5[0-5]_timing_ns=/ {
   elapsed = limit = -1
   for (i = 1; i <= NF; i++) {
-    if ($i ~ /^r5[3-5]_timing_ns=[0-9]+$/) {
+    if ($i ~ /^r5[0-5]_timing_ns=[0-9]+$/) {
       split($i, value, "=")
       metric = value[1]
       elapsed = value[2] + 0

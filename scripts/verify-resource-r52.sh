@@ -9,6 +9,7 @@ chmod 755 "$work"
 : > "$work/covered.tsv"
 arch=$(docker info --format '{{.Architecture}}')
 case "$arch" in aarch64|arm64) arch=arm64;; x86_64|amd64) arch=amd64;; *) echo "unsupported Docker architecture $arch" >&2; exit 1;; esac
+bash scripts/testdata/test-resource-timing.sh
 docker image inspect "$image" >/dev/null
 for pkg in engine engine/ir engine/parser engine/ruleset engine/yamlcheck engine/pipeline engine/renderer netguard ratelimit httpapi app ctl store config submeta; do
  name=${pkg//\//-}
@@ -17,29 +18,36 @@ done
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c ./cmd/subweb -o "$work/command.test"
 chmod 755 "$work"/*.test
 run_check() {
- local stage=$1 pkg=$2 pattern=$3 ceiling=$4
+ local stage=$1 pkg=$2 pattern=$3 ceiling=$4 runs=${5:-1}
  local name=${pkg//\//-}
  printf '\nR52 stage=%s package=%s ceiling=%s selector=%s\n' "$stage" "$pkg" "$ceiling" "$pattern"
  docker run --rm --pull never --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --memory 1g --memory-swap 1g --cpus 1 \
-  --pids-limit 256 --user 65532:65532 --no-healthcheck -e GOMAXPROCS=4 -e R52_RESOURCE_CHECK=1 \
+  --pids-limit 256 --user 65532:65532 --no-healthcheck -e GOMAXPROCS=4 \
   --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 \
   --mount "type=bind,src=$work/$name.test,dst=/check.test,readonly" \
+  --mount "type=bind,src=$PWD/scripts/testdata/resource-timing.awk,dst=/timing.awk,readonly" \
   --entrypoint /bin/sh "$image" -ec '
    cd /sys/fs/cgroup
    test "$(cat memory.max)" = 1073741824
    test "$(cat memory.swap.max)" = 0
    test "$(cat cpu.max)" = "100000 100000"
    test "$(cat pids.max)" = 256
-   if /check.test -test.v -test.run "$1" -test.count=1 -test.timeout 180s > /tmp/test.log 2>&1; then
-    cat /tmp/test.log
-   else
-    cat /tmp/test.log
-    exit 1
-   fi
-   if grep -Fq "no tests to run" /tmp/test.log; then
-    echo "resource selector did not execute a test" >&2
-    exit 1
+   run=1
+   while test "$run" -le "$3"; do
+    log="/tmp/test-$run.log"
+    result=0
+    /check.test -test.v -test.run "$1" -test.count=1 -test.timeout 180s > "$log" 2>&1 || result=$?
+    cat "$log"
+    test "$result" = 0
+    if grep -Fq "no tests to run" "$log"; then
+     echo "resource selector did not execute a test" >&2
+     exit 1
+    fi
+    run=$((run + 1))
+   done
+   if test "$3" = 3; then
+    awk -f /timing.awk /tmp/test-1.log /tmp/test-2.log /tmp/test-3.log
    fi
    peak=$(cat memory.peak)
    echo "memory.peak=$peak"
@@ -47,7 +55,7 @@ run_check() {
    grep -qx "oom 0" memory.events
    grep -qx "oom_kill 0" memory.events
    test "$peak" -lt "$2"
-  ' sh "$pattern" "$ceiling"
+  ' sh "$pattern" "$ceiling" "$runs"
  printf '%s\t%s\n' "$pkg" "$pattern" >> "$work/covered.tsv"
 }
 run_history() {
@@ -97,7 +105,11 @@ for pkg in engine/ir engine/parser engine/renderer engine/yamlcheck httpapi; do
  names=$(go test "./internal/$pkg" -list '^TestR52' | sed -n '/^TestR52/p')
  while IFS= read -r test_name; do
   [[ -n $test_name ]] || continue
-  run_check R52 "$pkg" "^$test_name$" 262144000
+  case "$test_name" in
+   TestR52NameCollisions|TestR52FakeIPRegex|TestR52InlineMergeBudget)
+    run_check R52 "$pkg" "^$test_name$" 262144000 3 ;;
+   *) run_check R52 "$pkg" "^$test_name$" 262144000 ;;
+  esac
  done <<< "$names"
 done
 run_check 3 command '^TestR52OSPipeCancellation$' 262144000
@@ -125,9 +137,9 @@ done
 run_check R51 command '^TestR51MigrationReaderCancellation$' 262144000
 
 # Retain the PRD implementation order in the acceptance run.
-run_check 1 engine/parser '^TestR50(YAML|MaximumLegitimateSubscription)' 262144000
-run_check 1 engine/ruleset '^TestR50' 262144000
-run_check 1 engine '^TestR50' 262144000
+run_check 1 engine/parser '^TestR50(YAML|MaximumLegitimateSubscription)' 262144000 3
+run_check 1 engine/ruleset '^TestR50' 262144000 3
+run_check 1 engine '^TestR50' 262144000 3
 run_check 1 engine/yamlcheck '^TestR50' 262144000
 run_history engine/parser
 run_history engine/ruleset
@@ -150,6 +162,7 @@ run_check 3 httpapi '^TestR50' 262144000
 run_check 4 app '^TestR50' 262144000
 run_check 4 ctl '^TestR50' 262144000
 run_check 4 store '^TestR50' 262144000
+run_check 4 store '^TestOpenLargeDatabaseIsCheap$' 262144000 3
 run_check 4 command '^TestR4[789]' 262144000
 
 # Cover every remaining historical test once. The explicit cases above split

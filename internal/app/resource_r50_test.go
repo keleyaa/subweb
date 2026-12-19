@@ -1,10 +1,12 @@
 package app
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -21,36 +23,37 @@ func TestR50AdminSocketCanonical(t *testing.T) {
 }
 
 func TestR50IdleProgressAndStall(t *testing.T) {
-	a, b := net.Pipe()
-	defer a.Close()
-	defer b.Close()
-	progress := &idleConn{Conn: a, idle: 80 * time.Millisecond, end: time.Now().Add(time.Second)}
-	done := make(chan error, 1)
-	go func() {
+	synctest.Test(t, func(t *testing.T) {
+		a, b := net.Pipe()
+		defer a.Close()
+		defer b.Close()
+		progress := &idleConn{Conn: a, idle: 80 * time.Millisecond, end: time.Now().Add(time.Second)}
+		done := make(chan error, 1)
+		go func() {
+			for range 8 {
+				time.Sleep(25 * time.Millisecond)
+				if _, err := b.Write([]byte("x")); err != nil {
+					done <- err
+					return
+				}
+			}
+			done <- nil
+		}()
+		var buf [1]byte
 		for range 8 {
-			time.Sleep(25 * time.Millisecond)
-			if _, err := b.Write([]byte("x")); err != nil {
-				done <- err
-				return
+			if n, err := progress.Read(buf[:]); err != nil || n != 1 || buf[0] != 'x' {
+				t.Fatalf("progress returned %d bytes, err=%v", n, err)
 			}
 		}
-		done <- nil
-	}()
-	for range 8 {
-		var buf [1]byte
-		if _, err := progress.Read(buf[:]); err != nil {
-			t.Fatalf("progress timed out %v", err)
+		if err := <-done; err != nil {
+			t.Fatal(err)
 		}
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	before := time.Now()
-	var buf [1]byte
-	if _, err := progress.Read(buf[:]); err == nil {
-		t.Fatal("stalled read did not time out")
-	}
-	if time.Since(before) > 400*time.Millisecond {
-		t.Fatal("idle timeout too slow")
-	}
+		before := time.Now()
+		if _, err := progress.Read(buf[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("stalled read returned %v", err)
+		}
+		if elapsed := time.Since(before); elapsed != progress.idle {
+			t.Fatalf("idle timeout %s, want %s", elapsed, progress.idle)
+		}
+	})
 }

@@ -2,8 +2,10 @@ package ruleset
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -47,30 +49,41 @@ func TestR50ClashPrecheck(t *testing.T) {
 }
 
 func TestR50ClashUniqueResource(t *testing.T) {
-	for _, n := range []int{50000, 150000} {
+	for _, fixture := range []struct {
+		entries   int
+		wantLimit bool
+	}{{50000, false}, {150000, true}} {
 		var b strings.Builder
 		b.WriteString("payload: [a.example]\n")
-		for i := range n {
+		for i := range fixture.entries {
 			fmt.Fprintf(&b, "k%d: 1\n", i)
 		}
 		data := []byte(b.String())
 		for _, workers := range []int{1, 4} {
-			t.Run(fmt.Sprintf("%d/%d", n, workers), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%d/%d", fixture.entries, workers), func(t *testing.T) {
+				var elapsed [4]time.Duration
 				var wg sync.WaitGroup
-				for range workers {
+				for i := range workers {
 					wg.Go(func() {
 						ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 						defer cancel()
 						start := time.Now()
-						_, err := parseClashPayloadItems(ctx, data)
-						elapsed := time.Since(start)
-						if elapsed > 200*time.Millisecond {
-							t.Errorf("slow cancellation %s", elapsed)
+						items, err := parseClashPayloadItems(ctx, data)
+						elapsed[i] = time.Since(start)
+						if errors.Is(err, context.DeadlineExceeded) {
+							return
 						}
-						t.Logf("elapsed=%s err=%v", elapsed, err)
+						if fixture.wantLimit {
+							if !errors.Is(err, ruleItemLimit(maxRuleListItems)) || len(items) != 0 {
+								t.Errorf("expected a ruleset limit, got %v", err)
+							}
+						} else if err != nil || !slices.Equal(items, []string{"a.example"}) {
+							t.Errorf("valid ruleset returned %d items and %v", len(items), err)
+						}
 					})
 				}
 				wg.Wait()
+				t.Logf("r50_timing_ns=%d limit_ns=200000000", max(elapsed[0], elapsed[1], elapsed[2], elapsed[3]).Nanoseconds())
 			})
 		}
 	}

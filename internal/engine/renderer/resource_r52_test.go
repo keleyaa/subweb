@@ -5,8 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -56,11 +56,12 @@ func TestR52ScalarNodeBytes(t *testing.T) {
 	}
 }
 func TestR52NameCollisions(t *testing.T) {
+	base := strings.Repeat("a", 500)
 	for _, target := range []ir.Target{ir.TargetSurge6, ir.TargetLoon, ir.TargetQuanX} {
 		t.Run(string(target), func(t *testing.T) {
 			p := ir.CompiledPlan{Target: target}
 			for i := range 10000 {
-				p.Nodes = append(p.Nodes, ir.ProxyNode{Name: strings.Repeat("a", 500) + fmt.Sprintf("%014b", i)})
+				p.Nodes = append(p.Nodes, ir.ProxyNode{Name: base + fmt.Sprintf("%014b", i)})
 			}
 			// Binary suffixes become delimiter-only names, all sanitized to the same base.
 			for i := range p.Nodes {
@@ -73,22 +74,23 @@ func TestR52NameCollisions(t *testing.T) {
 			q := normalizeTextNames(p)
 			elapsed := time.Since(start)
 			runtime.ReadMemStats(&b)
-			seen := map[string]bool{}
-			for _, n := range q.Nodes {
-				if seen[n.Name] {
-					t.Fatal("duplicate")
+			if len(q.Nodes) != len(p.Nodes) {
+				t.Fatalf("got %d names, want %d", len(q.Nodes), len(p.Nodes))
+			}
+			for i, node := range q.Nodes {
+				want := base
+				if i > 0 {
+					want += " " + strconv.Itoa(i+1)
 				}
-				seen[n.Name] = true
+				if node.Name != want {
+					t.Fatalf("name %d did not use the next collision suffix", i)
+				}
 			}
-			t.Logf("elapsed=%s allocated=%d", elapsed, b.TotalAlloc-a.TotalAlloc)
-			deadline := 50 * time.Millisecond
-			if os.Getenv("R52_RESOURCE_CHECK") == "1" {
-				deadline = 100 * time.Millisecond
-			}
-			if r52Race {
-				deadline = 5 * time.Second
-			}
-			if elapsed > deadline || b.TotalAlloc-a.TotalAlloc > 32<<20 {
+			allocated, allocations := b.TotalAlloc-a.TotalAlloc, b.Mallocs-a.Mallocs
+			t.Logf("allocated=%d allocations=%d r52_timing_ns=%d limit_ns=100000000", allocated, allocations, elapsed.Nanoseconds())
+			// Allow for the plan copy and map growth, and a fixed number of
+			// allocations per name. Reprobing old suffixes exceeds this bound.
+			if allocated > 32<<20 || allocations > uint64(8*len(p.Nodes)+512) {
 				t.Fatal("collision budget exceeded")
 			}
 		})
@@ -114,14 +116,24 @@ func TestR52NormalizeCancellation(t *testing.T) {
 func TestR52FakeIPRegex(t *testing.T) {
 	entry := "DOMAIN-REGEX," + strings.Repeat("()", 1800000) + ",fake-ip"
 	start := time.Now()
-	if _, issue := fakeIPRule(entry); issue == "" {
-		t.Fatal("long regex accepted")
+	_, issue := fakeIPRule(entry)
+	elapsed := time.Since(start)
+	if issue != "正则表达式超过长度上限" {
+		t.Fatalf("long regex missed the length guard: %q", issue)
 	}
-	if time.Since(start) > 20*time.Millisecond {
-		t.Fatal("regex parsing was not bounded")
+	if allocs := testing.AllocsPerRun(5, func() { _, _ = fakeIPRule(entry) }); allocs != 0 {
+		t.Fatalf("long regex rejection allocated %.0f times", allocs)
 	}
+	t.Logf("r52_timing_ns=%d limit_ns=20000000", elapsed.Nanoseconds())
 	if _, issue := fakeIPRule("DOMAIN-REGEX,^example[.]com$,fake-ip"); issue != "" {
 		t.Fatal(issue)
+	}
+	boundary := strings.Repeat("a", 4096)
+	if _, issue := fakeIPRule("DOMAIN-REGEX," + boundary + ",fake-ip"); issue != "" {
+		t.Fatalf("4096-byte regex rejected: %s", issue)
+	}
+	if _, issue := fakeIPRule("DOMAIN-REGEX," + boundary + "a,fake-ip"); issue != "正则表达式超过长度上限" {
+		t.Fatalf("4097-byte regex missed the length guard: %q", issue)
 	}
 }
 

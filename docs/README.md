@@ -51,3 +51,5 @@
 - [R53 修复与验收记录](verification/r53-audit.md)覆盖解析预算、渲染峰值、规则集缓存、运维信号与恢复属主。
 
 - [R54 修复与验收记录](verification/r54-audit.md)覆盖 YAML 行首 BOM、模糊测试、确定性工作量断言与容器计时中位数。
+
+- [R55 修复与验收记录](verification/r55-audit.md)覆盖连续流首 BOM、规则集预检与解码对齐、R50/R52 测试稳定性和 1 GiB 容器复验。
