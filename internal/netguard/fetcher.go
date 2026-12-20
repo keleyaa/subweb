@@ -39,7 +39,7 @@ const (
 	// Bound headers independently of the response body, including on redirects.
 	maxResponseHeaderBytes = 64 << 10
 
-	subwebAgent = "Subweb/1.0.0"
+	subwebAgent = "Subweb/1.0.1"
 
 	UAMihomo       = "mihomo/1.19.12 (" + subwebAgent + "; Clash.Meta)"
 	UASingBox      = "sing-box/1.14.7 (" + subwebAgent + ")"

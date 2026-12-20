@@ -1,5 +1,5 @@
 [Unit]
-Description=Subweb v1.0.0 Daily Embedded Database Backup
+Description=Subweb v1.0.1 Daily Embedded Database Backup
 Requires=docker.service
 After=docker.service subweb.service
 

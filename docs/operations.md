@@ -105,7 +105,7 @@ Redis 7 的 `PEXPIRETIME` 与显式导入时间保持精确比较。旧 Redis �
 
 ## 升级与回退
 
-**v1.0.0 审计修复升级清单**　升级已有站点前，逐项核对实际配置。仓库模板通过检查不能证明宿主机已同步。
+**v1.0.1 审计修复升级清单**　升级已有站点前，逐项核对实际配置。仓库模板通过检查不能证明宿主机已同步。
 
 1. 按[反向代理与端口](deployment.md#反向代理与端口)确认容器看到的代理来源，特别是 Docker bridge 的实际网关。`TRUSTED_PROXY_CIDR` 仅接受空值或单个地址，IPv4 用 `/32`，IPv6 和 `::ffff:` 映射地址用 `/128`。例如实际对端是 `172.18.0.1` 时填 `172.18.0.1/32`。旧的 `/8`、`/16`、`/24` 等网段会导致 `init`、`upgrade`、`doctor` 和 `verify` 校验失败。留空会忽略转发头，后方用户可能共用限流额度。
 2. 宿主机 Nginx 的 `client_max_body_size` 模板已从 `8m` 收紧为 `128k`。默认查询串上限 16,384 字节，托管 JSON 最多 112 KiB。若提高 `CONVERSION_MAX_REQUEST_BYTES`，请调整 `large_client_header_buffers`，使单个缓冲区能容纳完整请求行（含路径和 HTTP 版本），并将 `client_max_body_size` 与 `client_body_buffer_size` 同步设为至少 `16 KiB + 6 × 查询串上限`。否则托管创建或轮换可能在到达应用前收到 HTTP 413。

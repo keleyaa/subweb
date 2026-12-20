@@ -1,5 +1,5 @@
 [Unit]
-Description=Subweb v1.0.0 Single-Container Stack
+Description=Subweb v1.0.1 Single-Container Stack
 Requires=docker.service
 Wants=network-online.target
 After=docker.service network-online.target

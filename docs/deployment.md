@@ -17,14 +17,14 @@
 - 准备两个不同的域名分别提供工作台和转换 API。启用短链时再配置第三个域名。TLS 由宿主机反向代理终止，容器默认只发布到 `127.0.0.1:18080`。
 - 确认安装目录、默认项目名 subweb 和宿主机端口未被其他实例占用。两份 Compose 模板默认限制为 1 GiB、1 CPU、256 PID 和 4 路转换并发。评估[内存与磁盘用量](operations.md#内存与磁盘用量)后再调整。
 
-正式版标签（例如 `v1.0.0`）发布版本镜像并更新 `latest`。带预发布后缀（例如 `v1.0.0-rc1`）时只发布版本镜像，GitHub Release 标为预发布。部署时使用该版本的镜像摘要。本项目从 `v1.0.0` 开始独立发布。安装其他版本时，请同步替换下方示例中的版本号。
+正式版标签（例如 `v1.0.1`）发布版本镜像并更新 `latest`。带预发布后缀（例如 `v1.0.1-rc1`）时只发布版本镜像，GitHub Release 标为预发布。部署时使用该版本的镜像摘要。本项目从 `v1.0.0` 开始独立发布。安装其他版本时，请同步替换下方示例中的版本号。
 
 1. **校验并解压**。从可信的 GitHub Release 取得同版本的 `subweb-<版本>-linux-<架构>.tar.gz` 和 `SHA256SUMS.txt`。在下载目录执行以下 Bash 示例。先替换版本和架构。目标目录已存在时停止，避免覆盖原部署。
 
    ```bash
    (
      set -euo pipefail
-     version=v1.0.0
+     version=v1.0.1
      arch=amd64
      archive="subweb-${version}-linux-${arch}.tar.gz"
      awk -v file="$archive" '$2 == file { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS.txt |
