@@ -1,6 +1,6 @@
 # R50 v1.0.0 审计修复验收
 
-2026-12-18，在 `codex/r50-audit-fixes` 分支，以 `ce637c7` 加本轮未提交改动验收。实施顺序为阶段 1、2、3、4。全部测试使用合成输入、临时副本或隔离容器，未连接香港服务器，未提交、推送或部署。旧目录 `/Users/li/Desktop/GitHub/subweb` 保持原状。
+2026-12-18，在 `codex/r50-audit-fixes` 分支，以 `ce637c7` 加本轮未提交改动验收。实施顺序为阶段 1、2、3、4。全部测试使用合成输入、临时副本或隔离容器，验收时尚未提交，未连接香港服务器、推送或部署。
 
 环境为 macOS arm64、Go 1.27.5、Node.js 24.14.1、npm 11.21.0、Docker Desktop Linux arm64 引擎 29.10.2、Compose 5.8.1。浏览器门禁使用 Chrome 159.0.8154.108。
 
@@ -50,7 +50,7 @@ docker compose -f compose.yaml --env-file .env.example config --quiet
 bash scripts/verify-resource-r50.sh
 ```
 
-- Go 全量竞态测试包含 19 个有测试的包，覆盖现有 R47、R48、R49 和新增 R50 用例。`scripts/fixtures/r50-nginx` 可编译。
+- Go 全量竞态测试包含 19 个有测试的包，覆盖现有 R47、R48、R49 和新增 R50 用例。
 - 前端 17 个文件、393 个用例通过，类型检查与构建成功。Vite 对运行时 `/conf/config.js` 保留既有非模块脚本提示。
 - 浏览器验证 Vue、非 443 HTTPS、canonical、Open Graph、CSP、单尾点 Host、CORS 诊断、同源短链创建和 302 跳转。双尾点 Host 返回 421，外站或错误端口 Origin 返回 403。
 - 真实 Nginx 1.29.4 代理通过 8,192 字节 `Location` 的 302。64 与 112 KiB POST 后 `client_body_temp` 无文件。既有 128 KiB 上限与多一字节拒绝用例继续通过。
@@ -121,6 +121,6 @@ bash scripts/verify-resource-r50.sh
 1. 同步 `deploy/nginx/subweb.conf` 的 R50 变更，保留线上域名、证书和实际路径，然后执行 `nginx -t && systemctl reload nginx`。
 2. 同步 `deploy/systemd/subweb-backup.service` 至实际单元路径，包含 `Requires=docker.service` 与 `After=docker.service subweb.service`，执行 `systemctl daemon-reload`。
 3. 核对生产 `TRUSTED_PROXY_CIDR` 为实际单地址，并按业务需要决定是否关闭 `CUSTOM_BACKEND_ENABLED`。
-4. 按[香港线上 R50 运维清单](../operations.md#香港线上-r50-必须同步宿主机配置)验证长短链目标 302、托管写入、备份及 `verify-backup`。
+4. 按[香港线上宿主机配置同步](../operations.md#香港线上宿主机配置同步)验证长短链目标 302、托管写入、备份及 `verify-backup`。
 
 复跑需要已有 Go 工具链、模块、Docker cgroup v2 及脚本固定的门禁镜像。完整部署门禁还需要 Linux 的 `systemd-analyze`，macOS 可以使用前述容器包装方式。容器中仅使用合成数据。

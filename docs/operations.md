@@ -113,12 +113,12 @@ Redis 7 的 `PEXPIRETIME` 与显式导入时间保持精确比较。旧 Redis �
 
 ### 香港线上宿主机配置同步
 
-R50、R51 与 R52 的镜像升级须配套同步宿主机 Nginx 配置与三个 systemd 服务单元。`upgrade` 不会替换宿主机模板，仅更新镜像无法应用这些修复。保留当前站点域名、证书、上游端口及本机安装路径，对照新发行包合并配置。
+从较早版本升级到包含审计修复的镜像时，须配套同步宿主机 Nginx 配置与三个 systemd 服务单元。`upgrade` 不会替换宿主机模板。保留当前站点域名、证书、上游端口及本机安装路径，对照新发行包合并配置。
 
 - 将 `deploy/nginx/subweb.conf` 的改动同步到宿主机已启用的 Subweb Nginx 配置。确认 `keepalive_timeout 50s`、`client_body_buffer_size 128k`、`proxy_buffer_size 24k`、`proxy_buffering on`、`proxy_max_temp_file_size 0`、`proxy_buffers 64 128k`、`proxy_busy_buffers_size 256k` 均已生效。随后执行 `nginx -t && systemctl reload nginx`。
 - 同步 `deploy/systemd/subweb.service`、`deploy/systemd/subweb-backup.service` 和 `deploy/systemd/subweb-backup-verify.service` 到宿主机对应的 `/etc/systemd/system/` 路径，保留本机安装路径。三个单元均须设置 `KillMode=mixed`。备份单元还须保留 `Requires=docker.service` 与 `After=docker.service subweb.service`。执行 `systemctl daemon-reload`，核对服务和 timer 状态。
 - 核对 `TRUSTED_PROXY_CIDR` 为实际代理单地址。公开站点不需要自定义后端时，可设 `CUSTOM_BACKEND_ENABLED=false`。该功能继续保持兼容默认值 `true`。
-- 使用合成数据验证长目标短链的 302、托管写入、备份与 `verify-backup`。上线验收和生产变更需另行授权，本轮代码验收未连接或修改香港线上服务。
+- 使用合成数据验证长目标短链的 302、托管写入、备份与 `verify-backup`。使用站点实际配置单独完成上线验收，并保存脱敏结果。
 
 R51 为 CLI 子进程设置独立进程组，取消时仅发送一次 SIGINT。容器写库和离线备份使用可识别的临时容器名，取消后在独立的 30 秒清理窗口内处理自动删除竞态。删除返回 409 时短暂等待重试，确认临时容器已消失后才重启服务。清理失败或发现 Compose oneoff、多个服务容器、未知状态时停止写库并明确报错。请按错误提示人工核对容器，避免未经确认就启动另一写库进程。
 

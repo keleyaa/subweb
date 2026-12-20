@@ -132,7 +132,7 @@ curl -fsSG --noproxy '*' \
 | 部署容器、配置 Nginx 与 systemd、迁移 Redis | [部署指南](docs/deployment.md) |
 | 检查健康、升级、回退、备份和排障 | [运维手册](docs/operations.md) |
 
-R52 为节点字符串和嵌套集合增加聚合预算，并补齐取消、托管读槽与 Linux 非 root 验证。部署前核对[资源限制](docs/operations.md#内存与磁盘用量)和[香港宿主机配置](docs/operations.md#香港线上宿主机配置同步)。
+当前审计修复覆盖节点与 DNS 聚合预算、订阅和规则集的 YAML 预检与解码一致性，以及维护命令取消和数据库属主恢复。发布前执行[源码资源回归](docs/deployment.md#源码资源回归)，部署前核对[资源限制](docs/operations.md#内存与磁盘用量)和[香港宿主机配置](docs/operations.md#香港线上宿主机配置同步)。
 
 ## 许可
 

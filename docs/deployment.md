@@ -278,6 +278,26 @@ bash scripts/smoke-container.sh subweb:ci
 
 冒烟脚本只用已有镜像和合成节点，在随机回环端口检查页面、健康、转换和诊断。第二个临时容器使用内存文件系统，检查非 root 运行、短链 302 与托管创建。脚本不挂载现有数据卷。
 
+### 源码资源回归
+
+以下脚本随完整源码提供。使用与候选构建一致的 Go 工具链和本机 Docker，引擎须支持 cgroup v2。先准备脚本中固定摘要的 Nginx 镜像，再从源码根目录依次执行。
+
+```bash
+bash scripts/testdata/test-resource-timing.sh
+umask 077
+bash scripts/verify-resource-r56.sh
+bash scripts/verify-resource-r55.sh
+bash scripts/verify-resource-r54.sh
+bash scripts/verify-resource-r53.sh
+bash scripts/verify-resource-r52.sh
+bash scripts/verify-resource-r51.sh
+bash scripts/verify-resource-r50.sh
+```
+
+每组使用隔离的 1 GiB、1 CPU、256 PID cgroup，核对峰值与 OOM/OOMKill。常规夹具以 UID 65532、只读文件系统和离线网络执行，R53 另有受限 root 属主夹具。各脚本保留自己的专项峰值门限。R50、R51、R52 均独立校验 R50 的 200 ms 耗时中位数，R52 另校验名称碰撞、fake-ip 正则和 YAML merge。计时选择器使用三个新测试进程，Go 测试同时检查确定性预算与结果。
+
+R56 保留 R55 和 R54 回归，R52 汇总 R47–R51 历史夹具。按实际执行组数记录结果，共用的历史夹具仍可能在多个脚本中重复运行。rootless/userns 与独立 Linux systemd 的运行时行为需在对应环境复验。
+
 ## 3. 从源码复验长稳
 
 在源码根目录使用本机 Docker 的 Unix 套接字和已构建的本地镜像。以下两个脚本只随源码提供。引擎测试需要已缓存的 Go 模块，HTTP 测试使用 Python 3 标准库。先离线自检，再分别运行至少 300 秒的负载。
