@@ -80,9 +80,14 @@ for size in 65536 114688; do
  status=$("${probe[@]}" --max-time 5 --output "$work/result" --write-out '%{http_code}' --data-binary "@$work/post" "https://$known_host:$port/r50/post")
  [[ $status == 200 && $(cat "$work/result") == accepted ]] || { echo "POST probe failed ($size bytes, HTTP $status)" >&2; exit 1; }
 done
-stats=$("${probe[@]}" --max-time 15 --limit-rate 512k --output "$work/received" --write-out '%{http_code} %{size_download} %{time_total}' "https://$known_host:$port/r50/slow")
+# Keep the slow receiver in the namespace whose TCP window is bounded above.
+# The host-side Docker port forward may buffer a complete response by itself.
+stats=$(docker exec "$id" curl -q --noproxy '*' -ksS --http1.1 \
+ --resolve "$known_host:$https_port:127.0.0.1" --max-time 15 --limit-rate 512k \
+ --output /var/run/received --write-out '%{http_code} %{size_download} %{time_total}' \
+ "https://$known_host:$https_port/r50/slow")
 awk '$1==200 && $2==2097152 && $3>=2 {ok=1} END {exit !ok}' <<< "$stats" || { echo "incomplete slow-client response $stats" >&2; exit 1; }
-(( $(wc -c < "$work/received") == 2097152 )) || exit 1
+(( $(docker exec "$id" sh -c 'wc -c < /var/run/received') == 2097152 )) || exit 1
 docker exec "$id" cat /var/log/nginx/upstream.log > "$work/upstream.log"
 awk '$1=="/r50/slow" && $2<1 && $3==2097152 {ok=1} END {exit !ok}' "$work/upstream.log" || { echo 'upstream was held by slow client' >&2; cat "$work/upstream.log" >&2; exit 1; }
 docker exec "$id" sh -c 'cat /var/log/nginx/*error.log' > "$work/errors"
